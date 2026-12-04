@@ -96,9 +96,14 @@ const ZERO_RESULTS_RE = /(?<!\d)0\s+(?:results?|jobs?|openings?|positions?|match
  * module makes on it. */
 const ANY_LINK_LINE_RE = /-\s*link\s+"[^"]+"/i;
 
-/** Below this snapshot length, with no link line at all, a page is deemed to
- * show no substantive content of its own — see {@link hasSubstantiveContent}. */
-const MIN_SUBSTANTIVE_SNAPSHOT_LENGTH = 200;
+/** Below this snapshot length, with fewer than
+ * {@link MIN_SUBSTANTIVE_LINK_LINES} link lines, a page is deemed to show no
+ * substantive content of its own — see {@link hasSubstantiveContent}. */
+const MIN_SUBSTANTIVE_SNAPSHOT_LENGTH = 2000;
+
+/** Link lines that alone count as substantive content. A bot-check page's own
+ * couple of footer links stays below this. */
+const MIN_SUBSTANTIVE_LINK_LINES = 5;
 
 /** Sample same-host link paths listed in a needs_review note. */
 const NOTE_SAMPLE_PATHS = 3;
@@ -203,10 +208,10 @@ function tierLabel(ats: string): string {
   return "known ATS URL shapes";
 }
 
-/** Whether `text` (case-insensitively) contains any of `phrases`. */
-function containsPhrase(text: string, phrases: readonly string[]): boolean {
+/** The first of `phrases` that `text` (case-insensitively) contains, or `undefined`. */
+function firstPhraseIn(text: string, phrases: readonly string[]): string | undefined {
   const lower = text.toLowerCase();
-  return phrases.some((phrase) => lower.includes(phrase));
+  return phrases.find((phrase) => lower.includes(phrase));
 }
 
 /** Whether `text` matches any of `patterns`. Exported for reuse by
@@ -221,7 +226,15 @@ export function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
  * board's location-only control search actually ran and matched nothing
  * from one that merely failed to submit. */
 export function isExplicitlyEmpty(text: string): boolean {
-  return containsPhrase(text, EMPTY_PHRASES) || ZERO_RESULTS_RE.test(text);
+  return matchedEmptyText(text) !== undefined;
+}
+
+/** The text that makes `text` an explicit "no results" statement: the first
+ * {@link EMPTY_PHRASES} phrase it contains, else the {@link ZERO_RESULTS_RE}
+ * match — or `undefined` when neither hits. Named in the `empty` note so a
+ * board that always reports empty can be diagnosed from its note alone. */
+function matchedEmptyText(text: string): string | undefined {
+  return firstPhraseIn(text, EMPTY_PHRASES) ?? ZERO_RESULTS_RE.exec(text)?.[0];
 }
 
 /** Prefix of Google's consent host (consent.google.<tld>). */
@@ -251,13 +264,14 @@ function detectWallKind(text: string): 'login' | 'wall' | undefined {
   return undefined;
 }
 
-/** Whether `snapshot` plainly shows content of its own — any link line at
- * all, or simply a long snapshot — as opposed to a bare interstitial. A
+/** Whether `snapshot` plainly shows content of its own — enough link lines,
+ * or simply a long snapshot — as opposed to a bare interstitial. A
  * consent/bot-check phrase on a page that also shows real content must never
  * discard that content by classifying the page `blocked`; see
  * {@link classifySnapshot}. */
 function hasSubstantiveContent(snapshot: string): boolean {
-  return ANY_LINK_LINE_RE.test(snapshot) || snapshot.length >= MIN_SUBSTANTIVE_SNAPSHOT_LENGTH;
+  const linkLines = snapshot.split('\n').filter((line) => ANY_LINK_LINE_RE.test(line)).length;
+  return linkLines >= MIN_SUBSTANTIVE_LINK_LINES || snapshot.length >= MIN_SUBSTANTIVE_SNAPSHOT_LENGTH;
 }
 
 /** Build a `blocked` {@link HarvestBoardResult} for `board`. `blockKind` is
@@ -329,8 +343,9 @@ export function classifySnapshot(board: HarvestBoardRequest, snapshot: string): 
   if (isGoogleInterstitial(snapshotUrl)) {
     return blockedResult({ ...board, url: snapshotUrl }, 'Google consent/rate-limit interstitial blocked the search results from being read', 'wall');
   }
-  if (isExplicitlyEmpty(snapshot)) {
-    return { ...base, outcome: 'empty', tier: '', postings: [], note: 'search ran; the board reported no matches' };
+  const emptyMatch = matchedEmptyText(snapshot);
+  if (emptyMatch !== undefined) {
+    return { ...base, outcome: 'empty', tier: '', postings: [], note: `search ran; the board reported no matches (matched: "${emptyMatch}")` };
   }
   const wallKind = detectWallKind(snapshot);
   if (wallKind === 'login') {
