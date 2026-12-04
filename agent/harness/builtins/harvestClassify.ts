@@ -96,9 +96,14 @@ const ZERO_RESULTS_RE = /(?<!\d)0\s+(?:results?|jobs?|openings?|positions?|match
  * module makes on it. */
 const ANY_LINK_LINE_RE = /-\s*link\s+"[^"]+"/i;
 
-/** Below this snapshot length, with no link line at all, a page is deemed to
- * show no substantive content of its own — see {@link hasSubstantiveContent}. */
-const MIN_SUBSTANTIVE_SNAPSHOT_LENGTH = 200;
+/** Below this snapshot length, with fewer than
+ * {@link MIN_SUBSTANTIVE_LINK_LINES} link lines, a page is deemed to show no
+ * substantive content of its own — see {@link hasSubstantiveContent}. */
+const MIN_SUBSTANTIVE_SNAPSHOT_LENGTH = 2000;
+
+/** Link lines that alone count as substantive content. A bot-check page's own
+ * couple of footer links stays below this. */
+const MIN_SUBSTANTIVE_LINK_LINES = 5;
 
 /** Sample same-host link paths listed in a needs_review note. */
 const NOTE_SAMPLE_PATHS = 3;
@@ -251,13 +256,14 @@ function detectWallKind(text: string): 'login' | 'wall' | undefined {
   return undefined;
 }
 
-/** Whether `snapshot` plainly shows content of its own — any link line at
- * all, or simply a long snapshot — as opposed to a bare interstitial. A
+/** Whether `snapshot` plainly shows content of its own — enough link lines,
+ * or simply a long snapshot — as opposed to a bare interstitial. A
  * consent/bot-check phrase on a page that also shows real content must never
  * discard that content by classifying the page `blocked`; see
  * {@link classifySnapshot}. */
 function hasSubstantiveContent(snapshot: string): boolean {
-  return ANY_LINK_LINE_RE.test(snapshot) || snapshot.length >= MIN_SUBSTANTIVE_SNAPSHOT_LENGTH;
+  const linkLines = snapshot.split('\n').filter((line) => ANY_LINK_LINE_RE.test(line)).length;
+  return linkLines >= MIN_SUBSTANTIVE_LINK_LINES || snapshot.length >= MIN_SUBSTANTIVE_SNAPSHOT_LENGTH;
 }
 
 /** Build a `blocked` {@link HarvestBoardResult} for `board`. `blockKind` is

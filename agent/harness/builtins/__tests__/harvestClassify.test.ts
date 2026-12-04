@@ -80,6 +80,23 @@ describe('classifySnapshot Google SERP/interstitials', () => {
   });
 });
 
+describe('classifySnapshot bot-check interstitials', () => {
+  it('blocks a Cloudflare challenge page despite its footer links', () => {
+    const snapshot = [
+      '- Page URL: https://techjobsforgood.com/jobs/',
+      '- Page Title: Just a moment...',
+      '- paragraph [ref=e1]: Verify you are human by completing the action below.',
+      '- link "Cloudflare" [ref=e2]:',
+      '  - /url: https://www.cloudflare.com/',
+      '- link "Privacy" [ref=e3]:',
+      '  - /url: https://www.cloudflare.com/privacypolicy/',
+    ].join('\n');
+    const result = classifySnapshot({ board: 'TJFG', url: 'https://techjobsforgood.com/jobs/' }, snapshot);
+    expect(result.outcome).toBe('blocked');
+    expect(result.blockKind).toBe('wall');
+  });
+});
+
 describe('isExplicitlyEmpty', () => {
   it('is exported and recognises German phrasing', () => {
     expect(isExplicitlyEmpty('Keine Stellen gefunden')).toBe(true);
