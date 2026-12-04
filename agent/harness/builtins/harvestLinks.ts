@@ -29,6 +29,14 @@ export interface ResolvedLink {
  * URL). */
 const LINK_TAG_RE = /^(\s*)-\s*link\s+"([^"]+)"(.*)$/;
 
+/** Matches a nameless link line (`- link [ref=eN] …:`): leading indent and
+ * whatever follows the role. */
+const NAMELESS_LINK_RE = /^(\s*)-\s*link(?=\s*(?:\[|:|$))(.*)$/;
+
+/** Matches any node line carrying an accessible name, including one Playwright
+ * wrapped in YAML single quotes because the name holds `: `. */
+const NAMED_NODE_RE = /^\s*-\s*'?[a-z]+\s+"([^"]+)"/;
+
 /** Matches an http(s) URL anywhere in a same-line link's trailing text. */
 const HTTP_URL_RE = /https?:\/\/\S+/;
 
@@ -46,29 +54,61 @@ function cleanUrl(raw: string): string {
   return raw.replace(/[).,]+$/, '');
 }
 
+/** The lines from `start` that stay more indented than `parentIndent`, i.e.
+ * the descendants of the node line just above `start`; blanks are skipped. */
+function descendantLines(lines: string[], start: number, parentIndent: number): string[] {
+  const found: string[] = [];
+  for (let j = start; j < lines.length; j++) {
+    if (lines[j].trim() === '') continue;
+    const indent = (lines[j].match(/^(\s*)/) as RegExpMatchArray)[1].length;
+    if (indent <= parentIndent) break;
+    found.push(lines[j]);
+  }
+  return found;
+}
+
 /** Find the resolved href from an indented `- /url: …` child of the link
  * line at `parentIndent`, scanning forward only while later lines remain
  * more indented than the parent (i.e. still its descendants). */
 function findChildUrl(lines: string[], start: number, parentIndent: number): string | undefined {
-  for (let j = start; j < lines.length; j++) {
-    if (lines[j].trim() === '') continue;
-    const indent = (lines[j].match(/^(\s*)/) as RegExpMatchArray)[1].length;
-    if (indent <= parentIndent) return undefined;
-    const urlMatch = lines[j].match(CHILD_URL_RE);
+  for (const line of descendantLines(lines, start, parentIndent)) {
+    const urlMatch = line.match(CHILD_URL_RE);
     if (urlMatch) return cleanUrl(urlMatch[1]);
   }
   return undefined;
 }
 
+/** The accessible name of the first named descendant of the node line at
+ * `parentIndent`, if any. */
+function findDescendantName(lines: string[], start: number, parentIndent: number): string | undefined {
+  for (const line of descendantLines(lines, start, parentIndent)) {
+    const nameMatch = line.match(NAMED_NODE_RE);
+    if (nameMatch) return nameMatch[1];
+  }
+  return undefined;
+}
+
+/** A link line split into indent, title and trailing text. A nameless link
+ * takes its title from its first named descendant. */
+function parseLinkLine(lines: string[], i: number): { indent: number; title: string; rest: string } | undefined {
+  const named = lines[i].match(LINK_TAG_RE);
+  if (named) return { indent: named[1].length, title: named[2], rest: named[3] };
+  const nameless = lines[i].match(NAMELESS_LINK_RE);
+  if (!nameless) return undefined;
+  const [, indent, rest] = nameless;
+  const title = findDescendantName(lines, i + 1, indent.length);
+  return title ? { indent: indent.length, title, rest } : undefined;
+}
+
 /** Parse one link, if any, starting at `lines[i]` — same-line URL first,
  * falling back to a Playwright indented `- /url:` child line. */
 function parseLinkAt(lines: string[], i: number): RawLink | undefined {
-  const m = lines[i].match(LINK_TAG_RE);
-  if (!m) return undefined;
-  const [, indent, title, rest] = m;
+  const link = parseLinkLine(lines, i);
+  if (!link) return undefined;
+  const { indent, title, rest } = link;
   const sameLine = rest.match(HTTP_URL_RE);
   if (sameLine) return { title, href: cleanUrl(sameLine[0]) };
-  const href = findChildUrl(lines, i + 1, indent.length);
+  const href = findChildUrl(lines, i + 1, indent);
   return href ? { title, href } : undefined;
 }
 
