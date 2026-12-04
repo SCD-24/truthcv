@@ -197,7 +197,7 @@ export function hostsRelated(a: string, b: string): boolean {
 const MIN_HYPHEN_TOKENS = 3;
 
 /** Known job-listing path segment names, English and German. */
-const JOB_PATH_SEGMENT_RE = /^(jobs?|stellen?(angebote?)?|stellenanzeige|positions?|vacanc(y|ies)|careers?|job-?offers?|offers?)$/i;
+const JOB_PATH_SEGMENT_RE = /^(jobs?|stellen?(angebote?)?|stellenanzeige|positions?|vacanc(y|ies)|careers?|job-?offers?|offers?|remote-jobs?)$/i;
 
 /** Matches a pagination segment (`page`, `page-2`, `page/3`'s `page`,
  * `seite`, `seite-2`, …), English and German — never a posting slug. */

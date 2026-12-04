@@ -1572,3 +1572,23 @@ describe('harvestPostings: templated searchUrl boards', () => {
     expect(calls.some((c) => c.toolName === 'browser_type')).toBe(true);
   });
 });
+
+describe('harvestPostings: same-site tier for dailyremote-shaped job links', () => {
+  it('extracts remote-job posting links via the same-site tier, not the known-ATS tier', async () => {
+    const snapshot = [
+      '- link "AI/ML Engineer" [ref=e20]: https://dailyremote.com/remote-job/ai-ml-engineer-6010617',
+      '- link "Backend Developer" [ref=e21]: https://dailyremote.com/remote-job/backend-developer-6010618',
+    ].join('\n');
+    const call = stubBrowserCall(singleTabHandlers(snapshot));
+
+    const result = await harvestPostings({ boards: [board('DailyRemote', 'https://dailyremote.com/remote-jobs')] }, call);
+
+    const { results } = JSON.parse(result.content);
+    expect(results[0].outcome).toBe('searched');
+    expect(results[0].tier).toBe('harvest');
+    expect(results[0].postings).toEqual([
+      { url: 'https://dailyremote.com/remote-job/ai-ml-engineer-6010617', title: 'AI/ML Engineer', ats: 'board-heuristic' },
+      { url: 'https://dailyremote.com/remote-job/backend-developer-6010618', title: 'Backend Developer', ats: 'board-heuristic' },
+    ]);
+  });
+});

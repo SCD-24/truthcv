@@ -11,6 +11,22 @@ describe('classifySnapshot German empty phrasing', () => {
   });
 });
 
+describe('classifySnapshot empty note names the matched text', () => {
+  const board = { board: 'Acme', url: 'https://acme.example/jobs' };
+
+  it('ends an EMPTY_PHRASES hit note with the phrase that matched', () => {
+    const result = classifySnapshot(board, 'Sorry, no jobs found for your search.');
+    expect(result.outcome).toBe('empty');
+    expect(result.note.endsWith('(matched: "no jobs found")')).toBe(true);
+  });
+
+  it('ends a ZERO_RESULTS_RE hit note with the text the regex matched', () => {
+    const result = classifySnapshot(board, '- text: 0 results for "engineer"');
+    expect(result.outcome).toBe('empty');
+    expect(result.note.endsWith('(matched: "0 results")')).toBe(true);
+  });
+});
+
 describe('classifySnapshot dorks and excerpts', () => {
   it('extracts site: target links from a Google SERP', () => {
     const url = 'https://www.google.com/search?q=site:careers.example.org+engineer';
@@ -77,6 +93,23 @@ describe('classifySnapshot Google SERP/interstitials', () => {
       '- text: did not match any documents',
     ]);
     expect(r.outcome).toBe('searched');
+  });
+});
+
+describe('classifySnapshot bot-check interstitials', () => {
+  it('blocks a Cloudflare challenge page despite its footer links', () => {
+    const snapshot = [
+      '- Page URL: https://techjobsforgood.com/jobs/',
+      '- Page Title: Just a moment...',
+      '- paragraph [ref=e1]: Verify you are human by completing the action below.',
+      '- link "Cloudflare" [ref=e2]:',
+      '  - /url: https://www.cloudflare.com/',
+      '- link "Privacy" [ref=e3]:',
+      '  - /url: https://www.cloudflare.com/privacypolicy/',
+    ].join('\n');
+    const result = classifySnapshot({ board: 'TJFG', url: 'https://techjobsforgood.com/jobs/' }, snapshot);
+    expect(result.outcome).toBe('blocked');
+    expect(result.blockKind).toBe('wall');
   });
 });
 
