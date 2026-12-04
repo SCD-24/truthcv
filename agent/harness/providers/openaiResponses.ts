@@ -14,12 +14,12 @@ import type {
   ModelRequest,
   ProviderAdapter,
   ToolCall,
-  ToolDefinition,
   ToolResult,
 } from "./types.js";
 
 import { networkErrorEvent, providerErrorEvent, readBody } from "./errors.js";
 import { describeTimeout, PROVIDER_REQUEST_TIMEOUT_MS, STREAM_INACTIVITY_TIMEOUT_MS } from "./timeout.js";
+import { toWellFormedJson } from "./wellFormed.js";
 import {
   errorFromEvent,
   errorFromObj,
@@ -156,7 +156,7 @@ export class OpenAiResponsesAdapter implements ProviderAdapter {
       response = await fetch(url, {
         method: "POST",
         headers,
-        body: JSON.stringify(body),
+        body: toWellFormedJson(body),
         signal: timeoutController.signal,
       });
     } catch (err) {

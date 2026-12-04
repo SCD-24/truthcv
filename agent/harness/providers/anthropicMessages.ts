@@ -15,6 +15,7 @@ import type {
 
 import { networkErrorEvent, providerErrorEvent, readBody, retryAfterMsFrom } from './errors.js';
 import { describeTimeout, PROVIDER_REQUEST_TIMEOUT_MS } from './timeout.js';
+import { toWellFormedJson } from './wellFormed.js';
 
 /** Options for constructing an Anthropic Messages adapter. */
 export interface AnthropicMessagesOptions {
@@ -230,7 +231,7 @@ export class AnthropicMessagesAdapter implements ProviderAdapter {
       response = await fetch(`${baseUrl}/v1/messages`, {
         method: 'POST',
         headers: buildHeaders(this.opts),
-        body: JSON.stringify(buildBody(request, this.opts)),
+        body: toWellFormedJson(buildBody(request, this.opts)),
         signal,
       });
     } catch (err) {
