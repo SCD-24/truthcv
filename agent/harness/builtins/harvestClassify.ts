@@ -208,10 +208,10 @@ function tierLabel(ats: string): string {
   return "known ATS URL shapes";
 }
 
-/** Whether `text` (case-insensitively) contains any of `phrases`. */
-function containsPhrase(text: string, phrases: readonly string[]): boolean {
+/** The first of `phrases` that `text` (case-insensitively) contains, or `undefined`. */
+function firstPhraseIn(text: string, phrases: readonly string[]): string | undefined {
   const lower = text.toLowerCase();
-  return phrases.some((phrase) => lower.includes(phrase));
+  return phrases.find((phrase) => lower.includes(phrase));
 }
 
 /** Whether `text` matches any of `patterns`. Exported for reuse by
@@ -226,7 +226,15 @@ export function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
  * board's location-only control search actually ran and matched nothing
  * from one that merely failed to submit. */
 export function isExplicitlyEmpty(text: string): boolean {
-  return containsPhrase(text, EMPTY_PHRASES) || ZERO_RESULTS_RE.test(text);
+  return matchedEmptyText(text) !== undefined;
+}
+
+/** The text that makes `text` an explicit "no results" statement: the first
+ * {@link EMPTY_PHRASES} phrase it contains, else the {@link ZERO_RESULTS_RE}
+ * match — or `undefined` when neither hits. Named in the `empty` note so a
+ * board that always reports empty can be diagnosed from its note alone. */
+function matchedEmptyText(text: string): string | undefined {
+  return firstPhraseIn(text, EMPTY_PHRASES) ?? ZERO_RESULTS_RE.exec(text)?.[0];
 }
 
 /** Prefix of Google's consent host (consent.google.<tld>). */
@@ -335,8 +343,9 @@ export function classifySnapshot(board: HarvestBoardRequest, snapshot: string): 
   if (isGoogleInterstitial(snapshotUrl)) {
     return blockedResult({ ...board, url: snapshotUrl }, 'Google consent/rate-limit interstitial blocked the search results from being read', 'wall');
   }
-  if (isExplicitlyEmpty(snapshot)) {
-    return { ...base, outcome: 'empty', tier: '', postings: [], note: 'search ran; the board reported no matches' };
+  const emptyMatch = matchedEmptyText(snapshot);
+  if (emptyMatch !== undefined) {
+    return { ...base, outcome: 'empty', tier: '', postings: [], note: `search ran; the board reported no matches (matched: "${emptyMatch}")` };
   }
   const wallKind = detectWallKind(snapshot);
   if (wallKind === 'login') {

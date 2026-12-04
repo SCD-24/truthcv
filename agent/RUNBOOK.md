@@ -490,7 +490,11 @@ acceptable.
 `blocked` means the board or query was reachable but its results could not be
 read at all — a CAPTCHA, a consent interstitial, a bot check. Reporting a
 blocked board as `empty` hides a broken channel behind a number that looks
-like a clean, searched result. When you found postings, also pass `tier` —
+like a clean, searched result. An `empty` result's `note` ends with
+`(matched: "<text>")`, the phrase or zero-result text that triggered it. If a
+board always reports `empty`, read that text first: if it is not a real
+no-results message, the classifier is matching the wrong page text for that
+board. When you found postings, also pass `tier` —
 `api` for a feed-channel posting pulled from a board's own API, `harvest` for
 one collected by working the page directly, or `llm` for one an LLM step
 extracted from otherwise-unstructured results — so the coverage record shows

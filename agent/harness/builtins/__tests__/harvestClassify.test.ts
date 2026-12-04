@@ -11,6 +11,22 @@ describe('classifySnapshot German empty phrasing', () => {
   });
 });
 
+describe('classifySnapshot empty note names the matched text', () => {
+  const board = { board: 'Acme', url: 'https://acme.example/jobs' };
+
+  it('ends an EMPTY_PHRASES hit note with the phrase that matched', () => {
+    const result = classifySnapshot(board, 'Sorry, no jobs found for your search.');
+    expect(result.outcome).toBe('empty');
+    expect(result.note.endsWith('(matched: "no jobs found")')).toBe(true);
+  });
+
+  it('ends a ZERO_RESULTS_RE hit note with the text the regex matched', () => {
+    const result = classifySnapshot(board, '- text: 0 results for "engineer"');
+    expect(result.outcome).toBe('empty');
+    expect(result.note.endsWith('(matched: "0 results")')).toBe(true);
+  });
+});
+
 describe('classifySnapshot dorks and excerpts', () => {
   it('extracts site: target links from a Google SERP', () => {
     const url = 'https://www.google.com/search?q=site:careers.example.org+engineer';
