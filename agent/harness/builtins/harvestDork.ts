@@ -68,9 +68,21 @@ function isLinkedInHost(host: string): boolean {
   return lower === 'linkedin.com' || lower.endsWith('.linkedin.com');
 }
 
+/** Workday tenant hosts: myworkdayjobs.com or a subdomain. */
+const WORKDAY_HOST_RE = /(?:^|\.)myworkdayjobs\.com$/i;
+
+/** Path segment of Workday's filter-refresh endpoint, lowercased. */
+const WORKDAY_FACET_SEGMENT = 'refreshfacet';
+
+/** Whether `url` is a Workday `/refreshFacet/` filter URL, not a posting. */
+function isWorkdayFacetUrl(url: URL): boolean {
+  return WORKDAY_HOST_RE.test(url.hostname) && url.pathname.toLowerCase().split('/').includes(WORKDAY_FACET_SEGMENT);
+}
+
 /** Whether `url` is a result for `target`. */
 function matchesTarget(url: URL, target: DorkTarget): boolean {
   if (GOOGLE_OWNED_RE.test(url.hostname)) return false;
+  if (isWorkdayFacetUrl(url)) return false;
   if (!hostsRelated(url.hostname, target.host)) return false;
   const path = url.pathname.toLowerCase().replace(/\/+$/, '');
   if (isLinkedInHost(url.hostname) && !LINKEDIN_JOB_PATH_RE.test(path)) return false;
