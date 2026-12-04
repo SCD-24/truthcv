@@ -49,6 +49,13 @@ describe('extractDorkPostings', () => {
     const out = extractDorkPostings([link('Role', 'https://acme.wd3.myworkdayjobs.com/en/job/1')], { host: 'myworkdayjobs.com', pathPrefix: '' });
     expect(out).toHaveLength(1);
   });
+  it('drops Workday refreshFacet filter URLs and keeps real Workday postings', () => {
+    const target = { host: 'myworkdayjobs.com', pathPrefix: '' };
+    const facet = 'https://acme.wd3.myworkdayjobs.com/en-US/External/refreshFacet/3eb8c1f0a2b44d5e9c7a1f2e3d4c5b6a';
+    const posting = 'https://acme.wd3.myworkdayjobs.com/en-US/External/job/London/Data-Engineer_R-12345';
+    const out = extractDorkPostings([link('Filter', facet), link('Data Engineer', posting)], target);
+    expect(out.map((p) => p.url)).toEqual([posting]);
+  });
   it('unwraps /url?q= redirects', () => {
     const wrapped = new URL('https://www.google.com/url?q=https://jobs.lever.co/acme/123&sa=U');
     expect(unwrapGoogleRedirect(wrapped).href).toBe('https://jobs.lever.co/acme/123');
