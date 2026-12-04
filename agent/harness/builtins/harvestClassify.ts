@@ -63,6 +63,8 @@ const BOT_CHECK_PATTERNS: readonly RegExp[] = [
   /\benable javascript to continue\b/i,
   /\bchecking your browser\b/i,
   /\bplease wait while we (?:check|verify)\b/i,
+  /\bperforming security verification\b/i,
+  /\bverifies you are not a bot\b/i,
 ];
 
 /** Substrings (lowercase) a board uses to state its search genuinely matched nothing. */
