@@ -15,6 +15,7 @@ import type {
 
 import { networkErrorEvent, providerErrorEvent, readBody, retryAfterMsFrom } from './errors.js';
 import { describeTimeout, PROVIDER_REQUEST_TIMEOUT_MS } from './timeout.js';
+import { toWellFormedJson } from './wellFormed.js';
 
 /** Options for constructing an OpenAI Chat Completions adapter. */
 export interface OpenAiChatCompletionsOptions {
@@ -190,7 +191,7 @@ export class OpenAiChatCompletionsAdapter implements ProviderAdapter {
       response = await fetch(`${this.opts.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: buildHeaders(this.opts.apiKey),
-        body: JSON.stringify(buildBody(request, this.opts)),
+        body: toWellFormedJson(buildBody(request, this.opts)),
         signal,
       });
     } catch (err) {

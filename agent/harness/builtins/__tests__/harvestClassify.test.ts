@@ -111,6 +111,35 @@ describe('classifySnapshot bot-check interstitials', () => {
     expect(result.outcome).toBe('blocked');
     expect(result.blockKind).toBe('wall');
   });
+
+  it('blocks the current techjobsforgood Cloudflare challenge snapshot as wall', () => {
+    const snapshot = [
+      '- Page URL: https://techjobsforgood.com/',
+      '- generic [active] [ref=f1e1]:',
+      '  - main [ref=f1e2]:',
+      '    - generic [ref=f1e3]:',
+      '      - heading "techjobsforgood.com" [level=1] [ref=f1e5]',
+      '      - heading "Performing security verification" [level=2] [ref=f1e6]',
+      '      - paragraph [ref=f1e7]: This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.',
+      '  - contentinfo [ref=f1e14]:',
+      '    - generic [ref=f1e16]:',
+      '      - generic [ref=f1e18]:',
+      '        - text: "Ray ID:"',
+      '        - code [ref=f1e19]: a64ac87aff5ddbc9',
+      '      - generic [ref=f1e20]:',
+      '        - generic [ref=f1e21]:',
+      '          - text: Performance and Security by',
+      '          - link "Cloudflare, opens in a new tab" [ref=f1e22] [cursor=pointer]:',
+      '            - /url: https://www.cloudflare.com?utm_source=challenge&utm_campaign=j',
+      '            - text: Cloudflare',
+      '        - link "Privacy, opens in a new tab" [ref=f1e24] [cursor=pointer]:',
+      '          - /url: https://www.cloudflare.com/privacypolicy/',
+      '          - text: Privacy',
+    ].join('\n');
+    const result = classifySnapshot({ board: 'TJFG', url: 'https://techjobsforgood.com/' }, snapshot);
+    expect(result.outcome).toBe('blocked');
+    expect(result.blockKind).toBe('wall');
+  });
 });
 
 describe('isExplicitlyEmpty', () => {

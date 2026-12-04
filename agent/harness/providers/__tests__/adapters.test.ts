@@ -137,6 +137,16 @@ describe('provider request timeouts', () => {
 });
 
 describe('provider adapters', () => {
+  it('sends no lone surrogate when an Anthropic message was cut mid-pair', async () => {
+    stubFetch(200, { content: [], stop_reason: 'end_turn' });
+    const adapter = createAnthropicMessagesAdapter({ apiKey: 'k', model: 'claude' });
+    const cut: ModelRequest = { ...request, messages: [{ role: 'user', content: 'xxx\ud83d' }] };
+    for await (const _event of adapter.sendMessage(cut)) continue;
+    const sent = String(vi.mocked(fetch).mock.calls[0]?.[1]?.body);
+    expect(sent).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/);
+    expect(sent).toContain('xxx\uFFFD');
+  });
+
   it('normalises an Anthropic tool_use block into a toolCall event', async () => {
     stubFetch(200, {
       content: [{ type: 'tool_use', id: 'anthropic-1', name: 'foo', input: { x: 1 } }],
