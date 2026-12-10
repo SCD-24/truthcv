@@ -37,6 +37,7 @@ from truthcv.engines.coverletter import store as _coverletter_store
 from truthcv.infra.identity.company import validate_company_name as _validate_company_name
 from truthcv.infra.identity.url import is_posting_url as _is_posting_url
 from truthcv.infra.identity.url import validate_posting_url as _validate_posting_url
+from truthcv.domain.screening.cooldown import cooldown as _cooldown
 from truthcv.domain.screening.criteria import evaluate_hard_requirements as _evaluate_hard_requirements
 from truthcv.domain.screening.criteria import holds_for_review as _holds_for_review
 from truthcv.domain.screening.criteria import validate_eor_stated as _validate_eor_stated
@@ -61,6 +62,10 @@ COMPANY_BLOCKED_REASON_PREFIX = "Company is on the blocklist. "
 # Reason prefix for a rejection held for the operator because the posting
 # never stated the evidence (its location) the profile's rules need.
 HELD_FOR_REVIEW_REASON_PREFIX = "Location not stated in the posting — held for your review. "
+
+# failing_criterion for a queueing verdict downgraded because the company
+# (and role) is still inside a cooldown window.
+COOLDOWN_CRITERION = "cooldown"
 
 
 def _apply_blocklist(company: str, verdict: str, reason: str, blocker: str = "") -> dict:
@@ -89,6 +94,31 @@ def _apply_blocklist(company: str, verdict: str, reason: str, blocker: str = "")
         "failing_criterion": COMPANY_BLOCKED_CRITERION,
         "reason": f"{COMPANY_BLOCKED_REASON_PREFIX}{reason}".strip(),
         "screening_blocker": "" if queueing_blocker else blocker,
+    }
+
+
+def _apply_cooldown(company: str, role: str, verdict: str, reason: str) -> dict:
+    """Downgrade a queueing verdict for a company/role still in cooldown.
+
+    Returns ``{}`` unless ``verdict`` is 'passed' or 'deferred' and
+    ``truthcv.domain.screening.cooldown.cooldown`` reports the company/role in
+    a cooldown window (a blocklist hit is ``_apply_blocklist``'s job, so it is
+    skipped here). Otherwise returns the ``verdict``/``failing_criterion``/
+    ``reason`` override, with the window and expiry date prefixed onto the
+    caller's reason. Only the agent's ``record_screening_verdict`` calls this.
+    """
+    if verdict not in ("passed", "deferred"):
+        return {}
+    status = _cooldown(company, role)
+    if not status.in_cooldown or status.blocked:
+        return {}
+    window = (status.window or "").replace("_", "-")
+    until = (status.expires or "")[: len("YYYY-MM-DD")]
+    note = f"In cooldown ({window} window) until {until}. "
+    return {
+        "verdict": "rejected",
+        "failing_criterion": COOLDOWN_CRITERION,
+        "reason": f"{note}{reason}".strip(),
     }
 
 
@@ -452,7 +482,7 @@ def record_screening_verdict(
     This is the agent's screening workflow, behind the ``record_screening`` MCP
     tool (whose docstring is the contract for every field). It exists so the
     domain rules — the LinkedIn search-page rejection, hold-for-review
-    deferral, the blocklist downgrade, the queueing gate against the
+    deferral, the blocklist and cooldown downgrades, the queueing gate against the
     profile's hard requirements and Jev, and today's-UTC-date stamping — live in the services layer rather
     than in the tool adapter. ``extra_fields`` carries any further fields the
     caller passed through ``**fields``.
@@ -483,6 +513,11 @@ def record_screening_verdict(
         failing_criterion = blocked["failing_criterion"]
         reason = blocked["reason"]
         validated_blocker = blocked["screening_blocker"]
+    if not validated_blocker:
+        cooled = _apply_cooldown(fields["company"], fields["role"], validated_verdict, reason)
+        validated_verdict = cooled.get("verdict", validated_verdict)
+        failing_criterion = cooled.get("failing_criterion", failing_criterion)
+        reason = cooled.get("reason", reason)
     fields["verdict"] = validated_verdict
     if validated_verdict in ("passed", "deferred") and not validated_blocker:
         # This is about to queue for the operator's decision: see

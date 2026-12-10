@@ -8,6 +8,7 @@ that ignores its instructions still cannot put a posting past the operator.
 from __future__ import annotations
 
 import truthcv.domain.agentconfig.store as config_store
+import truthcv.domain.applications as app_store
 import truthcv.domain.screening.jev as jev
 import truthcv.domain.screening.store as store
 from truthcv.adapters.mcp import tools_ledger
@@ -299,3 +300,111 @@ def test_hybrid_in_listed_area_queues(data_dir):
     assert s.failing_criterion == ""
     assert s.approval == "pending"
 
+
+
+def _record_passed(slug: str, role: str = "Data Engineer", company: str = "AppliedCo") -> tuple:
+    """Record a 'passed' remote posting through the agent's service path."""
+    return screening_service.record_screening_verdict(
+        url=f"https://jobs.example.com/postings/{slug}",
+        role=role,
+        company=company,
+        verdict="passed",
+        posting_text=_long_posting_text(role, company),
+        profile="default",
+        remote_arrangement="remote",
+    )
+
+
+def _assert_cooldown_rejected(s) -> None:
+    """The record was downgraded by the cooldown gate and never queued."""
+    assert s.verdict == "rejected"
+    assert s.failing_criterion == "cooldown"
+    assert s.reason.startswith("In cooldown")
+    assert s.approval != "pending"
+
+
+def test_applied_job_seen_under_new_url_is_rejected_for_cooldown(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    app_store.create({"company": "AppliedCo GmbH", "role": "Data Engineer"})
+    s, created = _record_passed("applied-relisted")
+    assert created
+    _assert_cooldown_rejected(s)
+
+
+def test_operator_rejected_job_seen_under_new_url_is_rejected_for_cooldown(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    first, _ = _record_passed("original-link")
+    store.set_approval(first.id, "rejected")
+    s, created = _record_passed("relisted-link")
+    assert created
+    _assert_cooldown_rejected(s)
+
+
+def test_same_url_still_returns_its_own_existing_record(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    first, _ = _record_passed("original-link")
+    store.set_approval(first.id, "rejected")
+    again, created = _record_passed("original-link")
+    assert not created
+    assert again.id == first.id
+
+
+def test_other_role_at_rejected_company_still_queues(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    first, _ = _record_passed("original-link")
+    store.set_approval(first.id, "rejected")
+    s, _ = _record_passed("other-role", role="Platform Engineer")
+    assert s.verdict == "passed"
+    assert s.approval == "pending"
+
+
+def test_cooldown_gate_leaves_rejections_and_blockers_alone(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    app_store.create({"company": "AppliedCo", "role": "Data Engineer"})
+    rejected, _ = screening_service.record_screening_verdict(
+        url="https://jobs.example.com/postings/already-rejected",
+        role="Data Engineer",
+        company="AppliedCo",
+        verdict="rejected",
+        failing_criterion="salary_floor",
+        reason="Too low.",
+    )
+    assert rejected.failing_criterion == "salary_floor"
+    assert rejected.reason == "Too low."
+    blocked, _ = screening_service.record_screening_verdict(
+        url="https://jobs.example.com/postings/needs-login",
+        role="Data Engineer",
+        company="AppliedCo",
+        verdict="passed",
+        screening_blocker="login_required",
+    )
+    assert blocked.screening_blocker == "login_required"
+    assert blocked.failing_criterion != "cooldown"
+
+
+def test_company_without_history_still_queues(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    s, _ = _record_passed("fresh-company", company="FreshCo")
+    assert s.verdict == "passed"
+    assert s.approval == "pending"
+
+
+def test_post_path_is_not_cooldown_gated(data_dir):
+    _set_mode("semi")
+    app_store.create({"company": "AppliedCo", "role": "Data Engineer"})
+    s, _ = screening_service.create_screening(
+        {
+            "url": "https://jobs.example.com/postings/manual",
+            "role": "Data Engineer",
+            "company": "AppliedCo",
+            "verdict": "passed",
+        }
+    )
+    assert s.verdict == "passed"
+    assert s.approval == "pending"
