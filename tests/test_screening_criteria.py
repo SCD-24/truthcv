@@ -351,6 +351,19 @@ class TestEvaluateHardRequirements:
         assert criterion == "rejected_role_types"
         assert "internship" in reason
 
+    @pytest.mark.parametrize(
+        "rejected, listed",
+        [(("intern",), "['intern']"), (("intern", "agency"), "['intern', 'agency']")],
+    )
+    def test_role_type_reason_lists_rejected_types_in_brackets(self, rejected, listed):
+        _, reason = _check(
+            {"role_type_stated": "intern"}, shared=_shared(rejected_role_types=rejected)
+        )
+        assert reason == (
+            f"Profile rejects role types {listed} but the posting states "
+            "role type 'intern'."
+        )
+
     def test_eor_violation(self):
         criterion, reason = _check({"eor_stated": "yes"})
         assert criterion == "eor_allowed"

@@ -103,7 +103,7 @@ def _in_area(rules: list[LocationRule], location_stated: str) -> bool:
 def check_location_rules(
     rules: list[LocationRule], arrangement: str, location_stated: str
 ) -> str:
-    """Check a posting's work mode and stated location against a profile's rules.
+    """Check a posting's work mode and stated location against the shared location rules.
 
     Returns "" when compatible, else the failing criterion. No rules, or an
     arrangement that is ""/"unstated", passes. A remote posting passes iff a
@@ -380,7 +380,7 @@ def _requirement_checks(profile, evidence: dict, shared: SharedCriteria) -> tupl
          f"Profile requires employment country {profile.employment_country!r} "
          f"but the posting states {country!r}."),
         ("rejected_role_types", role_type_compatible(rejected, role_type),
-         f"Profile rejects role types {rejected!r} but the "
+         f"Profile rejects role types {list(rejected)!r} but the "
          f"posting states role type {role_type!r}."),
         ("eor_allowed", eor_compatible(profile.eor_allowed, eor),
          f"Profile requires eor_allowed={profile.eor_allowed!r} but the "

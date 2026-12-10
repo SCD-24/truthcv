@@ -221,7 +221,7 @@ A single profile passing all its criteria drives an application
 (single-profile-passes rule); each profile waives criteria independently.
 Record which profile drove each application in the screening report.
 
-The profile's `keywords` and `locations` drive discovery, alongside the global
+The profile's `keywords` and the shared `locationRules` drive discovery, alongside the global
 job boards list on the Agents page (which includes the default boards unless
 the operator has switched one off on the Job Boards page); see §5's Discovery
 subsection. The shared `locationRules` are screening criteria: they are
