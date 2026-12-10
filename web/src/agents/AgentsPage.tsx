@@ -28,7 +28,8 @@ import {
 } from "../api/client";
 import { ButtonSpinner } from "../components/ButtonSpinner";
 import { SettingsModal } from "../settings/SettingsModal";
-import { LocationRulesEditor, areLocationRulesValid } from "./LocationRulesEditor";
+import { parseCommaList } from "./LocationRulesEditor";
+import { SharedCriteriaSection } from "./SharedCriteriaSection";
 import { RunCoverage } from "./RunCoverage";
 import { RunCounters } from "./RunCounters";
 import { RunItemErrors } from "./RunItemErrors";
@@ -45,7 +46,6 @@ import type {
   AgentConfig,
   AgentStatus,
   JobProfile,
-  LocationRule,
   ProfileAnswers,
   RunPage,
   RunRecord,
@@ -172,6 +172,7 @@ export function AgentsPage() {
           <RunNowSection agentEnabled={config.enabled} />
           <RecentRunsSection timeZone={config.runTimezone || DEFAULT_TIMEZONE} />
           <ScheduleSection config={config} onChange={setConfig} />
+          <SharedCriteriaSection config={config} onChange={setConfig} />
           <ProfilesSection
             config={config}
             onChange={setConfig}
@@ -948,7 +949,6 @@ interface ProfileDraft {
   enabled: boolean;
   keywordsText: string;
   titleKeywordsText: string;
-  locationRules: LocationRule[];
   employmentCountry: string;
   eorAllowed: "" | "true" | "false";
   requireEntityVerification: boolean;
@@ -962,19 +962,10 @@ interface ProfileDraft {
   workingLanguage: string;
   glassdoorMin: string;
   glassdoorMinReviews: string;
-  acceptedRoleTypesText: string;
-  rejectedRoleTypesText: string;
 }
 
 function listToText(values: string[]): string {
   return values.join(", ");
-}
-
-function textToList(text: string): string[] {
-  return text
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 function numberToText(n: number | null): string {
@@ -1001,7 +992,6 @@ function profileToDraft(p: JobProfile): ProfileDraft {
     enabled: p.enabled,
     keywordsText: listToText(p.keywords),
     titleKeywordsText: listToText(p.titleKeywords ?? []),
-    locationRules: p.locationRules,
     employmentCountry: p.employmentCountry ?? "",
     eorAllowed: p.eorAllowed === null ? "" : p.eorAllowed ? "true" : "false",
     requireEntityVerification: p.requireEntityVerification,
@@ -1012,8 +1002,6 @@ function profileToDraft(p: JobProfile): ProfileDraft {
     workingLanguage: p.workingLanguage ?? "",
     glassdoorMin: numberToText(p.glassdoorMin),
     glassdoorMinReviews: numberToText(p.glassdoorMinReviews),
-    acceptedRoleTypesText: listToText(p.acceptedRoleTypes),
-    rejectedRoleTypesText: listToText(p.rejectedRoleTypes),
   };
 }
 
@@ -1023,7 +1011,6 @@ function emptyDraft(): ProfileDraft {
     enabled: true,
     keywordsText: "",
     titleKeywordsText: "",
-    locationRules: [{ areas: [], workModes: ["remote"] }],
     employmentCountry: "Germany",
     eorAllowed: "false",
     requireEntityVerification: true,
@@ -1035,8 +1022,6 @@ function emptyDraft(): ProfileDraft {
     workingLanguage: "",
     glassdoorMin: "",
     glassdoorMinReviews: "",
-    acceptedRoleTypesText: "",
-    rejectedRoleTypesText: "",
   };
 }
 
@@ -1044,9 +1029,8 @@ function draftToProfile(d: ProfileDraft): JobProfile {
   return {
     name: d.name.trim(),
     enabled: d.enabled,
-    keywords: textToList(d.keywordsText),
-    titleKeywords: textToList(d.titleKeywordsText),
-    locationRules: d.locationRules,
+    keywords: parseCommaList(d.keywordsText),
+    titleKeywords: parseCommaList(d.titleKeywordsText),
     employmentCountry: d.employmentCountry.trim() || null,
     eorAllowed: d.eorAllowed === "" ? null : d.eorAllowed === "true",
     requireEntityVerification: d.requireEntityVerification,
@@ -1057,8 +1041,6 @@ function draftToProfile(d: ProfileDraft): JobProfile {
     workingLanguage: d.workingLanguage.trim() || null,
     glassdoorMin: textToFloatOrNull(d.glassdoorMin),
     glassdoorMinReviews: textToIntOrNull(d.glassdoorMinReviews),
-    acceptedRoleTypes: textToList(d.acceptedRoleTypesText),
-    rejectedRoleTypes: textToList(d.rejectedRoleTypesText),
   };
 }
 
@@ -1110,7 +1092,7 @@ function validateDrafts(drafts: ProfileDraft[]): string | null {
 /** Job search profiles: each is a card of search criteria the agent matches
  * postings against, plus the two run-shaping numbers (cooldown, per-run cap)
  * that live alongside them on AgentConfig. Multi-item fields (keywords,
- * locations, preferred sources, role types) are edited as comma-separated
+ * preferred sources) are edited as comma-separated
  * text; a blank field means that criterion is off. One explicit Save button
  * PUTs only `profiles`/`cooldownDays`/`maxApplicationsPerRun`, so it never
  * touches the schedule or blocklist sections' fields. */
@@ -1136,8 +1118,6 @@ function ProfilesSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-
-  const rulesValid = drafts.every((d) => areLocationRulesValid(d.locationRules));
 
   function updateDraft(index: number, patch: Partial<ProfileDraft>) {
     setDrafts((cur) => cur.map((d, i) => (i === index ? { ...d, ...patch } : d)));
@@ -1239,26 +1219,6 @@ function ProfilesSection({
                   value={draft.titleKeywordsText}
                   onChange={(e) => updateDraft(index, { titleKeywordsText: e.target.value })}
                   helperText="Comma-separated job titles used for Google searches. Blank means titles are picked out of Keywords automatically."
-                />
-                <LocationRulesEditor
-                  rules={draft.locationRules}
-                  onChange={(locationRules) => updateDraft(index, { locationRules })}
-                />
-                <TextField
-                  label="Accepted role types"
-                  size="small"
-                  fullWidth
-                  value={draft.acceptedRoleTypesText}
-                  onChange={(e) => updateDraft(index, { acceptedRoleTypesText: e.target.value })}
-                  helperText="Comma-separated. Blank means all role types accepted."
-                />
-                <TextField
-                  label="Rejected role types"
-                  size="small"
-                  fullWidth
-                  value={draft.rejectedRoleTypesText}
-                  onChange={(e) => updateDraft(index, { rejectedRoleTypesText: e.target.value })}
-                  helperText="Comma-separated. Blank means none rejected."
                 />
                 <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap" }}>
                   <TextField
@@ -1374,7 +1334,7 @@ function ProfilesSection({
         />
       </Stack>
       <Box>
-        <Button variant="contained" onClick={handleSave} disabled={saving || !rulesValid}>
+        <Button variant="contained" onClick={handleSave} disabled={saving}>
           {saving && <ButtonSpinner />}
           {saving ? "Saving…" : "Save profiles"}
         </Button>

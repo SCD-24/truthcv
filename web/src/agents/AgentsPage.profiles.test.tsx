@@ -53,6 +53,9 @@ function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
     maxPostingAgeDays: null,
     dorkRecency: "d",
     companyBoards: [],
+    locationRules: [{ areas: ["Germany"], workModes: ["remote"] }],
+    acceptedRoleTypes: ["engineer"],
+    rejectedRoleTypes: ["intern"],
     ...overrides,
   };
 }
@@ -63,7 +66,6 @@ function makeProfile(overrides: Partial<JobProfile> = {}): JobProfile {
     enabled: true,
     keywords: [],
     titleKeywords: [],
-    locationRules: [],
     employmentCountry: null,
     eorAllowed: null,
     requireEntityVerification: true,
@@ -74,8 +76,6 @@ function makeProfile(overrides: Partial<JobProfile> = {}): JobProfile {
     workingLanguage: null,
     glassdoorMin: null,
     glassdoorMinReviews: null,
-    acceptedRoleTypes: [],
-    rejectedRoleTypes: [],
     ...overrides,
   };
 }
@@ -244,7 +244,6 @@ describe("AgentsPage profiles section", () => {
         enabled: true,
         keywords: [],
         titleKeywords: [],
-        locationRules: [{ areas: [], workModes: ["remote"] }],
         employmentCountry: "Germany",
         eorAllowed: false,
         requireEntityVerification: true,
@@ -256,40 +255,42 @@ describe("AgentsPage profiles section", () => {
         workingLanguage: null,
         glassdoorMin: null,
         glassdoorMinReviews: null,
-        acceptedRoleTypes: [],
-        rejectedRoleTypes: [],
       },
     ]);
   });
 
-  it("a two-rule profile round-trips through edit and save; the body has no legacy keys", async () => {
-    const locationRules: JobProfile["locationRules"] = [
-      { areas: ["Germany"], workModes: ["remote"] },
-      { areas: ["Karlsruhe"], workModes: ["remote", "hybrid", "on_site"] },
-    ];
-    await renderLoaded(makeConfig({ profiles: [makeProfile({ name: "DE", locationRules })] }));
+  it("a profile save does not send the shared location rules or role types", async () => {
+    await renderLoaded(makeConfig({ profiles: [makeProfile({ name: "DE" })] }));
 
     fireEvent.change(screen.getByLabelText("Salary ask min"), { target: { value: "80000" } });
     vi.mocked(updateAgentConfig).mockResolvedValueOnce(
-      makeConfig({ profiles: [makeProfile({ name: "DE", locationRules })] }),
+      makeConfig({ profiles: [makeProfile({ name: "DE" })] }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Save profiles" }));
 
     await vi.waitFor(() => expect(updateAgentConfig).toHaveBeenCalled());
-    const profile = vi.mocked(updateAgentConfig).mock.calls[0][0].profiles?.[0];
-    expect(profile?.locationRules).toEqual(locationRules);
-    expect(profile).not.toHaveProperty("locations");
-    expect(profile).not.toHaveProperty("remoteModel");
+    const body = vi.mocked(updateAgentConfig).mock.calls[0][0];
+    expect(body).not.toHaveProperty("locationRules");
+    expect(body).not.toHaveProperty("acceptedRoleTypes");
+    expect(body).not.toHaveProperty("rejectedRoleTypes");
+    const profile = body.profiles?.[0];
+    expect(profile).not.toHaveProperty("locationRules");
+    expect(profile).not.toHaveProperty("acceptedRoleTypes");
+    expect(profile).not.toHaveProperty("rejectedRoleTypes");
   });
 
-  it("Save is blocked while a location rule has no work mode ticked", async () => {
-    await renderLoaded(makeConfig({ profiles: [makeProfile({ name: "P1" })] }));
+  it("shows the shared criteria section before the profiles, and no rule editor or role types on profile cards", async () => {
+    await renderLoaded(
+      makeConfig({ profiles: [makeProfile({ name: "A" }), makeProfile({ name: "B" })] }),
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
-    fireEvent.click(screen.getByLabelText("Remote"));
-
-    expect(screen.getByText("Tick at least one work mode.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save profiles" }) as HTMLButtonElement).disabled).toBe(true);
+    const shared = screen.getByRole("heading", { name: "Search criteria for all profiles" });
+    const profiles = screen.getByRole("heading", { name: "Job profiles" });
+    expect(shared.compareDocumentPosition(profiles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // One editor and one pair of role-type fields on the page: the shared one.
+    expect(screen.getAllByRole("button", { name: "Add rule" })).toHaveLength(1);
+    expect(screen.getAllByLabelText("Accepted role types")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Rejected role types")).toHaveLength(1);
   });
 
   it("a profile's currency survives an edit and save unchanged", async () => {
