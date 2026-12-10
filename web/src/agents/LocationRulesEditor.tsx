@@ -10,7 +10,8 @@ const MODES: { mode: WorkMode; label: string }[] = [
 
 const NO_MODE_ERROR = "Tick at least one work mode.";
 
-export function parseAreas(text: string): string[] {
+/** Splits comma-separated text into trimmed, non-blank items. */
+export function parseCommaList(text: string): string[] {
   return text.split(",").map((a) => a.trim()).filter(Boolean);
 }
 
@@ -23,7 +24,7 @@ function AreasField({ index, areas, onChange }: { index: number; areas: string[]
   useEffect(() => {
     // Resync only when the parent changed the areas (e.g. a row was removed),
     // so a trailing comma typed by the user is not eaten.
-    if (parseAreas(text).join("\n") !== areas.join("\n")) setText(areas.join(", "));
+    if (parseCommaList(text).join("\n") !== areas.join("\n")) setText(areas.join(", "));
   }, [areas]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <TextField
@@ -32,7 +33,7 @@ function AreasField({ index, areas, onChange }: { index: number; areas: string[]
       value={text}
       onChange={(e) => {
         setText(e.target.value);
-        onChange(parseAreas(e.target.value));
+        onChange(parseCommaList(e.target.value));
       }}
       helperText="Comma-separated. Blank means anywhere. List nearby towns by name; no distance matching."
       fullWidth
@@ -77,14 +78,9 @@ function RuleRow({ index, rule, onChange, onRemove }: RowProps) {
 export interface LocationRulesEditorProps {
   rules: LocationRule[];
   onChange: (rules: LocationRule[]) => void;
-  onValidityChange?: (valid: boolean) => void;
 }
 
-export function LocationRulesEditor({ rules, onChange, onValidityChange }: LocationRulesEditorProps) {
-  const valid = areLocationRulesValid(rules);
-  useEffect(() => {
-    onValidityChange?.(valid);
-  }, [valid]); // eslint-disable-line react-hooks/exhaustive-deps
+export function LocationRulesEditor({ rules, onChange }: LocationRulesEditorProps) {
   return (
     <Box component="fieldset" sx={{ border: 0, p: 0, m: 0, display: "grid", gap: 1.5 }}>
       <Typography component="legend" variant="subtitle1">Location rules</Typography>

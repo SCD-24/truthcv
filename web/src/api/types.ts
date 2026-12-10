@@ -776,7 +776,6 @@ export interface JobProfile {
   enabled: boolean;
   keywords: string[];
   titleKeywords: string[];
-  locationRules: LocationRule[];
   employmentCountry: string | null;
   eorAllowed: boolean | null;
   requireEntityVerification: boolean;
@@ -791,8 +790,6 @@ export interface JobProfile {
   workingLanguage: string | null;
   glassdoorMin: number | null;
   glassdoorMinReviews: number | null;
-  acceptedRoleTypes: string[];
-  rejectedRoleTypes: string[];
 }
 
 /** One job board the agent searches AND a site you sign in to.
@@ -895,6 +892,10 @@ export interface AgentConfig {
   /** IANA zone the `runAt` slots are wall-clock times in (default 'UTC'). */
   runTimezone: string;
   profiles: JobProfile[];
+  /** Search criteria shared by every profile. */
+  locationRules: LocationRule[];
+  acceptedRoleTypes: string[];
+  rejectedRoleTypes: string[];
   jobBoards: JobBoard[];
   targetCompanies: string[];
   cooldownDays: number | null;
@@ -927,6 +928,9 @@ export type AgentConfigUpdate = Partial<
     | "runDays"
     | "runTimezone"
     | "profiles"
+    | "locationRules"
+    | "acceptedRoleTypes"
+    | "rejectedRoleTypes"
     | "jobBoards"
     | "targetCompanies"
     | "cooldownDays"
