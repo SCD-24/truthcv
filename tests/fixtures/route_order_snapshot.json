@@ -53,6 +53,14 @@
   },
   {
     "class": "APIRoute",
+    "path": "/api/screenings/rejected/clear",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "clear_rejected_screenings"
+  },
+  {
+    "class": "APIRoute",
     "path": "/api/runs",
     "methods": [
       "GET"

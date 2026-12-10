@@ -350,6 +350,35 @@ def test_rejected_route_category_filter_keeps_counts_for_all_categories(client):
     assert (unknown["items"], unknown["total"]) == ([], 0)
 
 
+# --- POST screenings/rejected/clear ---------------------------------------------
+
+def test_clear_rejected_route_clears_all_and_keeps_records(client):
+    _post_agent_rejection(client, "Acme", "salary_floor")
+    _store_operator_rejection("Beta")
+    r = client.post("/api/screenings/rejected/clear", json={})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"cleared": 2}
+    assert client.get("/api/screenings/rejected").json()["items"] == []
+    assert len(client.get("/api/screenings").json()) == 2
+
+
+def test_clear_rejected_route_category_narrows(client):
+    _post_agent_rejection(client, "Acme", "salary_floor")
+    kept = _post_agent_rejection(client, "Beta", "role_fit")
+    r = client.post("/api/screenings/rejected/clear", json={"category": "salary_floor"})
+    assert r.json() == {"cleared": 1}
+    remaining = client.get("/api/screenings/rejected").json()
+    assert [i["id"] for i in remaining["items"]] == [kept["id"]]
+    assert len(client.get("/api/screenings").json()) == 2
+
+
+def test_clear_rejected_route_unknown_category_clears_nothing(client):
+    _post_agent_rejection(client, "Acme", "salary_floor")
+    r = client.post("/api/screenings/rejected/clear", json={"category": "bogus"})
+    assert r.json() == {"cleared": 0}
+    assert client.get("/api/screenings/rejected").json()["total"] == 1
+
+
 # --- GET screenings/ledger ------------------------------------------------------
 
 def _store_ledger_record(monkeypatch, n, created_at, **fields):

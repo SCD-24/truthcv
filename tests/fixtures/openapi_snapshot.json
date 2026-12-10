@@ -2122,6 +2122,30 @@
         "title": "CategoryCountModel",
         "type": "object"
       },
+      "ClearRejectedRequest": {
+        "description": "POST /screenings/rejected/clear: which rejected category to clear.",
+        "properties": {
+          "category": {
+            "default": "all",
+            "title": "Category",
+            "type": "string"
+          }
+        },
+        "title": "ClearRejectedRequest",
+        "type": "object"
+      },
+      "ClearRejectedResult": {
+        "description": "POST /screenings/rejected/clear response: how many rejections were cleared.",
+        "properties": {
+          "cleared": {
+            "default": 0,
+            "title": "Cleared",
+            "type": "integer"
+          }
+        },
+        "title": "ClearRejectedResult",
+        "type": "object"
+      },
       "CompanyBoardModel": {
         "description": "Resolved company board entry (response-only).",
         "properties": {
@@ -8796,6 +8820,45 @@
           }
         },
         "summary": "List Rejected Screenings"
+      }
+    },
+    "/api/screenings/rejected/clear": {
+      "post": {
+        "description": "Hide the rejected screenings in `category` (default all) from the Rejected list.\n\nDeclared before the `/screenings/{screening_id}` routes so `rejected` is\nnever read as an id. Records are kept, so postings stay blocked; an\nunknown category clears nothing and returns `{cleared: 0}`.",
+        "operationId": "clear_rejected_screenings_api_screenings_rejected_clear_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearRejectedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearRejectedResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Rejected Screenings"
       }
     },
     "/api/screenings/{screening_id}": {

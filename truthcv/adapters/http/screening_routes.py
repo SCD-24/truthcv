@@ -32,7 +32,12 @@ from .schemas import (
     ScreeningCreate,
     ScreeningModel,
 )
-from .schemas.screenings import ScreeningLedgerItemModel, ScreeningLedgerResponse
+from .schemas.screenings import (
+    ClearRejectedRequest,
+    ClearRejectedResult,
+    ScreeningLedgerItemModel,
+    ScreeningLedgerResponse,
+)
 
 router = APIRouter()
 
@@ -94,6 +99,17 @@ def list_rejected_screenings(
         offset=page.offset,
         categories=[CategoryCountModel(key=k, count=c) for k, c in page.counts],
     )
+
+
+@router.post("/screenings/rejected/clear", response_model=ClearRejectedResult)
+def clear_rejected_screenings(body: ClearRejectedRequest) -> ClearRejectedResult:
+    """Hide the rejected screenings in `category` (default all) from the Rejected list.
+
+    Declared before the `/screenings/{screening_id}` routes so `rejected` is
+    never read as an id. Records are kept, so postings stay blocked; an
+    unknown category clears nothing and returns `{cleared: 0}`.
+    """
+    return ClearRejectedResult(cleared=screenings_service.clear_rejected(body.category))
 
 
 # Default page size for GET /screenings/ledger; the service clamps the bounds.
