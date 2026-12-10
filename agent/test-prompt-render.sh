@@ -84,21 +84,26 @@ if ! grep -B1 'run_harness "\$POSTING_PROMPT_FILE"' "$DAILY_APPLY_SRC" | grep -q
 fi
 echo "PASS: REASON_FILE cleared before each apply session"
 
-echo "Testing: PROFILE_CRITERIA_JQ renders location rules and no longer reads remoteModel..."
+echo "Testing: PROFILE_CRITERIA_JQ renders the shared location rules and role types for every enabled profile..."
 JQ_DEF="$(awk "/^PROFILE_CRITERIA_JQ='/,/^'\$/" "$DAILY_APPLY_SRC")"
 eval "$JQ_DEF"
 render_profile() { jq -r "$PROFILE_CRITERIA_JQ" <<<"$1"; }
-RULES_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"remoteModel":"office","locationRules":[{"areas":["Germany"],"workModes":["remote"]},{"areas":["Karlsruhe"],"workModes":["remote","hybrid","on_site"]}]}]}')"
-case "$RULES_OUT" in *'    - Allowed: remote in Germany'*) ;; *) echo "FAIL: Germany remote rule line missing: $RULES_OUT"; exit 1 ;; esac
-case "$RULES_OUT" in *'    - Allowed: remote, hybrid, on-site in Karlsruhe'*) ;; *) echo "FAIL: Karlsruhe all-modes rule line missing: $RULES_OUT"; exit 1 ;; esac
-case "$RULES_OUT" in *'Remote model'*|*office*) echo "FAIL: rendered text still reads remoteModel: $RULES_OUT"; exit 1 ;; esac
-ANYWHERE_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"locationRules":[{"areas":[],"workModes":["remote","hybrid"]}]}]}')"
+RULES_OUT="$(render_profile '{"locationRules":[{"areas":["Germany"],"workModes":["remote"]},{"areas":["Karlsruhe"],"workModes":["remote","hybrid","on_site"]}],"acceptedRoleTypes":["engineer","lead"],"rejectedRoleTypes":["intern"],"profiles":[{"name":"P1","enabled":true},{"name":"P2","enabled":true},{"name":"Off","enabled":false}]}')"
+for want in '### Profile: P1' '### Profile: P2' ; do
+  case "$RULES_OUT" in *"$want"*) ;; *) echo "FAIL: $want missing: $RULES_OUT"; exit 1 ;; esac
+done
+case "$RULES_OUT" in *'### Profile: Off'*) echo "FAIL: disabled profile rendered: $RULES_OUT"; exit 1 ;; esac
+for want in '    - Allowed: remote in Germany' '    - Allowed: remote, hybrid, on-site in Karlsruhe' 'Accepted role types: engineer, lead' 'Rejected role types: intern'; do
+  [[ "$(grep -cF -- "$want" <<<"$RULES_OUT")" -eq 2 ]] || { echo "FAIL: '$want' not rendered once per enabled profile: $RULES_OUT"; exit 1; }
+done
+ANYWHERE_OUT="$(render_profile '{"locationRules":[{"areas":[],"workModes":["remote","hybrid"]}],"profiles":[{"name":"P","enabled":true}]}')"
 case "$ANYWHERE_OUT" in *'    - Allowed: remote, hybrid anywhere'*) ;; *) echo "FAIL: anywhere rule line missing: $ANYWHERE_OUT"; exit 1 ;; esac
-NONE_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"locationRules":[]}]}')"
+NONE_OUT="$(render_profile '{"locationRules":[],"profiles":[{"name":"P","enabled":true}]}')"
 case "$NONE_OUT" in *'Location rules: none (any location and work mode)'*) ;; *) echo "FAIL: no-rules line missing: $NONE_OUT"; exit 1 ;; esac
+case "$NONE_OUT" in *'Accepted role types: not configured'*'Rejected role types: not configured'*) ;; *) echo "FAIL: empty role types not rendered as not configured: $NONE_OUT"; exit 1 ;; esac
 UNSET_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true}]}')"
 case "$UNSET_OUT" in *'Location rules: none (any location and work mode)'*) ;; *) echo "FAIL: absent locationRules not rendered as no rules: $UNSET_OUT"; exit 1 ;; esac
-echo "PASS: PROFILE_CRITERIA_JQ renders rules, anywhere and no-rules cases"
+echo "PASS: PROFILE_CRITERIA_JQ renders shared rules and role types per profile, anywhere and no-rules cases"
 
 echo ""
 echo "All tests passed!"

@@ -6,6 +6,13 @@ import path from 'node:path';
 const SCRIPT = path.resolve(__dirname, '../agent-config.js');
 const MAX_BUFFER = 16 * 1024 * 1024;
 
+/** Location rules and role types are shared by all profiles: top-level on the config. */
+const SHARED = {
+  locationRules: [{ areas: ['Germany'], workModes: ['remote'] }],
+  acceptedRoleTypes: ['engineer'],
+  rejectedRoleTypes: ['intern'],
+};
+
 interface RunResult {
   status: number | null;
   stdout: string;
@@ -61,12 +68,14 @@ describe('agent-config.js — stdout is drained before exit', () => {
     const profiles = Array.from({ length: PROFILE_COUNT }, (_, i) => ({
       id: `profile-${i}`,
       enabled: true,
-      locationRules: [{ areas: ['Germany'], workModes: ['remote'] }],
       description: 'x'.repeat(1024),
     }));
     // Mirrors the keys the job_config branch emits, in order.
     const expectedPayload = {
       profiles,
+      locationRules: SHARED.locationRules,
+      acceptedRoleTypes: SHARED.acceptedRoleTypes,
+      rejectedRoleTypes: SHARED.rejectedRoleTypes,
       targetCompanies: [],
       cooldownDays: 30,
       cooldownDaysSameRole: undefined,
@@ -84,7 +93,7 @@ describe('agent-config.js — stdout is drained before exit', () => {
     const expected = JSON.stringify(expectedPayload);
     expect(expected.length).toBeGreaterThan(256 * 1024);
 
-    const server = await serveJson(JSON.stringify({ profiles, cooldownDays: 30 }));
+    const server = await serveJson(JSON.stringify({ profiles, cooldownDays: 30, ...SHARED }));
     try {
       const res = await runConfig('job_config', { mcpUrl: server.url });
       expect(res.status).toBe(0);
@@ -94,6 +103,16 @@ describe('agent-config.js — stdout is drained before exit', () => {
     } finally {
       server.close();
     }
+  });
+
+  it('forwards the shared location rules and role types on the fake job_config path', async () => {
+    const res = await runConfig('job_config', { fake: JSON.stringify({ profiles: [{ name: 'P', enabled: true }], ...SHARED }) });
+    expect(res.status).toBe(0);
+    const out = JSON.parse(res.stdout);
+    expect(out.locationRules).toEqual(SHARED.locationRules);
+    expect(out.acceptedRoleTypes).toEqual(SHARED.acceptedRoleTypes);
+    expect(out.rejectedRoleTypes).toEqual(SHARED.rejectedRoleTypes);
+    expect(out.profiles[0]).not.toHaveProperty('locationRules');
   });
 
   it('prints the fake mode and exits 0', async () => {
