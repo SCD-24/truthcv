@@ -100,6 +100,9 @@ export interface ScreeningVerdict {
    * 'unstated' means the agent looked and the posting did not say, and ''
    * means not applicable. */
   eorStated: string;
+  /** The location text the posting itself states, verbatim (e.g.
+   * "Karlsruhe, Germany"), or '' when it states none. */
+  locationStated: string;
 }
 
 /** The result shape this handler returns, mirroring every other built-in's
@@ -144,7 +147,7 @@ export const screenPostingTool: ToolDefinition = {
     "(one of remote_model, working_language, salary_floor, employment_country, rejected_role_types, " +
     "eor_allowed, role_fit, posting_age, cooldown, other, or '' — specifics go in reason), " +
     "'reason', 'remote_arrangement', 'language_requirement', 'salary_stated', " +
-    "'employment_country_stated', 'role_type_stated' and 'eor_stated' (the posting's OWN " +
+    "'employment_country_stated', 'role_type_stated', 'location_stated' (the location text the posting itself states, verbatim, or '' if none) and 'eor_stated' (the posting's OWN " +
     "stated values, never the profile's — eor_stated is ''/'yes'/'no'/'unstated', reflecting " +
     "whether the posting states hiring is through an EOR / employer-of-record arrangement: " +
     "'yes' means the posting states employment IS via an EOR, 'no' means it states direct " +
@@ -199,7 +202,8 @@ const SCREENING_SYSTEM_PROMPT =
   'none), and "eorStated" (whether the posting states hiring is through an EOR / ' +
   'employer-of-record arrangement: "yes" if the posting states employment IS via an EOR, ' +
   '"no" if it states direct employment, "unstated" if you looked and it does not say, or ' +
-  '"" if not applicable). Never ' +
+  '"" if not applicable), and "locationStated" (the location text the POSTING ITSELF states, ' +
+  'verbatim, e.g. "Karlsruhe, Germany", or "" if it states none). Never ' +
   'guess a verdict for a posting you could not read — use screeningBlocker instead. Never ' +
   'report a stated value the posting does not itself state, and never copy it from the ' +
   'profile — judge and report only what the posting says. ' +
@@ -373,6 +377,7 @@ function parseVerdict(text: string): ScreeningVerdict | undefined {
     employmentCountryStated: typeof raw.employmentCountryStated === 'string' ? raw.employmentCountryStated : '',
     roleTypeStated: typeof raw.roleTypeStated === 'string' ? raw.roleTypeStated : '',
     eorStated: knownOrEmpty(raw.eorStated, EOR_STATED_VALUES),
+    locationStated: typeof raw.locationStated === 'string' ? raw.locationStated : '',
   };
 }
 
@@ -495,6 +500,7 @@ function toRecordScreeningFields(verdict: ScreeningVerdict): Record<string, stri
     employment_country_stated: verdict.employmentCountryStated,
     role_type_stated: verdict.roleTypeStated,
     eor_stated: verdict.eorStated,
+    location_stated: verdict.locationStated,
   };
 }
 

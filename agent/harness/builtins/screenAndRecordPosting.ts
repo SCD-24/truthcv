@@ -12,6 +12,7 @@ const REQUIRED_FIELDS = INPUT_FIELDS.slice(0, 7);
 const EVIDENCE_FIELDS = [
   'verdict', 'screening_blocker', 'failing_criterion', 'reason', 'remote_arrangement',
   'language_requirement', 'salary_stated', 'employment_country_stated', 'role_type_stated', 'eor_stated',
+  'location_stated',
 ] as const;
 
 export const screenAndRecordPostingTool: ToolDefinition = {

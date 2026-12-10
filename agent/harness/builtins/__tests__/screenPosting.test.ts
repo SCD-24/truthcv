@@ -63,6 +63,7 @@ const VALID_VERDICT_JSON = JSON.stringify({
   employmentCountryStated: '',
   roleTypeStated: '',
   eorStated: '',
+  locationStated: '',
 });
 
 describe('screenPosting', () => {
@@ -88,6 +89,7 @@ describe('screenPosting', () => {
       employment_country_stated: '',
       role_type_stated: '',
       eor_stated: '',
+      location_stated: '',
     });
   });
 
@@ -109,6 +111,7 @@ describe('screenPosting', () => {
         'employment_country_stated',
         'role_type_stated',
         'eor_stated',
+        'location_stated',
       ].sort(),
     );
   });
@@ -207,6 +210,29 @@ describe('screenPosting', () => {
     expect(verdict.verdict).toBe('passed');
     expect(verdict.screening_blocker).toBe('');
     expect(verdict.remote_arrangement).toBe('');
+  });
+
+  it('asks the screening model for locationStated and forwards it as location_stated', async () => {
+    let systemPrompt = '';
+    const adapter: ProviderAdapter = {
+      async *sendMessage(request) {
+        systemPrompt = request.systemPrompt;
+        yield doneWith(JSON.stringify({ ...JSON.parse(VALID_VERDICT_JSON), locationStated: 'Karlsruhe, Germany' }));
+      },
+    };
+
+    const result = await screenPosting(VALID_ARGS, adapter);
+
+    expect(systemPrompt).toContain('locationStated');
+    expect(JSON.parse(result.content).location_stated).toBe('Karlsruhe, Germany');
+  });
+
+  it("defaults location_stated to '' when locationStated is missing or non-string", async () => {
+    const { locationStated: _omit, ...without } = JSON.parse(VALID_VERDICT_JSON);
+    for (const reply of [without, { ...without, locationStated: 7 }]) {
+      const result = await screenPosting(VALID_ARGS, stubAdapter([doneWith(JSON.stringify(reply))]));
+      expect(JSON.parse(result.content).location_stated).toBe('');
+    }
   });
 
   it('parses the four new stated-evidence fields when present', async () => {

@@ -12,6 +12,7 @@ const proposal = {
   verdict: 'passed', screeningBlocker: '', failingCriterion: '', reason: 'matches',
   remoteArrangement: 'remote', languageRequirement: '', salaryStated: '',
   employmentCountryStated: 'Germany', roleTypeStated: 'permanent', eorStated: 'no',
+  locationStated: 'Karlsruhe, Germany',
 };
 function adapter(reply: string = JSON.stringify(proposal)) {
   const sendMessage = vi.fn(async function* () {
@@ -38,10 +39,18 @@ describe('screenAndRecordPosting', () => {
       verdict: 'passed', screening_blocker: '', failing_criterion: '', reason: 'matches',
       remote_arrangement: 'remote', language_requirement: '', salary_stated: '',
       employment_country_stated: 'Germany', role_type_stated: 'permanent', eor_stated: 'no',
+      location_stated: 'Karlsruhe, Germany',
     });
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.content)).toEqual({ id: 'screen-17', created: true, verdict: 'passed', screening_blocker: '', actionable: true });
     expect(result.content).not.toContain('posting_text');
+  });
+
+  it("forwards location_stated '' when the screening verdict omits locationStated", async () => {
+    const { locationStated: _omit, ...without } = proposal;
+    const record = vi.fn(async () => stored());
+    await screenAndRecordPosting(args, adapter(JSON.stringify(without)), record);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ location_stated: '' }));
   });
 
   it('rejects missing metadata and caller-supplied verdict before model work', async () => {
