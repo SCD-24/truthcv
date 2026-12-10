@@ -312,20 +312,20 @@ def _enable_profile(
 
     Used by every queueing test: record_screening now refuses to queue a
     verdict with no matching enabled profile, so tests exercising the
-    queueing path must first give it one to check evidence against.
+    queueing path must first give it one to check evidence against. The
+    location rules (given, or derived from ``remote_model``) are saved as the
+    config's shared criteria, which every profile is judged against.
     """
     from truthcv.domain.agentconfig import store as agent_config_store
+    from truthcv.domain.agentconfig.workmode import legacy_rules
 
     cfg = agent_config_store.load()
     cfg.profiles = [
         agent_config_store.JobProfile(
-            name=name,
-            enabled=True,
-            remote_model=remote_model,
-            working_language=working_language,
-            location_rules=location_rules or [],
+            name=name, enabled=True, working_language=working_language
         )
     ]
+    cfg.location_rules = location_rules or legacy_rules(None, remote_model)
     agent_config_store.save(cfg)
 
 
@@ -797,15 +797,15 @@ def test_record_screening_downgrades_verdict_on_remote_model_contradiction(data_
     assert s["approval"] != "pending"
 
 
-def _screen_hybrid(slug: str, **extra) -> dict:
-    """Record a passed hybrid posting against the hybrid-in-Karlsruhe profile."""
+def _screen_hybrid(slug: str, profile: str = "default", **extra) -> dict:
+    """Record a passed hybrid posting against the named profile."""
     return tools_ledger.record_screening(
         url=f"https://jobs.example.com/postings/{slug}",
         role="Data Engineer",
         company="ExampleCo",
         verdict="passed",
         posting_text=_long_posting_text("Data Engineer", "ExampleCo"),
-        profile="default",
+        profile=profile,
         remote_arrangement="hybrid",
         **extra,
     )
@@ -834,6 +834,45 @@ def test_record_screening_holds_hybrid_with_empty_location_stated(data_dir):
     s = _screen_hybrid("hybrid-unstated", location_stated="")
     assert s["verdict"] == "deferred"
     assert s["approval"] == "pending"
+
+
+def _enable_two_profiles_with_shared_karlsruhe() -> None:
+    """Enable profiles "a" and "b", both with empty own rules, and share a Karlsruhe rule."""
+    from truthcv.domain.agentconfig import store as agent_config_store
+    from truthcv.domain.agentconfig.workmode import LocationRule
+
+    cfg = agent_config_store.load()
+    cfg.profiles = [agent_config_store.JobProfile(name=n, enabled=True) for n in ("a", "b")]
+    cfg.location_rules = [LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])]
+    cfg.accepted_role_types = ["permanent"]
+    cfg.rejected_role_types = ["contract"]
+    agent_config_store.save(cfg)
+
+
+def test_get_job_profiles_returns_shared_criteria_for_every_profile(data_dir):
+    """Each profile carries the shared location rules and role types, and no legacy keys."""
+    _enable_two_profiles_with_shared_karlsruhe()
+    profiles = tools_ledger.get_job_profiles()
+    assert [p["name"] for p in profiles] == ["a", "b"]
+    for p in profiles:
+        assert p["location_rules"] == [{"areas": ["Karlsruhe"], "work_modes": ["hybrid"]}]
+        assert p["accepted_role_types"] == ["permanent"]
+        assert p["rejected_role_types"] == ["contract"]
+        assert "locations" not in p
+        assert "remote_model" not in p
+
+
+@pytest.mark.parametrize("profile", ["a", "b"])
+def test_record_screening_downgrades_hybrid_outside_shared_areas_under_any_profile(
+    data_dir, profile
+):
+    """The shared location rules judge a hybrid posting identically under either profile."""
+    _enable_two_profiles_with_shared_karlsruhe()
+    s = _screen_hybrid(
+        f"shared-{profile}", location_stated="Berlin, Germany", profile=profile
+    )
+    assert s["verdict"] == "rejected"
+    assert s["failing_criterion"] == "location"
 
 
 def test_record_screening_accepts_hybrid_in_listed_area(data_dir):
