@@ -12,14 +12,12 @@ from __future__ import annotations
 
 import re
 
+from truthcv.domain.agentconfig.workmode import WORK_MODES, canonical_text
+
 # The posting's own stated remote arrangement. "" means the field was not
 # supplied at all; "unstated" means the agent read the posting and it simply
 # did not say — the two are kept distinct because a caller may care which.
-REMOTE_ARRANGEMENT_VALUES = ("", "remote", "hybrid", "on_site", "unstated")
-
-# Aliases job boards and postings commonly use for "on_site", normalised
-# before comparison against REMOTE_ARRANGEMENT_VALUES.
-_ON_SITE_ALIASES = frozenset({"onsite", "on-site", "office"})
+REMOTE_ARRANGEMENT_VALUES = ("", *WORK_MODES, "unstated")
 
 # Free-text language requirement values that mean "no requirement stated".
 _NO_LANGUAGE_VALUES = frozenset(
@@ -62,9 +60,7 @@ def validate_remote_arrangement(value: str) -> str:
     aliases "onsite"/"on-site"/"office" to "on_site". The result must be one
     of ``REMOTE_ARRANGEMENT_VALUES``.
     """
-    cleaned = value.strip().casefold() if isinstance(value, str) else ""
-    if cleaned in _ON_SITE_ALIASES:
-        cleaned = "on_site"
+    cleaned = canonical_text(value)
     if cleaned not in REMOTE_ARRANGEMENT_VALUES:
         raise ValueError(
             f"Unknown remote arrangement {value!r}. Use one of: "
@@ -86,21 +82,6 @@ def validate_language_requirement(value: str) -> str:
     return cleaned
 
 
-def _normalise_remote_model(value: str) -> str:
-    """Normalise a free-text profile remote-model value for comparison.
-
-    Same normalisation as ``validate_remote_arrangement`` (strip, casefold,
-    map the "onsite"/"on-site"/"office" aliases to "on_site"), but never
-    raises: ``JobProfile.remote_model`` is a plain free-text field, not a
-    validated enum, so an unrecognised value is returned as-is (casefolded)
-    for the "accepts anything" fallback in ``remote_compatible`` to handle.
-    """
-    cleaned = value.strip().casefold() if isinstance(value, str) else ""
-    if cleaned in _ON_SITE_ALIASES:
-        cleaned = "on_site"
-    return cleaned
-
-
 def remote_compatible(profile_remote_model: str | None, arrangement: str) -> bool:
     """Whether a posting's stated ``arrangement`` fits ``profile_remote_model``.
 
@@ -114,7 +95,7 @@ def remote_compatible(profile_remote_model: str | None, arrangement: str) -> boo
     """
     if not profile_remote_model:
         return True
-    allowed = _COMPATIBLE_ARRANGEMENTS.get(_normalise_remote_model(profile_remote_model))
+    allowed = _COMPATIBLE_ARRANGEMENTS.get(canonical_text(profile_remote_model))
     if allowed is None:
         return True
     return arrangement in allowed
