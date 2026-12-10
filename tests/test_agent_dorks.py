@@ -8,7 +8,7 @@ import pytest
 from truthcv.domain.agentconfig import boards as boards_module
 from truthcv.domain.agentconfig import dorks
 from truthcv.domain.agentconfig.store import JobBoard, JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 
 
 def test_every_keyword_is_quoted():
@@ -458,6 +458,69 @@ def test_compose_direct_boards_unions_locations_and_carries_every_rule():
         {"areas": ["Karlsruhe"], "work_modes": ["remote", "hybrid", "on_site"]},
     ]
     assert "remote_model" not in profile
+
+
+def _shared_two_rules():
+    return SharedCriteria(
+        location_rules=(LocationRule(["Germany"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID, ON_SITE])),
+        rejected_role_types=("contract", "internship"),
+    )
+
+
+def test_shared_criteria_drive_per_profile_per_rule_queries_with_shared_negatives():
+    profiles = [
+        JobProfile(name="a", enabled=True, keywords=["backend"]),
+        JobProfile(name="b", enabled=True, keywords=["frontend"]),
+    ]
+    entries = dorks.compose_queries(profiles, "none", ["ashby"], shared=_shared_two_rules())
+    assert [(e["profile"], e["query"]) for e in entries] == [
+        ("a", 'site:jobs.ashbyhq.com "Germany" ("remote" | "fully remote" | "work from home") "backend" -"contract" -"internship"'),
+        ("b", 'site:jobs.ashbyhq.com "Germany" ("remote" | "fully remote" | "work from home") "frontend" -"contract" -"internship"'),
+        ("a", 'site:jobs.ashbyhq.com "Karlsruhe" "backend" -"contract" -"internship"'),
+        ("b", 'site:jobs.ashbyhq.com "Karlsruhe" "frontend" -"contract" -"internship"'),
+    ]
+
+
+def test_shared_criteria_win_over_differing_profile_values():
+    p = JobProfile(
+        name="p",
+        enabled=True,
+        keywords=["backend"],
+        location_rules=[LocationRule(["Paris"], [ON_SITE])],
+        rejected_role_types=["freelance"],
+    )
+    shared = SharedCriteria(location_rules=(LocationRule(["Berlin"], [ON_SITE]),), rejected_role_types=("contract",))
+    (entry,) = dorks.compose_profile_queries(p, "none", ["ashby"], shared=shared)
+    assert entry["query"] == 'site:jobs.ashbyhq.com "Berlin" "backend" -"contract"'
+
+
+def test_empty_shared_criteria_ignore_the_profile_own_values():
+    p = JobProfile(
+        name="p",
+        enabled=True,
+        keywords=["backend"],
+        location_rules=[LocationRule(["Paris"], [ON_SITE])],
+        rejected_role_types=["freelance"],
+    )
+    (entry,) = dorks.compose_profile_queries(p, "none", ["ashby"], shared=SharedCriteria())
+    assert entry["query"] == 'site:jobs.ashbyhq.com "backend"'
+
+
+def test_direct_boards_carry_shared_values_for_every_profile():
+    profiles = [
+        JobProfile(name="a", enabled=True, keywords=["backend"], location_rules=[LocationRule(["Paris"], [ON_SITE])]),
+        JobProfile(name="b", enabled=True, keywords=["frontend"], rejected_role_types=["freelance"]),
+    ]
+    board = JobBoard(source="https://boards.acme.io/careers", mode="direct")
+    (entry,) = dorks.compose_direct_boards(profiles, [board], shared=_shared_two_rules())
+    assert [p["profile"] for p in entry["profiles"]] == ["a", "b"]
+    for profile in entry["profiles"]:
+        assert profile["locations"] == ["Germany", "Karlsruhe"]
+        assert profile["location_rules"] == [
+            {"areas": ["Germany"], "work_modes": ["remote"]},
+            {"areas": ["Karlsruhe"], "work_modes": ["remote", "hybrid", "on_site"]},
+        ]
+        assert profile["rejected_role_types"] == ["contract", "internship"]
 
 
 def test_compose_direct_boards_empty_when_no_direct_boards():
