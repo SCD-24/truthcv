@@ -125,9 +125,11 @@ non-empty `open_contradictions`, **stop for that company and report it** — do
 not apply, and do not attempt to adjudicate which side is right yourself; that
 is the operator's call.
 
-Judge each posting by the matched profile's own fields:
+Judge each posting by the matched profile's own fields, and by the location
+rules and role types, which are shared by all profiles:
 
-- **`locationRules`** — where and how the operator will work. Each rule lists
+- **`locationRules`** (shared by all profiles) — where and how the operator
+  will work. Each rule lists
   `areas` (empty means anywhere) and the `workModes` it allows (`remote`,
   `hybrid`, `on_site`). No rules means no location filter. If the posting's
   own fields contradict each other, see §7.
@@ -150,8 +152,8 @@ Judge each posting by the matched profile's own fields:
 - **`glassdoorMin` / `glassdoorMinReviews`** — the employer-review threshold,
   and the review count under which it is waived. Record the rating and review
   count you found with `record_company_finding`, source_class `review_site`.
-- **`acceptedRoleTypes` / `rejectedRoleTypes`** — which kinds of roles this
-  profile targets and which it excludes.
+- **`acceptedRoleTypes` / `rejectedRoleTypes`** (shared by all profiles) —
+  which kinds of roles the operator targets and which they exclude.
 
 ### Recording company research — `record_company_finding`
 
@@ -222,7 +224,7 @@ Record which profile drove each application in the screening report.
 The profile's `keywords` and `locations` drive discovery, alongside the global
 job boards list on the Agents page (which includes the default boards unless
 the operator has switched one off on the Job Boards page); see §5's Discovery
-subsection. The profile's `locationRules` are screening criteria: they are
+subsection. The shared `locationRules` are screening criteria: they are
 checked against the posting's stated work mode and stated location (see
 `record_screening` below).
 
@@ -855,7 +857,7 @@ four is mandatory; `""` is a legitimate, common answer, not an omission.
 
 `location_stated` is the work location the POSTING states, verbatim (e.g.
 "Karlsruhe, Germany"), or `""` when it states none. Never guess a city. It is
-checked only for hybrid and on-site postings, against the profile's
+checked only for hybrid and on-site postings, against the shared
 `locationRules`: a match is a casefolded substring test of a rule's area in
 the stated location. Remote postings are not location-checked. A hybrid or
 on-site posting that states no location is HELD for operator review: verdict
@@ -863,9 +865,10 @@ on-site posting that states no location is HELD for operator review: verdict
 location matches none of the areas of a rule that allows its work mode is
 rejected with failing criterion `location`.
 
-A posting whose stated evidence CONTRADICTS any of the profile's six hard
-requirements — location rules, working language, salary floor, employment
-country, rejected role types, or EOR — is stored as a REJECTION
+A posting whose stated evidence CONTRADICTS any of the six hard requirements —
+location rules and rejected role types (shared by all profiles), working
+language, salary floor, employment country, or EOR (from the matched profile)
+— is stored as a REJECTION
 automatically — the verdict you asserted is discarded, `failing_criterion`
 is set, and the record never reaches the approval queue. This is not an
 error to retry and not a bug to work around: it is the gate doing its job.
