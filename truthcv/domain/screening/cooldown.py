@@ -22,6 +22,7 @@ from truthcv.domain.agentconfig.store import load as agent_config_load
 from truthcv.domain.applications.store import load_all as load_applications
 
 from truthcv.infra.identity.company import company_identity_key
+from .role import role_match_key
 from .store import load_all as load_screenings
 
 
@@ -105,7 +106,7 @@ class CooldownStatus:
 
 
 def _matches(company: str, role: str | None, rec_company: str, rec_role: str) -> bool:
-    """Identity-key company match; role matched (case/whitespace-insensitive) only if given.
+    """Identity-key company match; role matched (case/whitespace/gender-marker-insensitive) only if given.
 
     Records with a non-string company/role never match (fail-safe skip). A
     blank/whitespace-only ``company`` never matches anything, since
@@ -122,7 +123,8 @@ def _matches(company: str, role: str | None, rec_company: str, rec_role: str) ->
     if role:
         if not isinstance(rec_role, str):
             return False
-        if role.strip().casefold() != rec_role.strip().casefold():
+        key = role_match_key(role)
+        if not key or key != role_match_key(rec_role):
             return False
     return True
 

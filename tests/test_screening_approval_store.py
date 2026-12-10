@@ -203,3 +203,16 @@ def test_zero_day_window_leaves_no_active_cooldown(monkeypatch):
     rejected = _rejected_by_operator("Contoso", "Staff Engineer")
     assert rejected.cooldown_expires == ""
     assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
+
+
+def test_operator_rejection_cooldown_ignores_gender_marker(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _rejected_by_operator("Contoso", "Data Engineer (m/w/d)")
+    assert cooldown_module.cooldown("Contoso", "Data Engineer").in_cooldown
+    assert not cooldown_module.cooldown("Contoso", "Senior Data Engineer").in_cooldown
+
+
+def test_operator_rejection_of_plain_role_covers_marked_listing(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _rejected_by_operator("Contoso", "Data Engineer")
+    assert cooldown_module.cooldown("Contoso", "Data Engineer (m/w/d)").in_cooldown

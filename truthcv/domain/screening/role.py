@@ -10,6 +10,8 @@ predate this requirement.
 
 from __future__ import annotations
 
+import re
+
 # Placeholder phrases job boards and scraping agents commonly emit in place of a
 # real title. Matched case-insensitively via ``str.casefold``; all lowercase.
 _BOARD_NOISE = frozenset(
@@ -44,6 +46,25 @@ _BOARD_NOISE = frozenset(
 # Separator punctuation stripped from the very ends of a title.
 _SEPARATORS = "-–—|·,:;"
 
+# Gender markers boards append to a title, e.g. "(m/w/d)". Letters are the
+# single-letter genders; a bare or bracketed group has 2 to 4 of them.
+_GENDER_LETTERS = "mwfdx"
+_GENDER_GROUP_MIN_EXTRA = 1
+_GENDER_GROUP_MAX_EXTRA = 3
+_GENDER_WORDS = ("gn", "all genders", "alle geschlechter")
+
+_GENDER_LETTER_GROUP = (
+    rf"[{_GENDER_LETTERS}](?:\s*/\s*[{_GENDER_LETTERS}])"
+    rf"{{{_GENDER_GROUP_MIN_EXTRA},{_GENDER_GROUP_MAX_EXTRA}}}"
+)
+_GENDER_WORD_GROUP = "|".join(re.escape(word) for word in _GENDER_WORDS)
+# Bracketed: letters or words inside () / []. Bare: letters only, as a
+# standalone token so "C/C++" or "UI/UX" are never touched.
+_GENDER_MARKER_RE = re.compile(
+    rf"[(\[]\s*(?:{_GENDER_LETTER_GROUP}|{_GENDER_WORD_GROUP})\s*[)\]]"
+    rf"|(?<![\w/]){_GENDER_LETTER_GROUP}(?![\w/+#&])"
+)
+
 
 def _strip_separators(text: str) -> str:
     """Strip leading/trailing separator punctuation and its surrounding space."""
@@ -62,6 +83,18 @@ def normalize_role_title(role: str) -> str:
         return ""
     collapsed = " ".join(role.split())
     return _strip_separators(collapsed)
+
+
+def role_match_key(role: str) -> str:
+    """Return a comparison-only key for ``role``, ignoring gender markers.
+
+    Starts from ``normalize_role_title``, casefolds, removes gender markers such
+    as "(m/w/d)" or "[gn]", then re-collapses whitespace and edge separators.
+    Everything else (seniority, location, stack) is kept. Never raises: a
+    non-``str`` input yields ``""``. Not for storage or display.
+    """
+    folded = normalize_role_title(role).casefold()
+    return normalize_role_title(_GENDER_MARKER_RE.sub(" ", folded))
 
 
 def validate_role_title(role: str) -> str:
