@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import zoneinfo
+from collections.abc import Iterable
 from dataclasses import InitVar, dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 import logging
 
@@ -18,6 +20,7 @@ from truthcv.domain.agentconfig.boards import (
 )
 from truthcv.domain.agentconfig.workmode import (
     LocationRule,
+    SharedCriteria,
     legacy_locations,
     legacy_remote_model,
     legacy_rules,
@@ -31,6 +34,12 @@ from truthcv.infra.storage import data_dir
 # "none" omits the operator.
 DORK_RECENCIES: tuple[str, ...] = ("d", "w", "m", "y", "none")
 
+LOCATION_RULES_KEY = "location_rules"
+# The shared role-type lists, stored globally and read from each profile.
+ROLE_TYPE_KEYS: tuple[str, ...] = ("accepted_role_types", "rejected_role_types")
+
+_T = TypeVar("_T")
+
 
 def config_path() -> Path:
     return data_dir() / "agent_config.json"
@@ -39,6 +48,14 @@ def config_path() -> Path:
 def _is_string_list(value: object) -> bool:
     """Check if value is a list containing only strings."""
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _ordered_union(groups: Iterable[Iterable[_T]]) -> list[_T]:
+    """Every item across ``groups`` once, by equality, in first-seen order."""
+    result: list[_T] = []
+    for group in groups:
+        result.extend(item for item in group if item not in result)
+    return result
 
 
 def _dedupe_boards(boards: list["JobBoard"]) -> list["JobBoard"]:
@@ -128,9 +145,9 @@ class JobProfile:
     title_keywords: list[str] = field(default_factory=list)
     # Where the role may be and in which work modes; empty = no filter.
     location_rules: list[LocationRule] = field(default_factory=list)
-    # Transition shim, removed by plan p-d47c728e: the pre-rules flat shape,
-    # accepted as constructor kwargs and converted into one rule exactly as
-    # load does. Ignored when location_rules is given.
+    # Transition shim: the pre-rules flat shape, accepted as constructor
+    # kwargs and converted into one rule exactly as load does. Ignored when
+    # location_rules is given.
     locations: InitVar[list[str] | None] = None
     # Requirement fields (all optional/nullable per spec)
     remote_model: InitVar[str | None] = None
@@ -231,9 +248,9 @@ class JobProfile:
             "keywords": self.keywords,
             "title_keywords": self.title_keywords,
             "location_rules": [r.to_dict() for r in self.location_rules],
-            # Derived transition keys: the wire shape (agent-config.js, the
-            # Agents page) and an older build rolled back onto this file
-            # still read them; on load `location_rules` wins when both exist.
+            # Derived transition keys, read by an older build rolled back onto
+            # the on-disk file and by MCP get_job_profiles; on load
+            # `location_rules` wins when both exist.
             "locations": legacy_locations(self.location_rules),
             "remote_model": self._stored_remote_model(),
             "employment_country": self.employment_country,
@@ -259,6 +276,28 @@ class JobProfile:
         if self._legacy_remote_model is not None and self.location_rules == self._legacy_rules:
             return self._legacy_remote_model
         return legacy_remote_model(self.location_rules)
+
+
+def _shared_fields(raw: dict, profiles: list[JobProfile]) -> dict:
+    """The shared criteria kwargs, each key resolved independently.
+
+    A global key present in ``raw`` wins (a wrong type leaves the default);
+    an absent one is derived as the ordered, de-duplicated union over the
+    profiles' own values, so a config written before these were global keeps
+    every filter it had.
+    """
+    shared: dict = {}
+    if LOCATION_RULES_KEY in raw:
+        if isinstance(raw[LOCATION_RULES_KEY], list):
+            shared[LOCATION_RULES_KEY] = parse_rules(raw[LOCATION_RULES_KEY])
+    else:
+        shared[LOCATION_RULES_KEY] = _ordered_union(p.location_rules for p in profiles)
+    for key in ROLE_TYPE_KEYS:
+        if key not in raw:
+            shared[key] = _ordered_union(getattr(p, key) for p in profiles)
+        elif _is_string_list(raw[key]):
+            shared[key] = raw[key]
+    return shared
 
 
 @dataclass
@@ -299,6 +338,20 @@ class AgentConfig:
     # a sign-in override OR has been disabled — both are per-board state that
     # would otherwise have nowhere to live.
     job_boards: list[JobBoard] = field(default_factory=list)
+    # Where a role may be, and which role types to accept or reject; applied
+    # to every profile equally. Empty = no filter.
+    location_rules: list[LocationRule] = field(default_factory=list)
+    accepted_role_types: list[str] = field(default_factory=list)
+    rejected_role_types: list[str] = field(default_factory=list)
+
+    @property
+    def shared_criteria(self) -> SharedCriteria:
+        """The shared location rules and role types as one immutable value."""
+        return SharedCriteria(
+            location_rules=tuple(self.location_rules),
+            accepted_role_types=tuple(self.accepted_role_types),
+            rejected_role_types=tuple(self.rejected_role_types),
+        )
 
     @property
     def enabled(self) -> bool:
@@ -518,6 +571,8 @@ class AgentConfig:
         if "dork_recency" in raw and raw["dork_recency"] in DORK_RECENCIES:
             kwargs["dork_recency"] = raw["dork_recency"]
 
+        kwargs.update(_shared_fields(raw, kwargs.get("profiles", [])))
+
         return cls(**kwargs)
 
     def to_dict(self) -> dict:
@@ -540,6 +595,19 @@ class AgentConfig:
             "max_applications_per_run": self.max_applications_per_run,
             "max_posting_age_days": self.max_posting_age_days,
             "dork_recency": self.dork_recency,
+            "location_rules": [r.to_dict() for r in self.location_rules],
+            "accepted_role_types": self.accepted_role_types,
+            "rejected_role_types": self.rejected_role_types,
+        }
+
+    def _stored_profile_copies(self) -> dict:
+        """The shared values under the per-profile keys an older build reads."""
+        return {
+            LOCATION_RULES_KEY: [r.to_dict() for r in self.location_rules],
+            "locations": legacy_locations(self.location_rules),
+            "remote_model": legacy_remote_model(self.location_rules),
+            "accepted_role_types": self.accepted_role_types,
+            "rejected_role_types": self.rejected_role_types,
         }
 
     def _storage_dict(self) -> dict:
@@ -551,9 +619,16 @@ class AgentConfig:
         on a disabled agent, and only `full` survives a rollback still
         running. Storing the wire meaning instead would roll a `semi` config
         back to a fully autonomous one — the opposite of fail-closed.
+
+        For the same reason every stored profile also carries a copy of the
+        shared criteria under its old per-profile keys, so an older build
+        filters every profile exactly as this one does. The copies are
+        storage-only: on load the global keys win.
         """
         d = self.to_dict()
         d["enabled"] = self.mode == "full"
+        for profile in d["profiles"]:
+            profile.update(self._stored_profile_copies())
         return d
 
 

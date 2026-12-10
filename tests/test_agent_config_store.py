@@ -691,23 +691,37 @@ def test_new_key_wins_over_legacy(data_dir):
     assert _rules(profile) == [{"areas": ["Germany"], "work_modes": ["remote"]}]
 
 
-def test_location_rules_round_trip_and_stored_legacy_keys(data_dir):
+def test_shared_rules_round_trip_and_stored_profile_copies(data_dir):
+    """The shared rules are stored globally and copied, with the derived legacy
+    keys, into every stored profile under the keys an older build reads."""
     import json
 
     rules = [
         store.LocationRule(areas=["Germany"], work_modes=["remote"]),
         store.LocationRule(areas=["Karlsruhe", "Germany"], work_modes=ALL_MODES),
     ]
-    cfg = store.AgentConfig(profiles=[store.JobProfile(name="p", location_rules=rules)])
+    cfg = store.AgentConfig(
+        profiles=[store.JobProfile(name="a"), store.JobProfile(name="b")],
+        location_rules=rules,
+        accepted_role_types=["permanent"],
+        rejected_role_types=["freelance"],
+    )
     store.save(cfg)
-    stored = json.loads((data_dir / "agent_config.json").read_text(encoding="utf-8"))["profiles"][0]
-    assert stored["location_rules"] == [
+    stored = json.loads((data_dir / "agent_config.json").read_text(encoding="utf-8"))
+    stored_rules = [
         {"areas": ["Germany"], "work_modes": ["remote"]},
         {"areas": ["Karlsruhe", "Germany"], "work_modes": ALL_MODES},
     ]
-    assert stored["locations"] == ["Germany", "Karlsruhe"]
-    assert stored["remote_model"] == "on_site"
-    assert store.load().profiles[0].location_rules == rules
+    assert stored["location_rules"] == stored_rules
+    for profile in stored["profiles"]:
+        assert profile["location_rules"] == stored_rules
+        assert profile["locations"] == ["Germany", "Karlsruhe"]
+        assert profile["remote_model"] == "on_site"
+        assert profile["accepted_role_types"] == ["permanent"]
+        assert profile["rejected_role_types"] == ["freelance"]
+    again = store.load()
+    assert again.location_rules == rules
+    assert again.shared_criteria == cfg.shared_criteria
 
 
 def test_constructor_legacy_kwargs_convert_and_rules_win():
@@ -719,3 +733,89 @@ def test_constructor_legacy_kwargs_convert_and_rules_win():
     both = store.JobProfile(location_rules=[rule], locations=["Berlin"], remote_model="hybrid")
     assert both.location_rules == [rule]
     assert both.to_dict()["remote_model"] == "remote"
+
+
+# --- Shared criteria: global keys, union migration on load -----------------
+
+GERMANY_REMOTE = {"areas": ["Germany", "Karlsruhe"], "work_modes": ["remote"]}
+
+
+def _shared_rules(cfg: store.AgentConfig) -> list[dict]:
+    return [r.to_dict() for r in cfg.location_rules]
+
+
+def test_live_two_legacy_profiles_load_to_one_shared_rule():
+    legacy = {
+        "locations": ["Germany", "Karlsruhe"],
+        "remote_model": "remote",
+        "accepted_role_types": ["permanent", "contract"],
+        "rejected_role_types": ["freelance"],
+    }
+    cfg = store.AgentConfig.from_dict(
+        {"profiles": [{"name": "a", **legacy}, {"name": "b", **legacy}]}
+    )
+    assert _shared_rules(cfg) == [GERMANY_REMOTE]
+    assert cfg.accepted_role_types == ["permanent", "contract"]
+    assert cfg.rejected_role_types == ["freelance"]
+    shared = cfg.shared_criteria
+    assert [r.to_dict() for r in shared.location_rules] == [GERMANY_REMOTE]
+    assert list(shared.accepted_role_types) == ["permanent", "contract"]
+    assert list(shared.rejected_role_types) == ["freelance"]
+
+
+def test_differing_profiles_migrate_to_ordered_union_without_duplicates():
+    hybrid = {"areas": ["Berlin"], "work_modes": ["hybrid"]}
+    cfg = store.AgentConfig.from_dict(
+        {
+            "profiles": [
+                {"location_rules": [GERMANY_REMOTE], "accepted_role_types": ["permanent"],
+                 "rejected_role_types": ["freelance", "internship"]},
+                {"location_rules": [hybrid, GERMANY_REMOTE], "accepted_role_types": ["contract", "permanent"],
+                 "rejected_role_types": ["internship"]},
+            ]
+        }
+    )
+    assert _shared_rules(cfg) == [GERMANY_REMOTE, hybrid]
+    assert cfg.accepted_role_types == ["permanent", "contract"]
+    assert cfg.rejected_role_types == ["freelance", "internship"]
+
+
+def test_global_keys_win_over_differing_profile_values():
+    cfg = store.AgentConfig.from_dict(
+        {
+            "location_rules": [GERMANY_REMOTE],
+            "accepted_role_types": ["permanent"],
+            "rejected_role_types": [],
+            "profiles": [
+                {"location_rules": [{"areas": ["Paris"], "work_modes": ["on_site"]}],
+                 "accepted_role_types": ["contract"], "rejected_role_types": ["freelance"]},
+            ],
+        }
+    )
+    assert _shared_rules(cfg) == [GERMANY_REMOTE]
+    assert cfg.accepted_role_types == ["permanent"]
+    assert cfg.rejected_role_types == []
+
+
+def test_each_shared_key_migrates_independently():
+    cfg = store.AgentConfig.from_dict(
+        {
+            "accepted_role_types": ["permanent"],
+            "profiles": [
+                {"location_rules": [GERMANY_REMOTE], "accepted_role_types": ["contract"],
+                 "rejected_role_types": ["freelance"]},
+            ],
+        }
+    )
+    assert _shared_rules(cfg) == [GERMANY_REMOTE]
+    assert cfg.accepted_role_types == ["permanent"]
+    assert cfg.rejected_role_types == ["freelance"]
+
+
+def test_shared_criteria_defaults_empty_and_to_dict_emits_global_keys():
+    cfg = store.AgentConfig()
+    assert cfg.shared_criteria == store.SharedCriteria()
+    wire = cfg.to_dict()
+    assert wire["location_rules"] == []
+    assert wire["accepted_role_types"] == []
+    assert wire["rejected_role_types"] == []
