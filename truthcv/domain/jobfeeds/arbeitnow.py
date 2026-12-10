@@ -16,10 +16,11 @@ against every eligible profile client-side, in this module.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import FeedPosting, FeedResult
 
 __all__ = ["FeedPosting", "FeedResult"]
@@ -45,7 +46,7 @@ MAX_PAGES = 5
 # remoterocketship.MAX_POSTINGS so neither feed can crowd the prompt out.
 MAX_POSTINGS = 60
 
-# A profile's location rules are matched against this board's single
+# Location rules are matched against this board's single
 # ``remote`` boolean and free-text ``location``. Arbeitnow has no ``hybrid``
 # signal of its own, so any non-remote posting is treated as hybrid or on-site.
 
@@ -96,26 +97,32 @@ def _rule_matches(job: dict, rule: LocationRule) -> bool:
     return not rule.areas or any(area.strip().casefold() in location for area in rule.areas)
 
 
-def _matches_rules(job: dict, rules: list[LocationRule]) -> bool:
-    """Whether a posting satisfies a profile's rules: no rules means no filter,
+def _matches_rules(job: dict, rules: Sequence[LocationRule]) -> bool:
+    """Whether a posting satisfies the rules: no rules means no filter,
     otherwise SOME rule must admit it."""
     return not rules or any(_rule_matches(job, rule) for rule in rules)
 
 
-def _matches_rejected_role_types(job: dict, rejected_role_types: list[str]) -> bool:
-    """Whether the title contains any keyword the profile rejects."""
+def _matches_rejected_role_types(job: dict, rejected_role_types: Sequence[str]) -> bool:
+    """Whether the title contains any rejected role-type keyword."""
     title = str(job.get("title") or "").casefold()
     return any(rejected.strip().casefold() in title for rejected in rejected_role_types if rejected.strip())
 
 
-def _profile_matches(job: dict, profile: JobProfile) -> bool:
-    """Whether one job satisfies one eligible profile's client-side criteria."""
+def _profile_matches(job: dict, profile: JobProfile, shared: SharedCriteria | None) -> bool:
+    """Whether one job satisfies one eligible profile's client-side criteria.
+
+    Location rules and rejected role types come from ``shared`` when given.
+    When it is None they fall back to the profile's own fields (temporary).
+    """
+    rules = profile.location_rules if shared is None else shared.location_rules
+    rejected = profile.rejected_role_types if shared is None else shared.rejected_role_types
     keywords = [k.strip() for k in profile.keywords if k.strip()]
     if not _matches_keywords(job, keywords):
         return False
-    if not _matches_rules(job, profile.location_rules):
+    if not _matches_rules(job, rules):
         return False
-    if _matches_rejected_role_types(job, profile.rejected_role_types):
+    if _matches_rejected_role_types(job, rejected):
         return False
     return True
 
@@ -157,6 +164,7 @@ def _posting_from_job(job: dict, profile_name: str) -> FeedPosting | None:
 def _collect_page(
     jobs: list,
     profiles: list[JobProfile],
+    shared: SharedCriteria | None,
     max_posting_age_days: int | None,
     moment: datetime,
     seen_urls: set[str],
@@ -177,7 +185,7 @@ def _collect_page(
         if not _within_age(job.get("created_at"), max_posting_age_days, moment):
             continue
         for profile in profiles:
-            if not _profile_matches(job, profile):
+            if not _profile_matches(job, profile, shared):
                 continue
             posting = _posting_from_job(job, profile.name)
             if posting is None:
@@ -219,6 +227,7 @@ def fetch_postings(
     max_posting_age_days: int | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
+    shared: SharedCriteria | None = None,
 ) -> FeedResult:
     """Pull postings from Arbeitnow's public feed, matched against every
     enabled, keyword-bearing profile client-side. Never raises.
@@ -233,6 +242,10 @@ def fetch_postings(
     remoterocketship.fetch_postings and truthcv.services.agent_config's
     ``fetch_feed_postings``): when given, it is used as-is instead of a
     fresh BUDGET_SECONDS window.
+
+    ``shared`` supplies the location rules and rejected role types applied to
+    every profile. When None, each profile's own fields are used instead
+    (temporary fallback).
     """
     eligible = [p for p in profiles if p.enabled and p.keywords]
     if not eligible:
@@ -256,7 +269,7 @@ def fetch_postings(
                     return FeedResult(postings=postings[:MAX_POSTINGS], error=error)
                 if not data:
                     break
-                _collect_page(data, eligible, max_posting_age_days, moment, seen_urls, postings)
+                _collect_page(data, eligible, shared, max_posting_age_days, moment, seen_urls, postings)
                 if not has_next:
                     break
     except Exception as exc:  # noqa: BLE001 — a feed must never break config

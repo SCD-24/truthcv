@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import arbeitnow as an
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
@@ -131,6 +131,42 @@ def test_rejected_role_types_drop_matching_titles(mock_http):
     mock_http(lambda r: _page([_job(title="Platform Engineer Intern")]))
     result = an.fetch_postings([_profile(rejected_role_types=["intern"])], now=NOW)
     assert result.postings == []
+
+
+def _shared(rules=(), rejected=()) -> SharedCriteria:
+    return SharedCriteria(location_rules=tuple(rules), rejected_role_types=tuple(rejected))
+
+
+def _shared_urls(profile, shared) -> list[str]:
+    """Fetch with shared criteria and return the matched URLs in order."""
+    result = an.fetch_postings([profile], now=NOW, shared=shared)
+    return [p.url.rsplit("/", 1)[1] for p in result.postings]
+
+
+def test_shared_rules_filter_profiles_with_empty_own_rules(board):
+    shared = _shared([_rule([], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE)])
+    assert _shared_urls(_profile(), shared) == ["remote", "karlsruhe"]
+
+
+def test_shared_rules_win_over_profile_rules(board):
+    profile = _profile(location_rules=[_rule([], REMOTE)])
+    assert _shared_urls(profile, _shared([_rule(["Berlin"], ON_SITE)])) == ["berlin"]
+
+
+def test_empty_shared_rules_ignore_profile_rules(board):
+    profile = _profile(location_rules=[_rule([], REMOTE)])
+    assert _shared_urls(profile, _shared()) == ["remote", "karlsruhe", "berlin"]
+
+
+def test_shared_rejected_role_types_drop_matching_titles(mock_http):
+    mock_http(lambda r: _page([_job(title="Platform Engineer Intern")]))
+    assert _shared_urls(_profile(), _shared(rejected=["intern"])) == []
+
+
+def test_shared_rejected_role_types_win_over_profile_values(mock_http):
+    mock_http(lambda r: _page([_job(title="Platform Engineer Intern", url="https://www.arbeitnow.com/view/i")]))
+    profile = _profile(rejected_role_types=["intern"])
+    assert _shared_urls(profile, _shared(rejected=["director"])) == ["i"]
 
 
 def test_age_filter_uses_unix_seconds(mock_http):
