@@ -18,7 +18,9 @@ from .jobs import (
     FeedPostingModel,
     JobBoardModel,
     JobProfileModel,
+    LocationRuleModel,
     SearchQueryModel,
+    _split_text_list,
 )
 
 
@@ -29,7 +31,7 @@ _RUN_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
 
 class AgentConfigModel(_Camel):
-    """GET /api/agent/config response: enabled flag, blocklist, schedule, job profiles, and resolved boards."""
+    """GET /api/agent/config response: enabled flag, blocklist, schedule, job profiles, shared screening criteria, and resolved boards."""
 
     mode: str = "full"
     # Derived server-side from mode; present so existing readers need no change.
@@ -41,6 +43,10 @@ class AgentConfigModel(_Camel):
     )
     run_timezone: str = "UTC"
     profiles: list[JobProfileModel] = Field(default_factory=list)
+    # Criteria shared by every profile.
+    location_rules: list[LocationRuleModel] = Field(default_factory=list)
+    accepted_role_types: list[str] = Field(default_factory=list)
+    rejected_role_types: list[str] = Field(default_factory=list)
     job_boards: list[JobBoardModel] = Field(default_factory=list)
     target_companies: list[str] = Field(default_factory=list)
     cooldown_days: int | None = None
@@ -85,6 +91,9 @@ class AgentConfigUpdate(_Camel):
     run_days: list[str] | None = None
     run_timezone: str | None = None
     profiles: list[JobProfileModel] | None = None
+    location_rules: list[LocationRuleModel] | None = None
+    accepted_role_types: list[str] | None = None
+    rejected_role_types: list[str] | None = None
     job_boards: list[JobBoardModel] | None = None
     target_companies: list[str] | None = None
     cooldown_days: int | None = None
@@ -147,6 +156,11 @@ class AgentConfigUpdate(_Camel):
         except Exception as exc:
             raise ValueError(f"invalid timezone {v!r}: {exc}") from exc
         return v
+
+    @field_validator("accepted_role_types", "rejected_role_types", mode="before")
+    @classmethod
+    def _split_role_types(cls, v):
+        return _split_text_list(v)
 
     @field_validator("target_companies", mode="before")
     @classmethod

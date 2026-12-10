@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from truthcv.domain.agentconfig.boards import posting_url_pattern_error, search_url_error
-from truthcv.domain.agentconfig.workmode import WORK_MODES, legacy_rules, normalise_work_mode
+from truthcv.domain.agentconfig.workmode import WORK_MODES, normalise_work_mode
 
 from .common import _Camel
 
@@ -50,7 +50,6 @@ class JobProfileModel(_Camel):
     enabled: bool = True
     keywords: list[str] = Field(default_factory=list)
     title_keywords: list[str] = Field(default_factory=list)
-    location_rules: list[LocationRuleModel] = Field(default_factory=list)
     employment_country: str | None = None
     eor_allowed: bool | None = None
     require_entity_verification: bool = True
@@ -63,8 +62,6 @@ class JobProfileModel(_Camel):
     working_language: str | None = None
     glassdoor_min: float | None = None
     glassdoor_min_reviews: int | None = None
-    accepted_role_types: list[str] = Field(default_factory=list)
-    rejected_role_types: list[str] = Field(default_factory=list)
 
     @field_validator("salary_floor", "salary_ask_min", "salary_ask_max")
     @classmethod
@@ -87,32 +84,10 @@ class JobProfileModel(_Camel):
             raise ValueError("glassdoor_min_reviews must be >= 0")
         return v
 
-    @field_validator("keywords", "title_keywords", "accepted_role_types", "rejected_role_types", mode="before")
+    @field_validator("keywords", "title_keywords", mode="before")
     @classmethod
     def _split_comma_delimited_lists(cls, v):
         return _split_text_list(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _migrate_legacy_location_keys(cls, data):
-        """Input-only back-compat: legacy ``locations`` / ``remoteModel`` become one rule.
-
-        Applied only when no ``locationRules`` was sent, with the same
-        derivation the domain uses for a stored legacy profile. The legacy keys
-        are consumed here, so they never appear on the model or in a response.
-        """
-        if not isinstance(data, dict):
-            return data
-        data = dict(data)
-        locations = data.pop("locations", None)
-        remote_model = data.pop("remoteModel", data.pop("remote_model", None))
-        if "locationRules" in data or "location_rules" in data:
-            return data
-        if locations is None and remote_model is None:
-            return data
-        rules = legacy_rules(_split_text_list(locations) or [], remote_model)
-        data["locationRules"] = [rule.to_dict() for rule in rules]
-        return data
 
 
 class JobBoardModel(_Camel):

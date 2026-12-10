@@ -16,7 +16,7 @@ def client(data_dir):
 
 
 def _seed_shared(**keys):
-    """Store the shared (global) criteria; the wire PUT cannot carry them."""
+    """Apply ``keys`` to the stored config through the service, as the PUT route does."""
     from truthcv.services.agent_config import update_agent_config
 
     update_agent_config(keys)
@@ -32,6 +32,9 @@ def test_get_returns_defaults(client, data_dir):
         "runDays": ["mon", "tue", "wed", "thu", "fri"],
         "runTimezone": "UTC",
         "profiles": [],
+        "locationRules": [],
+        "acceptedRoleTypes": [],
+        "rejectedRoleTypes": [],
         "targetCompanies": [],
         "cooldownDays": None,
         "cooldownDaysSameRole": None,
@@ -218,7 +221,7 @@ def test_direct_boards_contains_only_direct_mode_boards(client, data_dir):
                 {"source": "custom-dork.example.com", "mode": "dork"},
             ],
             "profiles": [
-                {"name": "p", "enabled": True, "keywords": ["backend"], "remoteModel": "remote"}
+                {"name": "p", "enabled": True, "keywords": ["backend"]}
             ],
         },
     )
@@ -234,10 +237,10 @@ def test_direct_boards_contains_only_direct_mode_boards(client, data_dir):
 def test_direct_boards_profile_entry_carries_locations_on_the_wire(client, data_dir):
     """Regression: DirectBoardProfileModel must carry locations to GET /api/agent/config.
     compose_direct_boards emits locations and locationRules, never remoteModel."""
-    _seed_shared(location_rules=[{"areas": ["Berlin", "Remote"], "work_modes": ["hybrid"]}])
     client.put(
         "/api/agent/config",
         json={
+            "locationRules": [{"areas": ["Berlin", "Remote"], "workModes": ["hybrid"]}],
             "jobBoards": [{"source": "custom-direct.example.com", "mode": "direct"}],
             "profiles": [{"name": "p", "enabled": True, "keywords": ["backend"]}],
         },
@@ -319,7 +322,6 @@ def test_search_queries_populated_after_put_of_enabled_profile(client, data_dir)
                     "name": "Senior Python",
                     "enabled": True,
                     "keywords": ["platform engineer"],
-                    "locations": ["Berlin"],
                 }
             ]
         },
@@ -343,7 +345,6 @@ def test_title_keywords_round_trip_and_drive_search_queries(client, data_dir):
                     "enabled": True,
                     "keywords": ["SQL", "Airflow"],
                     "titleKeywords": ["Data Engineer"],
-                    "locations": ["Berlin"],
                 }
             ]
         },
@@ -364,42 +365,115 @@ def test_title_keywords_round_trip_and_drive_search_queries(client, data_dir):
 
 
 def test_profile_search_fields_round_trip_through_put_and_get(client, data_dir):
-    """keywords survive a PUT then GET round-trip, and the profile read back
-    carries the shared two-rule locationRules under their camelCase aliases.
-    Sources are no longer per-profile — see the jobBoards tests."""
-    rules = [
-        {"areas": ["Berlin", "Munich"], "workModes": ["hybrid", "on_site"]},
-        {"areas": [], "workModes": ["remote"]},
-    ]
-    _seed_shared(location_rules=[
-        {"areas": ["Berlin", "Munich"], "work_modes": ["hybrid", "on_site"]},
-        {"areas": [], "work_modes": ["remote"]},
-    ])
+    """keywords survive a PUT then GET round-trip. Sources are no longer
+    per-profile — see the jobBoards tests."""
     r = client.put(
         "/api/agent/config",
         json={"profiles": [{"name": "Senior Python", "enabled": True, "keywords": ["Python", "FastAPI"]}]},
     )
     assert r.status_code == 200
-    profile = r.json()["profiles"][0]
-    assert profile["keywords"] == ["Python", "FastAPI"]
+    assert r.json()["profiles"][0]["keywords"] == ["Python", "FastAPI"]
+    assert client.get("/api/agent/config").json()["profiles"][0]["keywords"] == ["Python", "FastAPI"]
 
-    got_profile = client.get("/api/agent/config").json()["profiles"][0]
-    assert got_profile["keywords"] == ["Python", "FastAPI"]
-    assert got_profile["locationRules"] == rules
+
+_SHARED_KEYS = ("locationRules", "acceptedRoleTypes", "rejectedRoleTypes")
+_WIRE_RULES = [
+    {"areas": ["Berlin", "Munich"], "workModes": ["hybrid", "on_site"]},
+    {"areas": [], "workModes": ["remote"]},
+]
 
 
 def _put_rules(client, rules):
-    """PUT one profile carrying ``rules`` as its locationRules; return the response."""
-    return client.put(
+    """PUT ``rules`` as the shared locationRules; return the response."""
+    return client.put("/api/agent/config", json={"locationRules": rules})
+
+
+def test_get_returns_shared_criteria_top_level_and_no_profile_carries_them(client, data_dir):
+    client.put(
         "/api/agent/config",
-        json={"profiles": [{"name": "p", "enabled": True, "keywords": ["x"], "locationRules": rules}]},
+        json={
+            "locationRules": _WIRE_RULES,
+            "acceptedRoleTypes": ["backend"],
+            "rejectedRoleTypes": ["intern"],
+            "profiles": [{"name": "p", "enabled": True, "keywords": ["x"]}],
+        },
     )
+    got = client.get("/api/agent/config").json()
+    assert got["locationRules"] == _WIRE_RULES
+    assert got["acceptedRoleTypes"] == ["backend"]
+    assert got["rejectedRoleTypes"] == ["intern"]
+    assert got["profiles"]
+    for profile in got["profiles"]:
+        for key in (*_SHARED_KEYS, "locations", "remoteModel"):
+            assert key not in profile
+
+
+@pytest.mark.parametrize("key, value", [
+    ("locationRules", [{"areas": ["Lisbon"], "workModes": ["on_site"]}]),
+    ("acceptedRoleTypes", ["data"]),
+    ("rejectedRoleTypes", ["manager"]),
+])
+def test_put_of_one_shared_key_round_trips_and_leaves_the_rest(client, data_dir, key, value):
+    seed = {
+        "locationRules": _WIRE_RULES,
+        "acceptedRoleTypes": ["backend"],
+        "rejectedRoleTypes": ["intern"],
+        "profiles": [{"name": "p", "enabled": True, "keywords": ["x"]}],
+        "mode": "semi",
+    }
+    before = client.put("/api/agent/config", json=seed).json()
+    r = client.put("/api/agent/config", json={key: value})
+    assert r.status_code == 200
+    assert r.json()[key] == value
+    assert client.get("/api/agent/config").json()[key] == value
+    for other in (*_SHARED_KEYS, "profiles", "mode"):
+        if other != key:
+            assert r.json()[other] == before[other]
+
+
+def test_put_without_shared_keys_leaves_them_unchanged(client, data_dir):
+    client.put("/api/agent/config", json={"locationRules": _WIRE_RULES, "acceptedRoleTypes": ["a"]})
+    client.put("/api/agent/config", json={"mode": "off"})
+    got = client.get("/api/agent/config").json()
+    assert got["locationRules"] == _WIRE_RULES
+    assert got["acceptedRoleTypes"] == ["a"]
+
+
+def test_null_shared_keys_leave_them_unchanged(client, data_dir):
+    client.put("/api/agent/config", json={"locationRules": _WIRE_RULES, "rejectedRoleTypes": ["a"]})
+    r = client.put(
+        "/api/agent/config",
+        json={"locationRules": None, "acceptedRoleTypes": None, "rejectedRoleTypes": None},
+    )
+    assert r.status_code == 200
+    assert r.json()["locationRules"] == _WIRE_RULES
+    assert r.json()["rejectedRoleTypes"] == ["a"]
+
+
+@pytest.mark.parametrize("key, seeded", [
+    ("locationRules", _WIRE_RULES),
+    ("acceptedRoleTypes", ["backend"]),
+    ("rejectedRoleTypes", ["intern"]),
+])
+def test_empty_list_clears_a_shared_key(client, data_dir, key, seeded):
+    client.put("/api/agent/config", json={key: seeded})
+    r = client.put("/api/agent/config", json={key: []})
+    assert r.status_code == 200
+    assert r.json()[key] == []
+    assert client.get("/api/agent/config").json()[key] == []
+
+
+@pytest.mark.parametrize("key", ["acceptedRoleTypes", "rejectedRoleTypes"])
+def test_role_types_comma_string_is_split(client, data_dir, key):
+    r = client.put("/api/agent/config", json={key: " backend, ,data engineer "})
+    assert r.status_code == 200
+    assert r.json()[key] == ["backend", "data engineer"]
 
 
 def test_location_rule_comma_string_areas_are_split(client, data_dir):
     r = _put_rules(client, [{"areas": " Berlin, ,Munich ", "workModes": ["remote"]}])
     assert r.status_code == 200
-    assert r.json()["profiles"][0]["locationRules"][0]["areas"] == ["Berlin", "Munich"]
+    assert r.json()["locationRules"][0]["areas"] == ["Berlin", "Munich"]
 
 
 def test_location_rule_unknown_work_mode_is_422_naming_allowed_values(client, data_dir):
@@ -416,26 +490,76 @@ def test_location_rule_empty_work_modes_is_422(client, data_dir):
 def test_location_rule_office_alias_is_stored_as_on_site_and_duplicates_collapse(client, data_dir):
     r = _put_rules(client, [{"areas": ["Berlin"], "workModes": ["office", "on_site", "remote"]}])
     assert r.status_code == 200
-    assert r.json()["profiles"][0]["locationRules"][0]["workModes"] == ["remote", "on_site"]
-    _seed_shared(location_rules=[{"areas": ["Berlin"], "work_modes": ["office", "on_site", "remote"]}])
-    got = client.get("/api/agent/config").json()["profiles"][0]
+    assert r.json()["locationRules"][0]["workModes"] == ["remote", "on_site"]
+    got = client.get("/api/agent/config").json()
     assert got["locationRules"][0]["workModes"] == ["remote", "on_site"]
 
 
-def test_legacy_only_put_is_migrated_and_get_has_no_legacy_keys(client, data_dir):
+def test_profile_still_sending_shared_keys_is_accepted_and_ignored(client, data_dir):
+    """JobProfileModel keeps pydantic's default extra="ignore": keys it no
+    longer declares are dropped silently, never rejected, stored or echoed."""
+    client.put("/api/agent/config", json={"locationRules": _WIRE_RULES, "rejectedRoleTypes": ["intern"]})
     r = client.put(
         "/api/agent/config",
         json={
             "profiles": [
-                {"name": "p", "enabled": True, "keywords": ["x"], "locations": ["Berlin"], "remoteModel": "hybrid"}
+                {
+                    "name": "p",
+                    "enabled": True,
+                    "keywords": ["x"],
+                    "locationRules": [{"areas": ["Lisbon"], "workModes": ["on_site"]}],
+                    "acceptedRoleTypes": ["data"],
+                    "rejectedRoleTypes": ["manager"],
+                    "locations": ["Paris"],
+                    "remoteModel": "remote",
+                }
             ]
         },
     )
     assert r.status_code == 200
-    assert r.json()["profiles"][0]["locationRules"] == [{"areas": ["Berlin"], "workModes": ["remote", "hybrid"]}]
-    got = client.get("/api/agent/config").json()["profiles"][0]
-    assert "locations" not in got
-    assert "remoteModel" not in got
+    body = r.json()
+    for key in (*_SHARED_KEYS, "locations", "remoteModel"):
+        assert key not in body["profiles"][0]
+    assert body["locationRules"] == _WIRE_RULES
+    assert body["acceptedRoleTypes"] == []
+    assert body["rejectedRoleTypes"] == ["intern"]
+
+
+def test_config_stored_in_the_per_profile_shape_returns_the_union_at_top_level(client, data_dir):
+    import json as jsonlib
+
+    (data_dir / "agent_config.json").write_text(
+        jsonlib.dumps({
+            "profiles": [
+                {
+                    "name": "a",
+                    "location_rules": [{"areas": ["Berlin"], "work_modes": ["hybrid"]}],
+                    "accepted_role_types": ["backend"],
+                    "rejected_role_types": ["intern"],
+                },
+                {
+                    "name": "b",
+                    "location_rules": [
+                        {"areas": ["Berlin"], "work_modes": ["hybrid"]},
+                        {"areas": [], "work_modes": ["remote"]},
+                    ],
+                    "accepted_role_types": ["backend", "data"],
+                    "rejected_role_types": ["intern", "manager"],
+                },
+            ]
+        }),
+        encoding="utf-8",
+    )
+    got = client.get("/api/agent/config").json()
+    assert got["locationRules"] == [
+        {"areas": ["Berlin"], "workModes": ["hybrid"]},
+        {"areas": [], "workModes": ["remote"]},
+    ]
+    assert got["acceptedRoleTypes"] == ["backend", "data"]
+    assert got["rejectedRoleTypes"] == ["intern", "manager"]
+    for profile in got["profiles"]:
+        for key in _SHARED_KEYS:
+            assert key not in profile
 
 
 def test_job_boards_round_trip_source_and_signin_url(client, data_dir):
