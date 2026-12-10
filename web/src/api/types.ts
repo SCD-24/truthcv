@@ -762,14 +762,21 @@ export interface CoverLetterDraft {
   updatedAt: string;
 }
 
+export type WorkMode = "remote" | "hybrid" | "on_site";
+
+/** In these areas (empty = anywhere) these work modes are allowed. */
+export interface LocationRule {
+  areas: string[];
+  workModes: WorkMode[];
+}
+
 /** Job search profile with search criteria and requirements. */
 export interface JobProfile {
   name: string;
   enabled: boolean;
   keywords: string[];
   titleKeywords: string[];
-  locations: string[];
-  remoteModel: string | null;
+  locationRules: LocationRule[];
   employmentCountry: string | null;
   eorAllowed: boolean | null;
   requireEntityVerification: boolean;
