@@ -651,8 +651,8 @@ def test_legacy_remote_model_without_locations_is_one_anywhere_rule(data_dir):
 def test_empty_legacy_derives_no_rule(data_dir):
     profile = _load_profile(data_dir, {"name": "p", "locations": []})
     assert profile.location_rules == []
-    assert profile.locations == []
-    assert profile.remote_model is None
+    assert profile.to_dict()["locations"] == []
+    assert profile.to_dict()["remote_model"] is None
 
 
 def test_bad_rules_are_parsed_leniently(data_dir):
@@ -713,9 +713,9 @@ def test_location_rules_round_trip_and_stored_legacy_keys(data_dir):
 def test_constructor_legacy_kwargs_convert_and_rules_win():
     legacy = store.JobProfile(locations=["Berlin"], remote_model="hybrid")
     assert _rules(legacy) == [{"areas": ["Berlin"], "work_modes": ["remote", "hybrid"]}]
-    assert legacy.locations == ["Berlin"]
-    assert legacy.remote_model == "hybrid"
+    assert legacy.to_dict()["locations"] == ["Berlin"]
+    assert legacy.to_dict()["remote_model"] == "hybrid"
     rule = store.LocationRule(areas=["X"], work_modes=["remote"])
     both = store.JobProfile(location_rules=[rule], locations=["Berlin"], remote_model="hybrid")
     assert both.location_rules == [rule]
-    assert both.remote_model == "remote"
+    assert both.to_dict()["remote_model"] == "remote"

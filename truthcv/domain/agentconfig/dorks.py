@@ -29,7 +29,7 @@ from urllib.parse import quote_plus
 from truthcv.domain.agentconfig.boards import DEFAULT_BOARD_DOMAINS, DORK_QUALIFIERS, is_api_source, resolve_domain, resolve_signin_url
 from truthcv.domain.agentconfig.direct_board_presets import preset_for
 from truthcv.domain.agentconfig.store import JobBoard, JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, legacy_locations
 
 # Google's search box silently truncates a query beyond roughly this many
 # whitespace-separated words; discovery must keep every composed query at
@@ -231,7 +231,7 @@ def compose_direct_boards(
             "profile": profile.name,
             "keywords": profile.keywords,
             "title_keywords": _dork_titles(profile),
-            "locations": profile.locations,
+            "locations": legacy_locations(profile.location_rules),
             "location_rules": [rule.to_dict() for rule in profile.location_rules],
             "rejected_role_types": profile.rejected_role_types,
         }

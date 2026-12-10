@@ -130,8 +130,7 @@ class JobProfile:
     location_rules: list[LocationRule] = field(default_factory=list)
     # Transition shim, removed by plan p-d47c728e: the pre-rules flat shape,
     # accepted as constructor kwargs and converted into one rule exactly as
-    # load does. Ignored when location_rules is given. Read back through the
-    # derived `locations` / `remote_model` properties assigned below the class.
+    # load does. Ignored when location_rules is given.
     locations: InitVar[list[str] | None] = None
     # Requirement fields (all optional/nullable per spec)
     remote_model: InitVar[str | None] = None
@@ -235,8 +234,8 @@ class JobProfile:
             # Derived transition keys: the wire shape (agent-config.js, the
             # Agents page) and an older build rolled back onto this file
             # still read them; on load `location_rules` wins when both exist.
-            "locations": self.locations,
-            "remote_model": self.remote_model,
+            "locations": legacy_locations(self.location_rules),
+            "remote_model": self._stored_remote_model(),
             "employment_country": self.employment_country,
             "eor_allowed": self.eor_allowed,
             "require_entity_verification": self.require_entity_verification,
@@ -251,27 +250,15 @@ class JobProfile:
             "rejected_role_types": self.rejected_role_types,
         }
 
+    def _stored_remote_model(self) -> str | None:
+        """The legacy remote_model written to disk.
 
-def _derived_locations(self: JobProfile) -> list[str]:
-    """Transition accessor, removed by plan p-d47c728e: ordered union of every rule's areas."""
-    return legacy_locations(self.location_rules)
-
-
-def _derived_remote_model(self: JobProfile) -> str | None:
-    """Transition accessor, removed by plan p-d47c728e: the legacy remote_model the rules equal.
-
-    Returns the originally supplied legacy text while the rules are still the
-    ones derived from it; otherwise the value derived from the rules.
-    """
-    if self._legacy_remote_model is not None and self.location_rules == self._legacy_rules:
-        return self._legacy_remote_model
-    return legacy_remote_model(self.location_rules)
-
-
-# Assigned after the dataclass is built: a property defined in the body would
-# become the InitVar default and break the legacy-kwarg shim above.
-JobProfile.locations = property(_derived_locations)  # type: ignore[assignment,misc]
-JobProfile.remote_model = property(_derived_remote_model)  # type: ignore[assignment,misc]
+        Returns the originally supplied legacy text while the rules are still the
+        ones derived from it; otherwise the value derived from the rules.
+        """
+        if self._legacy_remote_model is not None and self.location_rules == self._legacy_rules:
+            return self._legacy_remote_model
+        return legacy_remote_model(self.location_rules)
 
 
 @dataclass
