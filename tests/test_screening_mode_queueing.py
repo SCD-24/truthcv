@@ -408,3 +408,24 @@ def test_post_path_is_not_cooldown_gated(data_dir):
     )
     assert s.verdict == "passed"
     assert s.approval == "pending"
+
+
+def test_clear_rejected_hides_one_category_then_all_and_keeps_records(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    agent, _ = screening_service.record_screening_verdict(
+        url="https://jobs.example.com/postings/agent-rejected",
+        role="Data Engineer",
+        company="AgentCo",
+        verdict="rejected",
+        failing_criterion="salary_floor",
+        reason="Too low.",
+    )
+    operator, _ = _record_passed("operator-rejected", company="OperatorCo")
+    store.set_approval(operator.id, "rejected")
+    assert screening_service.clear_rejected("salary_floor") == 1
+    page = screening_service.rejected_page(50, 0, store.REJECTED_ALL)
+    assert [r.screening.id for r in page.rows] == [operator.id]
+    assert screening_service.clear_rejected(store.REJECTED_ALL) == 1
+    assert screening_service.rejected_page(50, 0, store.REJECTED_ALL).total == 0
+    assert {s.id for s in screening_service.list_screenings()} == {agent.id, operator.id}

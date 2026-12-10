@@ -617,6 +617,15 @@ def rejected_page(limit: int, offset: int, category: str) -> RejectedPage:
     return RejectedPage(rows=rows, total=total, counts=counts, limit=limit, offset=offset)
 
 
+def clear_rejected(category: str) -> int:
+    """Hide the rejections in ``category`` from the Rejected list; return how many.
+
+    ``"all"`` clears every category. Nothing is deleted: the store flags the
+    rows, so each posting stays blocked and no cover-letter draft is touched.
+    """
+    return screening_store.clear_rejected(category)
+
+
 def bulk_set_approval(ids: list[str], approval: str) -> list[dict]:
     """Apply one approval decision to many screenings.
 
