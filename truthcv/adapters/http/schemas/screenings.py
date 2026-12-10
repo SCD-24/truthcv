@@ -251,6 +251,18 @@ class CategoryCountModel(_Camel):
     count: int
 
 
+class ClearRejectedRequest(_Camel):
+    """POST /screenings/rejected/clear: which rejected category to clear."""
+
+    category: str = "all"
+
+
+class ClearRejectedResult(_Camel):
+    """POST /screenings/rejected/clear response: how many rejections were cleared."""
+
+    cleared: int = 0
+
+
 class RejectedScreeningsResponse(_Camel):
     """GET /api/screenings/rejected: one page of rejected screenings.
 

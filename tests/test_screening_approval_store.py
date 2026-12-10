@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
+import truthcv.domain.screening.cooldown as cooldown_module
 import truthcv.domain.screening.store as store
 from truthcv.domain.screening.model import APPROVAL_VALUES, Screening
 
@@ -160,3 +163,43 @@ def test_already_applied_outranks_company_blocked(data_dir, monkeypatch):
     store.mark_applied(s.id)
     _block(monkeypatch, "Zalando")
     assert store._apply_refusal(store.load_all()[0]) == "already_applied"
+
+
+def _rejected_by_operator(company: str, role: str):
+    s = store.create({"company": company, "role": role, "verdict": "deferred"})
+    return store.set_approval(s.id, "rejected")
+
+
+def _same_role_days(monkeypatch, days: int) -> None:
+    monkeypatch.setattr(cooldown_module, "same_role_cooldown_days", lambda: days)
+
+
+def test_operator_rejection_stamps_future_cooldown(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    rejected = _rejected_by_operator("Contoso", "Staff Engineer")
+    assert datetime.fromisoformat(rejected.cooldown_expires) > datetime.now(timezone.utc)
+    assert store.get(rejected.id).cooldown_expires == rejected.cooldown_expires
+    status = cooldown_module.cooldown("Contoso", "Staff Engineer")
+    assert status.in_cooldown
+    assert status.window == "same_role"
+
+
+def test_operator_rejection_cooldown_is_role_scoped(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _rejected_by_operator("Contoso", "Staff Engineer")
+    assert not cooldown_module.cooldown("Contoso", "Designer").in_cooldown
+
+
+def test_unreject_clears_cooldown(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    rejected = _rejected_by_operator("Contoso", "Staff Engineer")
+    restored = store.set_approval(rejected.id, "pending")
+    assert restored.cooldown_expires == ""
+    assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
+
+
+def test_zero_day_window_leaves_no_active_cooldown(monkeypatch):
+    _same_role_days(monkeypatch, 0)
+    rejected = _rejected_by_operator("Contoso", "Staff Engineer")
+    assert rejected.cooldown_expires == ""
+    assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown

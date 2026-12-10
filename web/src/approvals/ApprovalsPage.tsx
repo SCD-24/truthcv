@@ -59,6 +59,7 @@ import type {
 import { approvalsFrom, BlockedClaimsPanel, type Decision } from "../components/BlockedClaimsPanel";
 import { ChoiceGroup, LENGTHS, StyleSelector, type Length } from "../components/LetterOptions";
 import { safeHref } from "../utils/safeUrl";
+import { ClearRejectedButton } from "./ClearRejectedButton";
 import { RejectionFilter } from "./RejectionFilter";
 import { categoryLabel, categoryOf } from "./rejectionCategories";
 
@@ -794,6 +795,13 @@ function rejectedTotal(data: RejectedScreeningPage | null): number {
   return (data?.categories ?? []).reduce((sum, c) => sum + c.count, 0);
 }
 
+/** How many rejections a clear removes: the whole set when unfiltered, else
+ * the active category's count. */
+function clearableCount(data: RejectedScreeningPage | null, category: string): number {
+  if (category === "all") return rejectedTotal(data);
+  return data?.categories.find((c) => c.key === category)?.count ?? 0;
+}
+
 /** Where the Rejected tab must move after a fetch, or null to stay: back to
  * 'all' when the active category no longer exists, back one page when a
  * refetch found the current page emptied by a delete or move. */
@@ -906,6 +914,12 @@ function RejectedToolbar({
       >
         Delete selected
       </Button>
+      <ClearRejectedButton
+        category={view.category}
+        count={clearableCount(view.data, view.category)}
+        categoryLabel={categoryLabel(view.category)}
+        onCleared={view.refetch}
+      />
     </Stack>
   );
 }

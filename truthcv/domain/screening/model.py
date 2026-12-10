@@ -128,6 +128,11 @@ class Screening:
     approval: str = ""
     apply_attempts: int = 0
     apply_error: str = ""
+    # The operator emptied this rejection from the Rejected list. The record
+    # stays stored, so the posting is still blocked and keeps its cooldown; only
+    # the list hides it. Like approval, NOT in EDITABLE: written only by
+    # store.clear_rejected, and reset by set_approval to a non-rejected state.
+    rejection_cleared: bool = False
     # Why the application could not be completed, when the reason is one the
     # app can act on rather than only display. Empty, or "login_required" when
     # the form sat behind a sign-in or registration wall. `apply_error` stays

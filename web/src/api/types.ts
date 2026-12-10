@@ -618,6 +618,12 @@ export interface RejectedScreeningPage {
   categories: RejectionCategoryCount[];
 }
 
+/** The result of POST /api/screenings/rejected/clear: how many rejected
+ * screenings were cleared. */
+export interface ClearRejectedResult {
+  cleared: number;
+}
+
 /** A screening as the ledger endpoint returns it: every field except the
  * posting text, which the Screenings page never shows. */
 export type ScreeningLedgerItem = Omit<ScreeningRecord, "postingText">;

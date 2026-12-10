@@ -105,7 +105,8 @@ def _rejected_rows(screenings: list[Screening]) -> list[RejectedRow]:
     """Agent and operator rejections, de-duplicated by id, newest first.
 
     Agent rejections (rejected verdict, no operator decision, not blocked at
-    screening time) come first so the agent wins a tie on id.
+    screening time) come first so the agent wins a tie on id. Rows the operator
+    cleared from the list are left out; they stay stored and blocking.
     """
     agent = [
         RejectedRow(s, "agent")
@@ -116,7 +117,8 @@ def _rejected_rows(screenings: list[Screening]) -> list[RejectedRow]:
     rows: dict[str, RejectedRow] = {}
     for row in agent + operator:
         rows.setdefault(row.screening.id, row)
-    return sorted(rows.values(), key=lambda r: r.screening.created_at, reverse=True)
+    visible = [r for r in rows.values() if not r.screening.rejection_cleared]
+    return sorted(visible, key=lambda r: r.screening.created_at, reverse=True)
 
 
 def _category_counts(rows: list[RejectedRow]) -> list[tuple[str, int]]:
@@ -146,6 +148,27 @@ def rejected_page(
     start = max(offset, 0)
     size = min(max(limit, REJECTED_PAGE_MIN_LIMIT), REJECTED_PAGE_MAX_LIMIT)
     return rows[start : start + size], len(rows), counts
+
+
+def clear_rejected(category: str = REJECTED_ALL) -> int:
+    """Hide listed rejections from the Rejected list; return how many were hidden.
+
+    Flags rows rather than deleting them, so each posting stays blocked and
+    keeps its ``cooldown_expires``. ``category`` limits it to one rejection
+    category. The read and write share one lock.
+    """
+    with locked(screenings_path()):
+        screenings = load_all()
+        rows = _rejected_rows(screenings)
+        if category != REJECTED_ALL:
+            rows = [r for r in rows if _rejection_category(r.screening) == category]
+        now = _now()
+        for row in rows:
+            row.screening.rejection_cleared = True
+            row.screening.updated_at = now
+        if rows:
+            _write_all(screenings)
+    return len(rows)
 
 
 def _write_all(screenings: list[Screening]) -> None:
@@ -528,6 +551,29 @@ def _approval_guard(approval: str):
     return guard
 
 
+def _approval_applier(approval: str):
+    """Build the `_mutate` apply step for a new approval state.
+
+    An operator rejection stamps a same-role cooldown, so the same job does not
+    re-enter the approval queue under a different link; moving back to pending
+    (un-reject) clears it. Any non-rejected state also resets
+    ``rejection_cleared``.
+    """
+    # Deferred: cooldown imports this module at load time.
+    from .cooldown import same_role_cooldown_expiry
+
+    def apply(screening: Screening) -> None:
+        screening.approval = approval
+        if approval == "rejected":
+            screening.cooldown_expires = same_role_cooldown_expiry()
+        elif approval == "pending":
+            screening.cooldown_expires = ""
+        if approval != "rejected":
+            screening.rejection_cleared = False
+
+    return apply
+
+
 def set_approval(screening_id: str, approval: str) -> Screening | None:
     """Set a screening's approval state — the operator's decision, never the agent's.
 
@@ -539,7 +585,7 @@ def set_approval(screening_id: str, approval: str) -> Screening | None:
         raise ValueError(f"Unknown approval state '{approval}'.")
     return _mutate(
         screening_id,
-        lambda s: setattr(s, "approval", approval),
+        _approval_applier(approval),
         guard=_approval_guard(approval),
     )
 
