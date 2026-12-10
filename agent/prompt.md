@@ -185,7 +185,9 @@ their application history is this tool surface. You have the following tools:
   "German"), or `""` when it states none. Also pass `salary_stated` (the
   posting's own stated salary, or `""` when it states none),
   `employment_country_stated` (the posting's own stated employment country,
-  or `""` when it states none), `role_type_stated` (the posting's own
+  or `""` when it states none), `location_stated` (the work location the
+  posting itself states, verbatim, e.g. "Karlsruhe, Germany", or `""` when it
+  states none), `role_type_stated` (the posting's own
   stated role type, e.g. "contract" or "full-time", or `""` when it states
   none), and `eor_stated` (whether the posting states hiring is through an
   EOR / employer-of-record arrangement: `"yes"` when the posting states
@@ -194,7 +196,7 @@ their application history is this tool surface. You have the following tools:
   applicable). All four are the posting's OWN stated
   values, never the profile's, and none of them is mandatory — `""` is a
   legitimate, common answer, not an omission. Evidence that contradicts any
-  of the profile's six hard requirements (remote model, working language,
+  of the profile's six hard requirements (location rules, working language,
   salary floor, employment country, rejected role types, or EOR) is stored
   as an automatic rejection (the verdict is downgraded to `rejected`) — not
   an error to retry, and never fabricate `remote`/`""` to get past it.
@@ -202,6 +204,12 @@ their application history is this tool surface. You have the following tools:
   `"unstated"`) does NOT fail a remote-model requirement: if nothing else
   fails, use verdict `"deferred"` so the operator decides; never `"rejected"`
   on remote model alone when it is unstated.
+  A hybrid or on-site posting whose `location_stated` is `""` (it states no
+  location) is HELD for operator review: use verdict `"deferred"`, never
+  `"rejected"`, for that reason alone. A hybrid or on-site posting whose stated
+  location contains none of the areas of a location rule that allows its work
+  mode is rejected with failing criterion `location`. Remote postings are not
+  checked against areas.
   A posting gets one record per profile. When the call comes back with
   `"created": false`, nothing new was written and the existing record is
   returned; your verdict is discarded. If that record is under the SAME
@@ -236,7 +244,7 @@ their application history is this tool surface. You have the following tools:
   returned `email` is the per-company `+tcv_` tracking address. Type
   returned values verbatim; never construct an email address by hand.
 - `get_job_profiles` — returns the configured job search profiles and their
-  full criteria (salary band, remote model, employment country, and the
+  full criteria (salary band, location rules, employment country, and the
   rest), so a posting can be matched against the profile it satisfies.
 - `recommend_salary` — given the matched profile's name (and, optionally, a
   derived proposed figure), returns the operator's salary ask for that
