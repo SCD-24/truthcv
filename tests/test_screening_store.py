@@ -15,10 +15,12 @@ from truthcv.engines.coverletter.store import draft_path as letter_draft_path
 from truthcv.domain.companyresearch import store as findings_store
 from truthcv.domain.screening.cooldown import cooldown
 from truthcv.services.screenings import delete_screening, delete_screenings
-from truthcv.domain.screening.model import VERDICT_VALUES
+from truthcv.domain.screening.model import VERDICT_VALUES, Screening
 from truthcv.domain.screening.store import (
     claim_for_apply,
+    clear_rejected,
     create,
+    create_or_get,
     delete,
     delete_many,
     load_all,
@@ -711,3 +713,65 @@ def _write_raw_criterion(screening_id, value):
         if r.id == screening_id:
             r.failing_criterion = value
     _write_all(records)
+
+
+def test_clear_rejected_flags_agent_and_operator_rows_and_returns_count(data_dir):
+    agent = _reject(1)
+    operator = _reject(2, by="operator")
+    assert clear_rejected() == 2
+    assert rejected_page(50, 0) == ([], 0, [])
+    stored = {s.id: s for s in load_all()}
+    assert stored[agent.id].rejection_cleared and stored[operator.id].rejection_cleared
+
+
+def test_clear_rejected_category_flags_only_that_category(data_dir):
+    remote = _reject(1, criterion="remote_model")
+    salary = _reject(2, criterion="salary_floor")
+    assert clear_rejected("remote_model") == 1
+    rows, total, counts = rejected_page(50, 0)
+    assert (_ids(rows), total, counts) == ([salary.id], 1, [("salary_floor", 1)])
+    assert {s.id: s.rejection_cleared for s in load_all()} == {
+        remote.id: True,
+        salary.id: False,
+    }
+
+
+def test_clear_rejected_second_call_returns_zero(data_dir):
+    _reject(1)
+    assert clear_rejected() == 1
+    assert clear_rejected() == 0
+
+
+def test_cleared_rows_stay_stored_blocking_and_in_cooldown(data_dir):
+    rec = _reject(1, by="operator", cooldown_expires="2099-01-01T00:00:00+00:00")
+    stamped = {s.id: s for s in load_all()}[rec.id].cooldown_expires
+    clear_rejected()
+    kept = next(s for s in load_all() if s.id == rec.id)
+    assert kept.cooldown_expires == stamped != ""
+    existing, created = create_or_get(
+        {"company": "Co1", "role": "Engineer", "url": rec.url, "verdict": "rejected"}
+    )
+    assert (existing.id, created) == (rec.id, False)
+
+
+def test_rejection_cleared_is_not_caller_editable(data_dir):
+    assert "rejection_cleared" not in Screening.EDITABLE
+    created = create({"company": "X", "verdict": "rejected", "rejection_cleared": True})
+    assert created.rejection_cleared is False
+
+
+def test_set_approval_to_non_rejected_resets_rejection_cleared(data_dir):
+    rec = _reject(1, by="operator")
+    clear_rejected()
+    set_approval(rec.id, "pending")
+    assert next(s for s in load_all() if s.id == rec.id).rejection_cleared is False
+
+
+def test_record_without_rejection_cleared_field_loads_as_not_cleared(data_dir):
+    rec = _reject(1)
+    raw = json.loads(screenings_path().read_text(encoding="utf-8"))
+    for item in raw:
+        item.pop("rejection_cleared", None)
+    screenings_path().write_text(json.dumps(raw), encoding="utf-8")
+    assert load_all()[0].rejection_cleared is False
+    assert _ids(rejected_page(50, 0)[0]) == [rec.id]
