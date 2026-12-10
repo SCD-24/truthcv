@@ -29,6 +29,7 @@ from urllib.parse import quote_plus
 from truthcv.domain.agentconfig.boards import DEFAULT_BOARD_DOMAINS, DORK_QUALIFIERS, is_api_source, resolve_domain, resolve_signin_url
 from truthcv.domain.agentconfig.direct_board_presets import preset_for
 from truthcv.domain.agentconfig.store import JobBoard, JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 
 # Google's search box silently truncates a query beyond roughly this many
 # whitespace-separated words; discovery must keep every composed query at
@@ -96,17 +97,16 @@ def _or_group(terms: list[str]) -> str:
     return "(" + " | ".join(_quote_term(t) for t in cleaned) + ")"
 
 
-def _remote_group(remote_model: str | None) -> str:
-    """Build the OR-group of remote-work terms for a profile's remote_model.
+def _remote_group(work_modes: list[str]) -> str:
+    """Build the OR-group of remote-work terms for a rule's canonical work modes.
 
-    ``None``, empty, or "on_site" yields "" (no term added — today's query
-    is unchanged). "remote" yields terms for remote/fully remote/work from
-    home; "hybrid" yields remote-or-hybrid. Any other value is treated like
-    "on_site" (no term), since it is not a recognised remote constraint.
+    Exactly ``[remote]`` yields terms for remote/fully remote/work from home;
+    a set that includes hybrid but not on_site yields remote-or-hybrid. Any
+    set that includes on_site (or is empty) yields "" (no term added).
     """
-    if remote_model == "remote":
+    if work_modes == [REMOTE]:
         return _or_group(["remote", "fully remote", "work from home"])
-    if remote_model == "hybrid":
+    if HYBRID in work_modes and ON_SITE not in work_modes:
         return _or_group(["remote", "hybrid"])
     return ""
 
@@ -221,8 +221,8 @@ def compose_direct_boards(
     address, not a bare host), its resolved sign-in URL, and the search
     criteria of every enabled, keyword-bearing profile — mirroring the
     profile filter compose_queries applies, now including the profile's
-    remote_model so the board's own filter UI can honour the same remote
-    constraint — for the agent to use on the board's own search page. A board
+    location rules so the board's own filter UI can honour the same
+    location and work-mode constraints — for the agent to use on the board's own search page. A board
     the operator has disabled (``enabled`` False) is skipped entirely, same
     as a dork-mode board.
     """
@@ -232,8 +232,8 @@ def compose_direct_boards(
             "keywords": profile.keywords,
             "title_keywords": _dork_titles(profile),
             "locations": profile.locations,
+            "location_rules": [rule.to_dict() for rule in profile.location_rules],
             "rejected_role_types": profile.rejected_role_types,
-            "remote_model": profile.remote_model,
         }
         for profile in profiles
         if profile.enabled and (profile.keywords or profile.title_keywords)
@@ -285,7 +285,8 @@ def compose_profile_queries(
     Titles (see ``_dork_titles``), not the full keyword list, drive the
     ``site:`` queries: titles are '|'-grouped and chunked to fit the word
     budget (MAX_QUERY_WORDS) after the fixed site/location/remote/recency
-    terms (plus the widest per-domain qualifier such as LinkedIn's
+    terms of each location rule (see ``_rule_queries``; identical queries from
+    two rules are emitted once) (plus the widest per-domain qualifier such as LinkedIn's
     ``inurl:jobs/view``, reserved across all domains since title chunks are
     shared), one query per chunk per source, ordered chunk-major (every source
     for chunk 1, then every source for chunk 2, ...). Rejected role types
@@ -308,21 +309,46 @@ def compose_profile_queries(
     if not titles or not domains:
         return []
 
-    location_group = _or_group(profile.locations)
-    remote_group = _remote_group(profile.remote_model)
     operator = recency_operator(recency, today)
     negatives = _negative_terms(profile)
+    results: list[dict] = []
+    for rule in profile.location_rules or [LocationRule()]:
+        results.extend(_rule_queries(profile, rule, titles, domains, negatives, operator))
+    return _dedupe_by_query(results)
 
+
+def _rule_queries(
+    profile: JobProfile,
+    rule: LocationRule,
+    titles: list[str],
+    domains: list[str],
+    negatives: list[str],
+    operator: str,
+) -> list[dict]:
+    """Compose the title-chunked queries for one location rule.
+
+    The rule's own location and remote groups are fixed terms in every query;
+    the title chunks fill the rest of the word budget.
+    """
+    location_group = _or_group(rule.areas)
+    remote_group = _remote_group(rule.work_modes)
     fixed_words = (
         1 + _qualifier_words(domains) + _word_count(location_group) + _word_count(remote_group) + _word_count(operator)
     )
     budget = max(MAX_QUERY_WORDS - fixed_words, 1)
-
-    results = []
+    results: list[dict] = []
     for chunk in _chunk_titles(titles, budget):
         groups = [location_group, remote_group, _or_group(chunk)]
         results.extend(_profile_queries_for_chunk(profile, domains, groups, negatives, operator))
     return results
+
+
+def _dedupe_by_query(entries: list[dict]) -> list[dict]:
+    """Drop entries whose query text was already composed; the first wins, order kept."""
+    unique: dict[str, dict] = {}
+    for entry in entries:
+        unique.setdefault(entry["query"], entry)
+    return list(unique.values())
 
 
 def _profile_queries_for_chunk(

@@ -8,6 +8,7 @@ import pytest
 from truthcv.domain.agentconfig import boards as boards_module
 from truthcv.domain.agentconfig import dorks
 from truthcv.domain.agentconfig.store import JobBoard, JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 
 
 def test_every_keyword_is_quoted():
@@ -131,8 +132,7 @@ def test_six_titles_group_into_one_query_per_domain_with_leftover_negatives():
         name="p",
         enabled=True,
         title_keywords=titles,
-        locations=["Germany", "Karlsruhe"],
-        remote_model="remote",
+        location_rules=[LocationRule(["Germany", "Karlsruhe"], [REMOTE])],
         rejected_role_types=["contract", "unpaid internship"],
     )
     entries = dorks.compose_profile_queries(p, None, None, today=TODAY)
@@ -144,30 +144,58 @@ def test_six_titles_group_into_one_query_per_domain_with_leftover_negatives():
         assert dorks._word_count(e["query"]) <= dorks.MAX_QUERY_WORDS
 
 
-def test_remote_model_remote_adds_or_group_to_query_and_url():
-    p = JobProfile(name="p", enabled=True, keywords=["backend"], remote_model="remote")
+def test_remote_only_rule_adds_or_group_to_query_and_url():
+    p = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=[LocationRule([], [REMOTE])])
     entry = dorks.compose_queries([p], "none", ["ashby"])[0]
     expected_query = 'site:jobs.ashbyhq.com ("remote" | "fully remote" | "work from home") "backend"'
     assert entry["query"] == expected_query
     assert unquote_plus(entry["url"].split("q=")[1]) == expected_query
 
 
-def test_remote_model_hybrid_adds_remote_or_hybrid_group():
-    p = JobProfile(name="p", enabled=True, keywords=["backend"], remote_model="hybrid")
+def test_hybrid_rule_adds_remote_or_hybrid_group():
+    rule = LocationRule([], [REMOTE, HYBRID])
+    p = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=[rule])
     q = dorks.compose_queries([p], "none", ["ashby"])[0]["query"]
     assert q == 'site:jobs.ashbyhq.com ("remote" | "hybrid") "backend"'
 
 
-def test_remote_model_on_site_leaves_query_unchanged():
-    p = JobProfile(name="p", enabled=True, keywords=["backend"], remote_model="on_site")
+def test_on_site_rule_leaves_query_unchanged():
+    rule = LocationRule([], [REMOTE, HYBRID, ON_SITE])
+    p = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=[rule])
     q = dorks.compose_queries([p], "none", ["ashby"])[0]["query"]
     assert q == 'site:jobs.ashbyhq.com "backend"'
 
 
-def test_remote_model_none_leaves_query_unchanged():
-    p = JobProfile(name="p", enabled=True, keywords=["backend"], remote_model=None)
+def test_no_rules_leaves_query_unchanged():
+    p = JobProfile(name="p", enabled=True, keywords=["backend"])
     q = dorks.compose_queries([p], "none", ["ashby"])[0]["query"]
     assert q == 'site:jobs.ashbyhq.com "backend"'
+
+
+def _two_rule_profile(**extra):
+    rules = [LocationRule(["Germany"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID, ON_SITE])]
+    return JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=rules, **extra)
+
+
+def test_each_rule_composes_its_own_query_with_its_own_groups():
+    qs = [e["query"] for e in dorks.compose_profile_queries(_two_rule_profile(), "none", ["ashby"])]
+    assert qs == [
+        'site:jobs.ashbyhq.com "Germany" ("remote" | "fully remote" | "work from home") "backend"',
+        'site:jobs.ashbyhq.com "Karlsruhe" "backend"',
+    ]
+
+
+def test_identical_queries_from_two_rules_are_emitted_once():
+    rules = [LocationRule(["Berlin"], [REMOTE, HYBRID]), LocationRule(["Berlin"], [REMOTE, HYBRID])]
+    p = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=rules)
+    assert len(dorks.compose_profile_queries(p, "none", ["ashby"])) == 1
+
+
+def test_every_rule_query_fits_the_word_budget():
+    p = _two_rule_profile(title_keywords=[f"Title{i} Senior Engineer" for i in range(12)])
+    entries = dorks.compose_profile_queries(p, "w", None, today=TODAY)
+    assert entries
+    assert all(dorks._word_count(e["query"]) <= dorks.MAX_QUERY_WORDS for e in entries)
 
 
 def test_disabled_profile_produces_nothing():
@@ -371,9 +399,8 @@ def test_compose_direct_boards_shape():
         name="active",
         enabled=True,
         keywords=["backend"],
-        locations=["Berlin"],
+        location_rules=[LocationRule(["Berlin"], [REMOTE])],
         rejected_role_types=["contract"],
-        remote_model="remote",
     )
     p2 = JobProfile(name="disabled", enabled=False, keywords=["frontend"])
     p3 = JobProfile(name="no-keywords", enabled=True, keywords=[])
@@ -403,7 +430,7 @@ def test_compose_direct_boards_shape():
             "title_keywords": ["backend"],
             "locations": ["Berlin"],
             "rejected_role_types": ["contract"],
-            "remote_model": "remote",
+            "location_rules": [{"areas": ["Berlin"], "work_modes": ["remote"]}],
         }
     ]
 
@@ -421,11 +448,16 @@ def test_compose_direct_boards_title_only_profile_included():
     assert entries[0]["profiles"][0]["title_keywords"] == ["Staff Engineer"]
 
 
-def test_compose_direct_boards_carries_none_remote_model_through():
-    p = JobProfile(name="p", enabled=True, keywords=["backend"])
+def test_compose_direct_boards_unions_locations_and_carries_every_rule():
     direct_board = JobBoard(source="https://boards.acme.io/careers", mode="direct")
-    entries = dorks.compose_direct_boards([p], [direct_board])
-    assert entries[0]["profiles"][0]["remote_model"] is None
+    (entry,) = dorks.compose_direct_boards([_two_rule_profile()], [direct_board])
+    profile = entry["profiles"][0]
+    assert profile["locations"] == ["Germany", "Karlsruhe"]
+    assert profile["location_rules"] == [
+        {"areas": ["Germany"], "work_modes": ["remote"]},
+        {"areas": ["Karlsruhe"], "work_modes": ["remote", "hybrid", "on_site"]},
+    ]
+    assert "remote_model" not in profile
 
 
 def test_compose_direct_boards_empty_when_no_direct_boards():
@@ -445,8 +477,7 @@ def _big_profile(prefix="Skill"):
         name="big",
         enabled=True,
         keywords=keywords,
-        locations=["Berlin", "Remote"],
-        remote_model="remote",
+        location_rules=[LocationRule(["Berlin", "Remote"], [REMOTE])],
         rejected_role_types=["contract", "unpaid internship", "internship", "temporary"],
     )
 

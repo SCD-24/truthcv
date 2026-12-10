@@ -14,6 +14,7 @@ import pytest
 
 import truthcv.infra.secretstore as secretstore
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, REMOTE, LocationRule
 from truthcv.domain.screening import jev
 
 FERNET_KEY = "h2oN5GQVeWVhciVjWNImtAmWFyPGlrWvDCq8vXuqfmo="
@@ -75,7 +76,7 @@ def full_profile():
         currency="USD",
         employment_country="Canada",
         eor_allowed=False,
-        remote_model="remote",
+        location_rules=[LocationRule(["Germany"], [REMOTE])],
     )
 
 
@@ -136,6 +137,20 @@ def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_pr
     for q in body["questions"].values():
         assert q["type"] == "noul"
         assert isinstance(q["instructions"], str) and q["instructions"]
+
+
+@pytest.mark.parametrize(
+    ("rules", "asked"),
+    [
+        ([LocationRule(["DE"], [REMOTE]), LocationRule([], [REMOTE])], True),
+        ([LocationRule(["DE"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID])], False),
+        ([LocationRule(["DE"], [REMOTE, HYBRID])], False),
+        ([], False),
+    ],
+)
+def test_remote_question_only_when_every_rule_is_remote_only(rules, asked):
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=rules)
+    assert ("remote_model" in jev._hard_requirement_questions(profile)) is asked
 
 
 def test_no_applicable_requirements_makes_no_request(data_dir, monkeypatch):
