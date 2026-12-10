@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import remoterocketship as rr
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
@@ -264,6 +264,58 @@ def test_a_two_rule_profile_sends_one_request_per_rule_and_merges_by_url(mock_ht
         "https://acme.example/1",
         "https://acme.example/2",
     ]
+
+
+def _sent_filters(mock_http, profiles, **kwargs) -> list[dict]:
+    """Run a fetch against a mocked board and return the filter object of each request."""
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"jobOpenings": []})
+
+    mock_http(handler)
+    rr.fetch_postings(profiles, "k", now=NOW, **kwargs)
+    return _bodies(calls)
+
+
+def test_shared_criteria_drive_the_requests_of_a_profile_with_empty_own_fields(mock_http):
+    shared = SharedCriteria(
+        location_rules=(_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE)),
+        rejected_role_types=("intern", " sales "),
+    )
+    filters = _sent_filters(mock_http, [_profile()], shared=shared)
+
+    excluded = {"excludedKeywordFilters": ["intern", "sales"]}
+    assert filters == [
+        _exact((True, False, False), locationFilters=["Germany"], **excluded),
+        _exact((False, True, True), locationFilters=["Karlsruhe"], **excluded),
+    ]
+
+
+def test_shared_criteria_win_over_the_profiles_own_values(mock_http):
+    profile = _profile(
+        location_rules=[_rule(["Spain"], ON_SITE), _rule(["Italy"], HYBRID)],
+        rejected_role_types=["manager"],
+    )
+    shared = SharedCriteria(location_rules=(_rule(["Germany"], REMOTE),), rejected_role_types=("intern",))
+    filters = _sent_filters(mock_http, [profile], shared=shared)
+
+    assert filters == [_exact((True, False, False), locationFilters=["Germany"], excludedKeywordFilters=["intern"])]
+
+
+def test_empty_shared_criteria_ignore_the_profiles_own_values(mock_http):
+    profile = _profile(location_rules=[_rule(["Spain"], ON_SITE)], rejected_role_types=["manager"])
+    filters = _sent_filters(mock_http, [profile], shared=SharedCriteria())
+
+    assert filters == [_exact((True, False, False))]
+
+
+def test_without_shared_criteria_the_profiles_own_values_are_used(mock_http):
+    profile = _profile(location_rules=[_rule(["Spain"], ON_SITE)], rejected_role_types=["manager"])
+    filters = _sent_filters(mock_http, [profile])
+
+    assert filters == [_exact((False, False, True), locationFilters=["Spain"], excludedKeywordFilters=["manager"])]
 
 
 def test_per_rule_requests_still_fit_the_fetch_wide_request_cap(mock_http):

@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import FeedPosting, FeedResult
 
 __all__ = ["FeedPosting", "FeedResult"]
@@ -101,10 +101,15 @@ def api_key() -> str:
     return os.environ.get(ENV_KEY, "").strip()
 
 
-def _rules_to_fetch(profile: JobProfile) -> list[LocationRule | None]:
+def _rules_to_fetch(profile: JobProfile, shared: SharedCriteria | None) -> list[LocationRule | None]:
     """The rules a profile fans out into, one request series each; ``[None]`` (the
-    default remote-only request) when it has none."""
-    return list(profile.location_rules) or [None]
+    default remote-only request) when there are none.
+
+    The rules come from ``shared`` when given. With ``shared=None`` they fall
+    back to the profile's own ``location_rules`` (temporary fallback).
+    """
+    rules = shared.location_rules if shared is not None else profile.location_rules
+    return list(rules) or [None]
 
 
 def filters_for_profile(
@@ -112,12 +117,17 @@ def filters_for_profile(
     items_per_page: int = ITEMS_PER_PAGE,
     page: int = 1,
     rule: LocationRule | None = None,
+    shared: SharedCriteria | None = None,
 ) -> dict:
     """Map one job profile, narrowed by one location rule, onto the feed's filter object.
 
     ``rule`` supplies the areas (``locationFilters``, omitted when empty) and the
     allowed work modes (the visibility flags); ``None`` means remote-only,
-    anywhere. ``fetch_postings`` sends one filter set per rule of the profile.
+    anywhere. ``fetch_postings`` sends one filter set per rule.
+
+    Rejected role types (``excludedKeywordFilters``) come from ``shared`` when
+    given. With ``shared=None`` they fall back to the profile's own
+    ``rejected_role_types`` (temporary fallback).
 
     Keywords go to ``keywordFilters`` rather than ``jobTitleFilters``: the
     latter is a closed enum of 207 titles, and a profile's keywords are
@@ -144,7 +154,8 @@ def filters_for_profile(
     if keywords:
         filters["keywordFilters"] = keywords
 
-    excluded = [t.strip() for t in profile.rejected_role_types if t.strip()]
+    rejected = shared.rejected_role_types if shared is not None else profile.rejected_role_types
+    excluded = [t.strip() for t in rejected if t.strip()]
     if excluded:
         filters["excludedKeywordFilters"] = excluded
 
@@ -309,7 +320,14 @@ def _post_page(client, headers: dict, body: dict, remaining: float, deadline: fl
 
 
 def _request_page(
-    client, headers: dict, profile: JobProfile, rule: LocationRule | None, page: int, remaining: float, deadline: float
+    client,
+    headers: dict,
+    profile: JobProfile,
+    rule: LocationRule | None,
+    shared: SharedCriteria | None,
+    page: int,
+    remaining: float,
+    deadline: float,
 ) -> tuple[list | None, str | None, bool]:
     """POST one page for a profile. Returns (openings, error, stop_all).
 
@@ -319,7 +337,8 @@ def _request_page(
     """
     import httpx
 
-    body = {"filters": filters_for_profile(profile, page=page, rule=rule), "includeJobDescription": False}
+    filters = filters_for_profile(profile, page=page, rule=rule, shared=shared)
+    body = {"filters": filters, "includeJobDescription": False}
     try:
         # No phase may wait longer than the remaining budget: the per-request
         # timeout is a ceiling, not the bound that matters to the caller.
@@ -377,6 +396,7 @@ def _fetch_profile_pages(
     headers: dict,
     profile: JobProfile,
     rule: LocationRule | None,
+    shared: SharedCriteria | None,
     max_posting_age_days: int | None,
     moment: datetime,
     deadline: float,
@@ -412,7 +432,7 @@ def _fetch_profile_pages(
             )
             return requests_made, True
         requests_made += 1
-        openings, error, stop = _request_page(client, headers, profile, rule, page, remaining, deadline)
+        openings, error, stop = _request_page(client, headers, profile, rule, shared, page, remaining, deadline)
         if error is not None:
             errors.append(error)
             return requests_made, stop
@@ -432,12 +452,17 @@ def fetch_postings(
     max_posting_age_days: int | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
+    shared: SharedCriteria | None = None,
 ) -> FeedResult:
     """Pull postings for every enabled, keyword-bearing profile. Never raises.
 
     A profile with location rules is fetched once per rule (areas and work
     modes sent as that rule's filters); the per-rule fetches share the
     profile's budget like separate profiles do, and their results merge by URL.
+
+    ``shared`` supplies the location rules and rejected role types for every
+    profile. With ``shared=None`` they fall back to each profile's own fields
+    (temporary fallback).
 
     Paginates each profile up to ITEMS_PER_PAGE per request until a short
     page, its own share of what remains of MAX_POSTINGS/MAX_REQUESTS
@@ -465,7 +490,7 @@ def fetch_postings(
 
     # One unit per (profile, rule): each rule is its own request series and its
     # own share of the fetch-wide request/posting budget.
-    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(p)]
+    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(p, shared)]
 
     deadline = deadline if deadline is not None else time.monotonic() + BUDGET_SECONDS
     moment = now or datetime.now(timezone.utc)
@@ -490,7 +515,7 @@ def fetch_postings(
                     len(eligible) - index, MAX_REQUESTS - requests_made, MAX_POSTINGS - len(postings)
                 )
                 requests_made, stop = _fetch_profile_pages(
-                    client, headers, profile, rule, max_posting_age_days, moment, deadline,
+                    client, headers, profile, rule, shared, max_posting_age_days, moment, deadline,
                     seen_urls, postings, errors, requests_made,
                     min(MAX_REQUESTS, requests_made + requests_share),
                     min(MAX_POSTINGS, len(postings) + postings_share),
