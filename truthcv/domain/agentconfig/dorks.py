@@ -137,29 +137,11 @@ def _word_count(s: str) -> int:
     return len(s.split())
 
 
-def _shared_rules(profile: JobProfile, shared: SharedCriteria | None) -> list[LocationRule]:
-    """The location rules to compose from: ``shared``'s when given, else the profile's own.
-
-    The profile fallback is a transition and goes away once every caller
-    passes ``shared``.
-    """
-    return list(shared.location_rules) if shared is not None else profile.location_rules
-
-
-def _shared_rejected(profile: JobProfile, shared: SharedCriteria | None) -> list[str]:
-    """The rejected role types to compose from: ``shared``'s when given, else the profile's own.
-
-    The profile fallback is a transition and goes away once every caller
-    passes ``shared``.
-    """
-    return list(shared.rejected_role_types) if shared is not None else profile.rejected_role_types
-
-
-def _negative_terms(profile: JobProfile, shared: SharedCriteria | None = None) -> list[str]:
+def _negative_terms(shared: SharedCriteria) -> list[str]:
     """Rejected role types as ``-"term"`` operators, in order."""
     # Embedded double quotes would break out of the quoted phrase (e.g.
     # `contract" OR "intern`), so strip them before quoting.
-    cleaned = [_clean_term(t) for t in _shared_rejected(profile, shared)]
+    cleaned = [_clean_term(t) for t in shared.rejected_role_types]
     return ["-" + _quote_term(t) for t in cleaned if t]
 
 
@@ -232,7 +214,7 @@ def _resolve_sources(boards: list[JobBoard] | None) -> list[str]:
 def compose_direct_boards(
     profiles: list[JobProfile],
     boards: list[JobBoard] | None,
-    shared: SharedCriteria | None = None,
+    shared: SharedCriteria,
 ) -> list[dict]:
     """Compose one entry per direct-mode board, for on-site (non-dork) discovery.
 
@@ -240,24 +222,22 @@ def compose_direct_boards(
     through resolve_domain — the agent navigates to it, so it needs the real
     address, not a bare host), its resolved sign-in URL, and the search
     criteria of every enabled, keyword-bearing profile — mirroring the
-    profile filter compose_queries applies, now including the profile's
-    location rules so the board's own filter UI can honour the same
+    profile filter compose_queries applies, plus the shared location
+    rules so the board's own filter UI can honour the same
     location and work-mode constraints — for the agent to use on the board's own search page. A board
     the operator has disabled (``enabled`` False) is skipped entirely, same
     as a dork-mode board.
 
-    The location rules and rejected role types come from ``shared`` when it is
-    given; with None each profile's own values are used (a transition that goes
-    away once every caller passes ``shared``).
+    The location rules and rejected role types come from ``shared``.
     """
     profile_entries = [
         {
             "profile": profile.name,
             "keywords": profile.keywords,
             "title_keywords": _dork_titles(profile),
-            "locations": legacy_locations(_shared_rules(profile, shared)),
-            "location_rules": [rule.to_dict() for rule in _shared_rules(profile, shared)],
-            "rejected_role_types": _shared_rejected(profile, shared),
+            "locations": legacy_locations(shared.location_rules),
+            "location_rules": [rule.to_dict() for rule in shared.location_rules],
+            "rejected_role_types": list(shared.rejected_role_types),
         }
         for profile in profiles
         if profile.enabled and (profile.keywords or profile.title_keywords)
@@ -303,7 +283,8 @@ def compose_profile_queries(
     recency: str = "w",
     sources: list[JobBoard | str] | None = None,
     today: date | None = None,
-    shared: SharedCriteria | None = None,
+    *,
+    shared: SharedCriteria,
 ) -> list[dict]:
     """Compose dork queries + URLs per resolved source for a single profile.
 
@@ -329,9 +310,7 @@ def compose_profile_queries(
     empty list means no boards at all. A board whose effective mode is
     "direct", or that is disabled, is skipped — see ``_resolve_sources``.
 
-    The location rules and rejected role types come from ``shared`` when it is
-    given, ignoring the profile's own; with None the profile's own values are
-    used (a transition that goes away once every caller passes ``shared``).
+    The location rules and rejected role types come from ``shared``.
     """
     titles = [c for c in (_clean_term(t) for t in _dork_titles(profile)) if c]
     domains = _resolve_sources(sources)
@@ -339,9 +318,9 @@ def compose_profile_queries(
         return []
 
     operator = recency_operator(recency, today)
-    negatives = _negative_terms(profile, shared)
+    negatives = _negative_terms(shared)
     results: list[dict] = []
-    for rule in _shared_rules(profile, shared) or [LocationRule()]:
+    for rule in shared.location_rules or [LocationRule()]:
         results.extend(_rule_queries(profile, rule, titles, domains, negatives, operator))
     return _dedupe_by_query(results)
 
@@ -452,7 +431,8 @@ def compose_queries(
     recency: str = "w",
     sources: list[JobBoard | str] | None = None,
     today: date | None = None,
-    shared: SharedCriteria | None = None,
+    *,
+    shared: SharedCriteria,
 ) -> list[dict]:
     """Compose dork queries for every enabled, keyword-bearing profile.
 
@@ -470,6 +450,6 @@ def compose_queries(
     """
     eligible = [p for p in profiles if p.enabled and (p.keywords or p.title_keywords)]
     per_profile = [
-        compose_profile_queries(p, recency, sources, today, shared) for p in eligible
+        compose_profile_queries(p, recency, sources, today, shared=shared) for p in eligible
     ]
     return _dedupe_by_url(_round_robin(per_profile))

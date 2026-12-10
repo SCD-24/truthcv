@@ -210,35 +210,6 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
     return normalised_requirement in _split_languages(working_language)
 
 
-def evaluate(
-    location_rules: list[LocationRule],
-    working_language: str | None,
-    arrangement: str,
-    requirement: str,
-    location_stated: str = "",
-) -> tuple[str, str]:
-    """Check a posting's stated criteria against a profile; return the verdict evidence.
-
-    Returns ``("", "")`` when the posting is compatible with the profile on
-    both criteria. Otherwise returns ``(failing_criterion, reason)`` where
-    ``failing_criterion`` is one of the ``check_location_rules`` criteria or
-    ``"working_language"`` and ``reason`` is a one-line, human-readable
-    explanation naming both the profile's value and the posting's stated
-    evidence. Location rules are checked before language, so a posting
-    failing both reports the location-rule failure.
-    """
-    failure = location_failure(location_rules, arrangement, location_stated)
-    if failure[0]:
-        return failure
-    if not language_compatible(working_language, requirement):
-        return (
-            "working_language",
-            f"Profile working language is {working_language!r} but the posting "
-            f"explicitly requires {requirement!r}.",
-        )
-    return ("", "")
-
-
 def holds_for_review(
     verdict: str, failing_criterion: str, remote_arrangement: str
 ) -> bool:
@@ -385,32 +356,12 @@ def eor_compatible(eor_allowed: bool | None, eor_stated: str) -> bool:
     return not (eor_allowed is False and eor_stated == "yes")
 
 
-def shared_location_rules(profile, shared: SharedCriteria | None) -> list[LocationRule]:
-    """The location rules to enforce: ``shared``'s, else the profile's own.
-
-    The profile fallback is a transition, removed once every caller passes
-    ``shared``.
-    """
-    return list(profile.location_rules if shared is None else shared.location_rules)
-
-
-def shared_rejected_role_types(profile, shared: SharedCriteria | None) -> list[str]:
-    """The rejected role types to enforce: ``shared``'s, else the profile's own.
-
-    The profile fallback is a transition, removed once every caller passes
-    ``shared``.
-    """
-    return list(
-        profile.rejected_role_types if shared is None else shared.rejected_role_types
-    )
-
-
-def _requirement_checks(profile, evidence: dict, shared: SharedCriteria | None = None) -> tuple:
+def _requirement_checks(profile, evidence: dict, shared: SharedCriteria) -> tuple:
     """The five non-location hard-requirement checks as (criterion, compatible, reason).
 
-    Rejected role types come from ``shared`` when given, else from the profile.
+    Rejected role types come from ``shared``.
     """
-    rejected = shared_rejected_role_types(profile, shared)
+    rejected = shared.rejected_role_types
     language = evidence.get("language_requirement", "")
     salary = evidence.get("salary_stated", "")
     country = evidence.get("employment_country_stated", "")
@@ -438,27 +389,24 @@ def _requirement_checks(profile, evidence: dict, shared: SharedCriteria | None =
 
 
 def evaluate_hard_requirements(
-    profile, evidence: dict, shared: SharedCriteria | None = None
+    profile, evidence: dict, shared: SharedCriteria
 ) -> tuple[str, str]:
     """Check a posting's evidence against all of a profile's hard requirements.
 
-    The location rules and rejected role types are read from ``shared`` when
-    given, ignoring the profile's own copies; with ``shared`` None the profile's
-    own fields are used (a transition, removed once every caller passes
-    ``shared``).
+    The location rules and rejected role types are read from ``shared``.
 
     Runs the location rules (work mode and stated location, see
     ``check_location_rules``), then working language, salary_floor,
     employment_country, rejected_role_types, and eor_allowed in that fixed
-    order and returns on the first failure as ``(failing_criterion, reason)``,
-    matching ``evaluate``'s contract; ``("", "")`` means the posting is
+    order and returns on the first failure as ``(failing_criterion, reason)``;
+    ``("", "")`` means the posting is
     compatible with every requirement the profile actually states. ``evidence``
     holds the screening's own evidence fields: remote_arrangement,
     location_stated, language_requirement, salary_stated,
     employment_country_stated, role_type_stated, eor_stated.
     """
     failure = location_failure(
-        shared_location_rules(profile, shared),
+        shared.location_rules,
         evidence.get("remote_arrangement", ""),
         evidence.get("location_stated", ""),
     )

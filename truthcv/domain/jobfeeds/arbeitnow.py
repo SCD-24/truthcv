@@ -109,14 +109,13 @@ def _matches_rejected_role_types(job: dict, rejected_role_types: Sequence[str]) 
     return any(rejected.strip().casefold() in title for rejected in rejected_role_types if rejected.strip())
 
 
-def _profile_matches(job: dict, profile: JobProfile, shared: SharedCriteria | None) -> bool:
+def _profile_matches(job: dict, profile: JobProfile, shared: SharedCriteria) -> bool:
     """Whether one job satisfies one eligible profile's client-side criteria.
 
-    Location rules and rejected role types come from ``shared`` when given.
-    When it is None they fall back to the profile's own fields (temporary).
+    Location rules and rejected role types come from ``shared``.
     """
-    rules = profile.location_rules if shared is None else shared.location_rules
-    rejected = profile.rejected_role_types if shared is None else shared.rejected_role_types
+    rules = shared.location_rules
+    rejected = shared.rejected_role_types
     keywords = [k.strip() for k in profile.keywords if k.strip()]
     if not _matches_keywords(job, keywords):
         return False
@@ -164,7 +163,7 @@ def _posting_from_job(job: dict, profile_name: str) -> FeedPosting | None:
 def _collect_page(
     jobs: list,
     profiles: list[JobProfile],
-    shared: SharedCriteria | None,
+    shared: SharedCriteria,
     max_posting_age_days: int | None,
     moment: datetime,
     seen_urls: set[str],
@@ -227,7 +226,8 @@ def fetch_postings(
     max_posting_age_days: int | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
-    shared: SharedCriteria | None = None,
+    *,
+    shared: SharedCriteria,
 ) -> FeedResult:
     """Pull postings from Arbeitnow's public feed, matched against every
     enabled, keyword-bearing profile client-side. Never raises.
@@ -244,8 +244,7 @@ def fetch_postings(
     fresh BUDGET_SECONDS window.
 
     ``shared`` supplies the location rules and rejected role types applied to
-    every profile. When None, each profile's own fields are used instead
-    (temporary fallback).
+    every profile.
     """
     eligible = [p for p in profiles if p.enabled and p.keywords]
     if not eligible:

@@ -101,15 +101,13 @@ def api_key() -> str:
     return os.environ.get(ENV_KEY, "").strip()
 
 
-def _rules_to_fetch(profile: JobProfile, shared: SharedCriteria | None) -> list[LocationRule | None]:
+def _rules_to_fetch(shared: SharedCriteria) -> list[LocationRule | None]:
     """The rules a profile fans out into, one request series each; ``[None]`` (the
     default remote-only request) when there are none.
 
-    The rules come from ``shared`` when given. With ``shared=None`` they fall
-    back to the profile's own ``location_rules`` (temporary fallback).
+    The rules come from ``shared``.
     """
-    rules = shared.location_rules if shared is not None else profile.location_rules
-    return list(rules) or [None]
+    return list(shared.location_rules) or [None]
 
 
 def filters_for_profile(
@@ -117,7 +115,8 @@ def filters_for_profile(
     items_per_page: int = ITEMS_PER_PAGE,
     page: int = 1,
     rule: LocationRule | None = None,
-    shared: SharedCriteria | None = None,
+    *,
+    shared: SharedCriteria,
 ) -> dict:
     """Map one job profile, narrowed by one location rule, onto the feed's filter object.
 
@@ -125,9 +124,7 @@ def filters_for_profile(
     allowed work modes (the visibility flags); ``None`` means remote-only,
     anywhere. ``fetch_postings`` sends one filter set per rule.
 
-    Rejected role types (``excludedKeywordFilters``) come from ``shared`` when
-    given. With ``shared=None`` they fall back to the profile's own
-    ``rejected_role_types`` (temporary fallback).
+    Rejected role types (``excludedKeywordFilters``) come from ``shared``.
 
     Keywords go to ``keywordFilters`` rather than ``jobTitleFilters``: the
     latter is a closed enum of 207 titles, and a profile's keywords are
@@ -154,8 +151,7 @@ def filters_for_profile(
     if keywords:
         filters["keywordFilters"] = keywords
 
-    rejected = shared.rejected_role_types if shared is not None else profile.rejected_role_types
-    excluded = [t.strip() for t in rejected if t.strip()]
+    excluded = [t.strip() for t in shared.rejected_role_types if t.strip()]
     if excluded:
         filters["excludedKeywordFilters"] = excluded
 
@@ -324,7 +320,7 @@ def _request_page(
     headers: dict,
     profile: JobProfile,
     rule: LocationRule | None,
-    shared: SharedCriteria | None,
+    shared: SharedCriteria,
     page: int,
     remaining: float,
     deadline: float,
@@ -396,7 +392,7 @@ def _fetch_profile_pages(
     headers: dict,
     profile: JobProfile,
     rule: LocationRule | None,
-    shared: SharedCriteria | None,
+    shared: SharedCriteria,
     max_posting_age_days: int | None,
     moment: datetime,
     deadline: float,
@@ -452,7 +448,8 @@ def fetch_postings(
     max_posting_age_days: int | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
-    shared: SharedCriteria | None = None,
+    *,
+    shared: SharedCriteria,
 ) -> FeedResult:
     """Pull postings for every enabled, keyword-bearing profile. Never raises.
 
@@ -461,8 +458,7 @@ def fetch_postings(
     profile's budget like separate profiles do, and their results merge by URL.
 
     ``shared`` supplies the location rules and rejected role types for every
-    profile. With ``shared=None`` they fall back to each profile's own fields
-    (temporary fallback).
+    profile.
 
     Paginates each profile up to ITEMS_PER_PAGE per request until a short
     page, its own share of what remains of MAX_POSTINGS/MAX_REQUESTS
@@ -490,7 +486,7 @@ def fetch_postings(
 
     # One unit per (profile, rule): each rule is its own request series and its
     # own share of the fetch-wide request/posting budget.
-    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(p, shared)]
+    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(shared)]
 
     deadline = deadline if deadline is not None else time.monotonic() + BUDGET_SECONDS
     moment = now or datetime.now(timezone.utc)

@@ -15,7 +15,6 @@ from truthcv.domain.screening.criteria import (
     check_location_rules,
     country_compatible,
     eor_compatible,
-    evaluate,
     evaluate_hard_requirements,
     holds_for_review,
     language_compatible,
@@ -170,40 +169,6 @@ class TestLanguageCompatible:
         assert language_compatible("german", "any") is True
 
 
-class TestEvaluate:
-    def test_fully_compatible_returns_empty_pair(self):
-        assert evaluate([GERMANY_REMOTE], "german", "remote", "german") == ("", "")
-
-    def test_unset_profile_and_no_requirement_is_compatible(self):
-        assert evaluate([], None, "on_site", "") == ("", "")
-
-    def test_remote_mismatch_is_reported(self):
-        criterion, reason = evaluate([GERMANY_REMOTE], None, "on_site", "")
-        assert criterion == "remote_model"
-        assert "remote" in reason
-        assert "on_site" in reason
-
-    def test_location_mismatch_is_reported(self):
-        criterion, reason = evaluate([KARLSRUHE_ANY], None, "hybrid", "", "Munich")
-        assert criterion == "location"
-        assert "Karlsruhe" in reason
-        assert "Munich" in reason
-
-    def test_unstated_location_is_reported_for_hold(self):
-        criterion, _ = evaluate([KARLSRUHE_ANY], None, "hybrid", "")
-        assert criterion == LOCATION_UNSTATED_CRITERION
-
-    def test_language_mismatch_is_reported(self):
-        criterion, reason = evaluate([], "german", "remote", "french")
-        assert criterion == "working_language"
-        assert "german" in reason
-        assert "french" in reason
-
-    def test_remote_checked_before_language_when_both_fail(self):
-        criterion, _ = evaluate([GERMANY_REMOTE], "german", "on_site", "french")
-        assert criterion == "remote_model"
-
-
 class TestValidateEorStated:
     @pytest.mark.parametrize("value", EOR_STATED_VALUES)
     def test_accepts_every_known_value(self, value):
@@ -319,26 +284,38 @@ class TestEorCompatible:
 
 
 def _full_profile(**overrides):
-    """A JobProfile with all six hard requirements set; overridable per test."""
+    """A JobProfile with the profile-level hard requirements set; overridable per test."""
     fields = dict(
         name="p",
         enabled=True,
         keywords=["backend"],
-        location_rules=[GERMANY_REMOTE],
         working_language="german",
         salary_floor=100000,
         currency="EUR",
         employment_country="Germany",
-        rejected_role_types=["internship"],
         eor_allowed=False,
     )
     fields.update(overrides)
     return JobProfile(**fields)
 
 
+def _shared(**overrides):
+    """SharedCriteria with a Germany-remote rule and "internship" rejected."""
+    fields = dict(location_rules=(GERMANY_REMOTE,), rejected_role_types=("internship",))
+    fields.update(overrides)
+    return SharedCriteria(**fields)
+
+
+def _check(evidence, profile=None, shared=None):
+    """evaluate_hard_requirements with the default full profile and shared criteria."""
+    return evaluate_hard_requirements(
+        profile or _full_profile(), evidence, shared or _shared()
+    )
+
+
 class TestEvaluateHardRequirements:
     def test_all_unstated_evidence_is_compatible(self):
-        assert evaluate_hard_requirements(_full_profile(), {}) == ("", "")
+        assert _check({}) == ("", "")
 
     def test_fully_compatible_evidence(self):
         evidence = {
@@ -349,97 +326,78 @@ class TestEvaluateHardRequirements:
             "role_type_stated": "permanent",
             "eor_stated": "no",
         }
-        assert evaluate_hard_requirements(_full_profile(), evidence) == ("", "")
+        assert _check(evidence) == ("", "")
 
     def test_remote_violation(self):
-        criterion, reason = evaluate_hard_requirements(
-            _full_profile(), {"remote_arrangement": "on_site"}
-        )
+        criterion, reason = _check({"remote_arrangement": "on_site"})
         assert criterion == "remote_model"
         assert "on_site" in reason
 
     def test_language_violation(self):
-        criterion, _ = evaluate_hard_requirements(
-            _full_profile(), {"language_requirement": "french"}
-        )
+        criterion, _ = _check({"language_requirement": "french"})
         assert criterion == "working_language"
 
     def test_salary_violation(self):
-        criterion, reason = evaluate_hard_requirements(
-            _full_profile(), {"salary_stated": "80k"}
-        )
+        criterion, reason = _check({"salary_stated": "80k"})
         assert criterion == "salary_floor"
         assert "80k" in reason
 
     def test_country_violation(self):
-        criterion, _ = evaluate_hard_requirements(
-            _full_profile(), {"employment_country_stated": "France"}
-        )
+        criterion, _ = _check({"employment_country_stated": "France"})
         assert criterion == "employment_country"
 
     def test_role_type_violation(self):
-        criterion, _ = evaluate_hard_requirements(
-            _full_profile(), {"role_type_stated": "internship"}
-        )
+        criterion, reason = _check({"role_type_stated": "Internship"})
         assert criterion == "rejected_role_types"
+        assert "internship" in reason
 
     def test_eor_violation(self):
-        criterion, reason = evaluate_hard_requirements(
-            _full_profile(), {"eor_stated": "yes"}
-        )
+        criterion, reason = _check({"eor_stated": "yes"})
         assert criterion == "eor_allowed"
         assert "EOR" in reason
 
     def test_eor_evidence_is_normalized(self):
-        criterion, _ = evaluate_hard_requirements(
-            _full_profile(), {"eor_stated": " Yes "}
-        )
+        criterion, _ = _check({"eor_stated": " Yes "})
         assert criterion == "eor_allowed"
 
     def test_remote_failure_wins_over_salary(self):
-        evidence = {"remote_arrangement": "on_site", "salary_stated": "50000"}
-        criterion, _ = evaluate_hard_requirements(_full_profile(), evidence)
+        criterion, _ = _check({"remote_arrangement": "on_site", "salary_stated": "50000"})
         assert criterion == "remote_model"
 
     def test_location_violation(self):
-        profile = _full_profile(location_rules=[GERMANY_REMOTE, KARLSRUHE_ANY])
+        shared = _shared(location_rules=(GERMANY_REMOTE, KARLSRUHE_ANY))
         evidence = {"remote_arrangement": "hybrid", "location_stated": "Munich"}
-        criterion, reason = evaluate_hard_requirements(profile, evidence)
+        criterion, reason = _check(evidence, shared=shared)
         assert criterion == "location"
         assert "Munich" in reason
 
     def test_location_in_area_passes(self):
-        profile = _full_profile(location_rules=[GERMANY_REMOTE, KARLSRUHE_ANY])
+        shared = _shared(location_rules=(GERMANY_REMOTE, KARLSRUHE_ANY))
         evidence = {
             "remote_arrangement": "hybrid",
             "location_stated": "karlsruhe, baden-württemberg",
         }
-        assert evaluate_hard_requirements(profile, evidence) == ("", "")
+        assert _check(evidence, shared=shared) == ("", "")
 
     def test_unstated_location_is_held_not_rejected(self):
-        profile = _full_profile(location_rules=[KARLSRUHE_ANY])
-        criterion, _ = evaluate_hard_requirements(profile, {"remote_arrangement": "on_site"})
+        shared = _shared(location_rules=(KARLSRUHE_ANY,))
+        criterion, _ = _check({"remote_arrangement": "on_site"}, shared=shared)
         assert criterion == LOCATION_UNSTATED_CRITERION
         assert holds_for_review("rejected", criterion, "on_site") is True
 
     def test_location_failure_wins_over_salary(self):
-        profile = _full_profile(location_rules=[KARLSRUHE_ANY])
+        shared = _shared(location_rules=(KARLSRUHE_ANY,))
         evidence = {
             "remote_arrangement": "hybrid",
             "location_stated": "Munich",
             "salary_stated": "50000",
         }
-        criterion, _ = evaluate_hard_requirements(profile, evidence)
+        criterion, _ = _check(evidence, shared=shared)
         assert criterion == "location"
 
-    def test_unset_profile_requirements_never_fail(self):
+    def test_unset_requirements_never_fail(self):
         profile = _full_profile(
-            location_rules=[],
-            working_language="",
-            salary_floor=None,
-            employment_country="",
-            rejected_role_types=[],
-            eor_allowed=None,
+            working_language="", salary_floor=None, employment_country="", eor_allowed=None
         )
         evidence = {
             "remote_arrangement": "on_site",
@@ -449,52 +407,7 @@ class TestEvaluateHardRequirements:
             "role_type_stated": "internship",
             "eor_stated": "yes",
         }
-        assert evaluate_hard_requirements(profile, evidence) == ("", "")
-
-
-class TestEvaluateHardRequirementsShared:
-    """With ``shared`` given, the profile's own three shared fields are ignored."""
-
-    @staticmethod
-    def _empty_profile(**overrides):
-        return _full_profile(
-            location_rules=[], accepted_role_types=[], rejected_role_types=[], **overrides
-        )
-
-    def test_shared_location_reject(self):
-        shared = SharedCriteria(location_rules=(GERMANY_REMOTE,))
-        evidence = {"remote_arrangement": "on_site", "location_stated": "Berlin"}
-        criterion, _ = evaluate_hard_requirements(self._empty_profile(), evidence, shared)
-        assert criterion == REMOTE_MODEL_CRITERION
-
-    def test_shared_location_hold(self):
-        shared = SharedCriteria(location_rules=(KARLSRUHE_ANY,))
-        criterion, _ = evaluate_hard_requirements(
-            self._empty_profile(), {"remote_arrangement": "on_site"}, shared
-        )
-        assert criterion == LOCATION_UNSTATED_CRITERION
-
-    def test_shared_rejected_role_type(self):
-        shared = SharedCriteria(rejected_role_types=("internship",))
-        criterion, reason = evaluate_hard_requirements(
-            self._empty_profile(), {"role_type_stated": "Internship"}, shared
-        )
-        assert criterion == "rejected_role_types"
-        assert "internship" in reason
-
-    def test_shared_wins_over_differing_profile_fields(self):
-        profile = _full_profile(
-            location_rules=[KARLSRUHE_ANY], rejected_role_types=["contract"]
-        )
-        shared = SharedCriteria(
-            location_rules=(GERMANY_REMOTE,), rejected_role_types=("internship",)
-        )
-        remote = {"remote_arrangement": "remote", "role_type_stated": "contract"}
-        assert evaluate_hard_requirements(profile, remote, shared) == ("", "")
-        criterion, _ = evaluate_hard_requirements(
-            profile, {"role_type_stated": "internship"}, shared
-        )
-        assert criterion == "rejected_role_types"
+        assert _check(evidence, profile, SharedCriteria()) == ("", "")
 
 
 class TestHoldsForReview:
