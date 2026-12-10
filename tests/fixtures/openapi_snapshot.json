@@ -21,8 +21,15 @@
         "type": "object"
       },
       "AgentConfigModel": {
-        "description": "GET /api/agent/config response: enabled flag, blocklist, schedule, job profiles, and resolved boards.",
+        "description": "GET /api/agent/config response: enabled flag, blocklist, schedule, job profiles, shared screening criteria, and resolved boards.",
         "properties": {
+          "acceptedRoleTypes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Acceptedroletypes",
+            "type": "array"
+          },
           "blockedCompanies": {
             "items": {
               "type": "string"
@@ -111,6 +118,13 @@
             "title": "Jobboards",
             "type": "array"
           },
+          "locationRules": {
+            "items": {
+              "$ref": "#/components/schemas/LocationRuleModel"
+            },
+            "title": "Locationrules",
+            "type": "array"
+          },
           "maxApplicationsPerRun": {
             "anyOf": [
               {
@@ -143,6 +157,13 @@
               "$ref": "#/components/schemas/JobProfileModel"
             },
             "title": "Profiles",
+            "type": "array"
+          },
+          "rejectedRoleTypes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rejectedroletypes",
             "type": "array"
           },
           "runAt": {
@@ -186,6 +207,20 @@
         "additionalProperties": false,
         "description": "Partial PUT /api/agent/config body \u2014 every field optional.\n\nMirrors AnswersUpdate's merge semantics: omitted fields stay None and are\nexcluded via `model_dump(exclude_unset=True)`, so the route only applies\nthe fields the client actually sent.",
         "properties": {
+          "acceptedRoleTypes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptedroletypes"
+          },
           "blockedCompanies": {
             "anyOf": [
               {
@@ -258,6 +293,20 @@
             ],
             "title": "Jobboards"
           },
+          "locationRules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LocationRuleModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locationrules"
+          },
           "maxApplicationsPerRun": {
             "anyOf": [
               {
@@ -304,6 +353,20 @@
               }
             ],
             "title": "Profiles"
+          },
+          "rejectedRoleTypes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejectedroletypes"
           },
           "runAt": {
             "anyOf": [
@@ -3321,13 +3384,6 @@
       "JobProfileModel": {
         "description": "Job search profile with search criteria and requirements.",
         "properties": {
-          "acceptedRoleTypes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Acceptedroletypes",
-            "type": "array"
-          },
           "currency": {
             "anyOf": [
               {
@@ -3395,24 +3451,10 @@
             "title": "Keywords",
             "type": "array"
           },
-          "locationRules": {
-            "items": {
-              "$ref": "#/components/schemas/LocationRuleModel"
-            },
-            "title": "Locationrules",
-            "type": "array"
-          },
           "name": {
             "default": "",
             "title": "Name",
             "type": "string"
-          },
-          "rejectedRoleTypes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Rejectedroletypes",
-            "type": "array"
           },
           "requireEntityVerification": {
             "default": true,

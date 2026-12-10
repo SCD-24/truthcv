@@ -16,6 +16,7 @@ from truthcv.domain.agentconfig.workmode import (
     REMOTE,
     WORK_MODES,
     LocationRule,
+    SharedCriteria,
     canonical_text,
 )
 
@@ -102,7 +103,7 @@ def _in_area(rules: list[LocationRule], location_stated: str) -> bool:
 def check_location_rules(
     rules: list[LocationRule], arrangement: str, location_stated: str
 ) -> str:
-    """Check a posting's work mode and stated location against a profile's rules.
+    """Check a posting's work mode and stated location against the shared location rules.
 
     Returns "" when compatible, else the failing criterion. No rules, or an
     arrangement that is ""/"unstated", passes. A remote posting passes iff a
@@ -207,35 +208,6 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
     if not normalised_requirement:
         return True
     return normalised_requirement in _split_languages(working_language)
-
-
-def evaluate(
-    location_rules: list[LocationRule],
-    working_language: str | None,
-    arrangement: str,
-    requirement: str,
-    location_stated: str = "",
-) -> tuple[str, str]:
-    """Check a posting's stated criteria against a profile; return the verdict evidence.
-
-    Returns ``("", "")`` when the posting is compatible with the profile on
-    both criteria. Otherwise returns ``(failing_criterion, reason)`` where
-    ``failing_criterion`` is one of the ``check_location_rules`` criteria or
-    ``"working_language"`` and ``reason`` is a one-line, human-readable
-    explanation naming both the profile's value and the posting's stated
-    evidence. Location rules are checked before language, so a posting
-    failing both reports the location-rule failure.
-    """
-    failure = location_failure(location_rules, arrangement, location_stated)
-    if failure[0]:
-        return failure
-    if not language_compatible(working_language, requirement):
-        return (
-            "working_language",
-            f"Profile working language is {working_language!r} but the posting "
-            f"explicitly requires {requirement!r}.",
-        )
-    return ("", "")
 
 
 def holds_for_review(
@@ -384,8 +356,12 @@ def eor_compatible(eor_allowed: bool | None, eor_stated: str) -> bool:
     return not (eor_allowed is False and eor_stated == "yes")
 
 
-def _requirement_checks(profile, evidence: dict) -> tuple:
-    """The five non-location hard-requirement checks as (criterion, compatible, reason)."""
+def _requirement_checks(profile, evidence: dict, shared: SharedCriteria) -> tuple:
+    """The five non-location hard-requirement checks as (criterion, compatible, reason).
+
+    Rejected role types come from ``shared``.
+    """
+    rejected = shared.rejected_role_types
     language = evidence.get("language_requirement", "")
     salary = evidence.get("salary_stated", "")
     country = evidence.get("employment_country_stated", "")
@@ -403,8 +379,8 @@ def _requirement_checks(profile, evidence: dict) -> tuple:
         ("employment_country", country_compatible(profile.employment_country, country),
          f"Profile requires employment country {profile.employment_country!r} "
          f"but the posting states {country!r}."),
-        ("rejected_role_types", role_type_compatible(profile.rejected_role_types, role_type),
-         f"Profile rejects role types {profile.rejected_role_types!r} but the "
+        ("rejected_role_types", role_type_compatible(rejected, role_type),
+         f"Profile rejects role types {list(rejected)!r} but the "
          f"posting states role type {role_type!r}."),
         ("eor_allowed", eor_compatible(profile.eor_allowed, eor),
          f"Profile requires eor_allowed={profile.eor_allowed!r} but the "
@@ -412,27 +388,31 @@ def _requirement_checks(profile, evidence: dict) -> tuple:
     )
 
 
-def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
+def evaluate_hard_requirements(
+    profile, evidence: dict, shared: SharedCriteria
+) -> tuple[str, str]:
     """Check a posting's evidence against all of a profile's hard requirements.
+
+    The location rules and rejected role types are read from ``shared``.
 
     Runs the location rules (work mode and stated location, see
     ``check_location_rules``), then working language, salary_floor,
     employment_country, rejected_role_types, and eor_allowed in that fixed
-    order and returns on the first failure as ``(failing_criterion, reason)``,
-    matching ``evaluate``'s contract; ``("", "")`` means the posting is
+    order and returns on the first failure as ``(failing_criterion, reason)``;
+    ``("", "")`` means the posting is
     compatible with every requirement the profile actually states. ``evidence``
     holds the screening's own evidence fields: remote_arrangement,
     location_stated, language_requirement, salary_stated,
     employment_country_stated, role_type_stated, eor_stated.
     """
     failure = location_failure(
-        profile.location_rules,
+        shared.location_rules,
         evidence.get("remote_arrangement", ""),
         evidence.get("location_stated", ""),
     )
     if failure[0]:
         return failure
-    for criterion, compatible, reason in _requirement_checks(profile, evidence):
+    for criterion, compatible, reason in _requirement_checks(profile, evidence, shared):
         if not compatible:
             return (criterion, reason)
     return ("", "")

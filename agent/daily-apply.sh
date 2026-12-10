@@ -235,9 +235,10 @@ log "agent mode: $AGENT_MODE"
 # --- Run ---------------------------------------------------------------------
 
 # jq program rendering one criteria block per ENABLED configured profile:
-# name, employment country, location rules, salary band (in the profile's own
-# currency), Glassdoor minimum, EOR/entity-verification flags, working
-# language, and accepted/rejected role types. Missing fields render as
+# name, employment country, salary band (in the profile's own currency),
+# Glassdoor minimum, EOR/entity-verification flags and working language, plus
+# the location rules and accepted/rejected role types, which are top-level on
+# the config and shared by every profile. Missing fields render as
 # "not configured" rather than being silently dropped, so the agent never
 # mistakes an unset criterion for a waived one.
 # The `select(.enabled == true)` filter matches truthcv/domain/agentconfig/dorks.compose_queries:
@@ -259,17 +260,17 @@ def fmt_modes: map(if . == "on_site" then "on-site" else . end) | join(", ");
 def fmt_rule: "    - Allowed: \((.workModes // []) | fmt_modes) \(if (.areas // []) | length > 0 then "in " + (.areas | join(", ")) else "anywhere" end)\n";
 def fmt_rules: if (. // []) | length > 0 then "\n" + (map(fmt_rule) | join("")) else " none (any location and work mode)\n" end;
 def fmt_band(min_v; max_v; cur): if (min_v != null and max_v != null and cur != null) then "\(min_v) - \(max_v) \(cur)" else "not configured" end;
-.profiles[] | select(.enabled == true) |
+. as $cfg | .profiles[] | select(.enabled == true) |
 "### Profile: \(.name)\n" +
 "  - Employment country: \(.employmentCountry // "not configured")\n" +
-"  - Location rules:\(.locationRules | fmt_rules)" +
+"  - Location rules:\($cfg.locationRules | fmt_rules)" +
 "  - Salary band: \(fmt_band(.salaryAskMin; .salaryAskMax; .currency))\n" +
 "  - Glassdoor min rating: \(.glassdoorMin // "not configured")\n" +
 "  - EOR allowed: \(.eorAllowed | fmt_bool)\n" +
 "  - Entity verification required: \(.requireEntityVerification | fmt_bool)\n" +
 "  - Working language: \(.workingLanguage // "not configured")\n" +
-"  - Accepted role types: \(.acceptedRoleTypes | fmt_list)\n" +
-"  - Rejected role types: \(.rejectedRoleTypes | fmt_list)\n" +
+"  - Accepted role types: \($cfg.acceptedRoleTypes | fmt_list)\n" +
+"  - Rejected role types: \($cfg.rejectedRoleTypes | fmt_list)\n" +
 "  - ENFORCED at record_screening time (not advisory): the location rules and\n" +
 "    working language above are checked against the posting'"'"'s stated work\n" +
 "    arrangement, stated location and other evidence; a contradiction\n" +

@@ -52,6 +52,9 @@ function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
     maxPostingAgeDays: null,
     dorkRecency: "d",
     companyBoards: [],
+    locationRules: [],
+    acceptedRoleTypes: [],
+    rejectedRoleTypes: [],
     ...overrides,
   };
 }

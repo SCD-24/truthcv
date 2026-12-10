@@ -15,9 +15,8 @@ function rule(n: number) {
 
 function setup(rules: LocationRule[]) {
   const onChange = vi.fn();
-  const onValidityChange = vi.fn();
-  render(<LocationRulesEditor rules={rules} onChange={onChange} onValidityChange={onValidityChange} />);
-  return { onChange, onValidityChange };
+  render(<LocationRulesEditor rules={rules} onChange={onChange} />);
+  return { onChange };
 }
 
 afterEach(cleanup);
@@ -52,17 +51,16 @@ describe("LocationRulesEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith([{ areas: ["Berlin", "Munich"], workModes: ["remote"] }]);
   });
 
-  it("shows an error and reports invalid when a row has no mode", () => {
-    const { onValidityChange } = setup([{ areas: ["Berlin"], workModes: [] }]);
+  it("shows an error when a row has no mode", () => {
+    setup([{ areas: ["Berlin"], workModes: [] }]);
     expect(screen.getByText("Tick at least one work mode.")).toBeTruthy();
-    expect(onValidityChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("reports valid for good rules and for zero rules", () => {
-    expect(setup(RULES).onValidityChange).toHaveBeenLastCalledWith(true);
+  it("shows no error for good rules or zero rules", () => {
+    setup(RULES);
+    expect(screen.queryByText("Tick at least one work mode.")).toBeNull();
     cleanup();
-    const empty = setup([]);
-    expect(empty.onValidityChange).toHaveBeenLastCalledWith(true);
+    setup([]);
     expect(screen.queryByText("Tick at least one work mode.")).toBeNull();
   });
 

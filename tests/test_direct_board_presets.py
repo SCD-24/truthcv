@@ -8,6 +8,7 @@ from truthcv.domain.agentconfig import boards
 from truthcv.domain.agentconfig.direct_board_presets import DIRECT_BOARD_PRESETS, preset_for
 from truthcv.domain.agentconfig.dorks import compose_direct_boards
 from truthcv.domain.agentconfig.store import JobBoard, JobProfile
+from truthcv.domain.agentconfig.workmode import SharedCriteria
 
 
 def _glob_to_regexp(pattern):
@@ -18,7 +19,7 @@ def _glob_to_regexp(pattern):
 
 def _compose(board):
     p = JobProfile(name="p", enabled=True, keywords=["backend"])
-    return compose_direct_boards([p], [board])[0]
+    return compose_direct_boards([p], [board], SharedCriteria())[0]
 
 
 def test_lookup_with_and_without_www():

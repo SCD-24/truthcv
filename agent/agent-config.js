@@ -50,6 +50,9 @@ if (process.env.FAKE_AGENT_CONFIG && field !== "llm_credentials" && field !== "l
     emit(
       JSON.stringify({
         profiles: cfg.profiles || [],
+        locationRules: cfg.locationRules || [],
+        acceptedRoleTypes: cfg.acceptedRoleTypes || [],
+        rejectedRoleTypes: cfg.rejectedRoleTypes || [],
         targetCompanies: cfg.targetCompanies || [],
         cooldownDays: cfg.cooldownDays,
         cooldownDaysSameRole: cfg.cooldownDaysSameRole,
@@ -175,6 +178,9 @@ const req = http.get(u, { timeout }, (res) => {
       else if (field === "job_config") {
         const payload = {
           profiles: cfg.profiles || [],
+          locationRules: cfg.locationRules || [],
+          acceptedRoleTypes: cfg.acceptedRoleTypes || [],
+          rejectedRoleTypes: cfg.rejectedRoleTypes || [],
           targetCompanies: cfg.targetCompanies || [],
           cooldownDays: cfg.cooldownDays,
           // Per-window cooldown overrides; undefined stays absent so the

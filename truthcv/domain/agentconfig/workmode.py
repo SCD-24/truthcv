@@ -1,8 +1,9 @@
-"""Canonical work modes and location rules for a job profile.
+"""Canonical work modes, location rules and the criteria shared by every profile.
 
 A location rule names the areas a role may be in and the work modes allowed
 there. This module owns the canonical work-mode vocabulary (shared with the
-screening criteria) and the pure conversions between rules and the older flat
+screening criteria), the ``SharedCriteria`` value every profile is screened
+against, and the pure conversions between rules and the older flat
 ``locations`` / ``remote_model`` shape.
 """
 
@@ -69,6 +70,15 @@ class LocationRule:
         modes = {normalise_work_mode(m) for m in raw_modes} if isinstance(raw_modes, list) else set()
         work_modes = [m for m in WORK_MODES if m in modes]
         return cls(areas=areas, work_modes=work_modes) if work_modes else None
+
+
+@dataclass(frozen=True)
+class SharedCriteria:
+    """The location rules and role types applied to every profile equally."""
+
+    location_rules: tuple[LocationRule, ...] = ()
+    accepted_role_types: tuple[str, ...] = ()
+    rejected_role_types: tuple[str, ...] = ()
 
 
 def parse_rules(raw: list) -> list[LocationRule]:

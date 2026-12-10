@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import arbeitnow as an
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
@@ -65,7 +65,7 @@ def _page(data, next_url=None):
 
 def test_keyword_match_on_title_or_tags(mock_http):
     mock_http(lambda r: _page([_job(title="Backend Dev", tags=["platform engineer"])]))
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert result.error == ""
     assert len(result.postings) == 1
     assert result.postings[0].source == "arbeitnow"
@@ -74,7 +74,7 @@ def test_keyword_match_on_title_or_tags(mock_http):
 
 def test_no_keyword_match_yields_no_postings(mock_http):
     mock_http(lambda r: _page([_job(title="Sales Rep", tags=["sales"])]))
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert result.postings == []
     assert result.error == ""
 
@@ -83,9 +83,13 @@ def _rule(areas, *modes) -> LocationRule:
     return LocationRule(areas=list(areas), work_modes=list(modes))
 
 
-def _urls(profile) -> list[str]:
+def _shared(rules=(), rejected=()) -> SharedCriteria:
+    return SharedCriteria(location_rules=tuple(rules), rejected_role_types=tuple(rejected))
+
+
+def _urls(shared) -> list[str]:
     """Fetch the three-posting page and return the matched URLs in order."""
-    result = an.fetch_postings([profile], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=shared)
     return [p.url.rsplit("/", 1)[1] for p in result.postings]
 
 
@@ -104,40 +108,43 @@ def board(mock_http):
 
 
 def test_no_rules_passes_every_posting(board):
-    assert _urls(_profile()) == ["remote", "karlsruhe", "berlin"]
+    assert _urls(_shared()) == ["remote", "karlsruhe", "berlin"]
 
 
 def test_remote_posting_needs_a_rule_allowing_remote(board):
-    assert _urls(_profile(location_rules=[_rule([], REMOTE)])) == ["remote"]
-    assert _urls(_profile(location_rules=[_rule([], HYBRID, ON_SITE)])) == ["karlsruhe", "berlin"]
+    assert _urls(_shared([_rule([], REMOTE)])) == ["remote"]
+    assert _urls(_shared([_rule([], HYBRID, ON_SITE)])) == ["karlsruhe", "berlin"]
 
 
-def test_two_rule_profile_matches_non_remote_by_area(board):
-    profile = _profile(
-        location_rules=[_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], REMOTE, HYBRID, ON_SITE)]
-    )
-    assert _urls(profile) == ["remote", "karlsruhe"]
+def test_two_rules_match_non_remote_by_area(board):
+    shared = _shared([_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], REMOTE, HYBRID, ON_SITE)])
+    assert _urls(shared) == ["remote", "karlsruhe"]
 
 
 def test_empty_area_hybrid_rule_passes_any_non_remote_posting(board):
-    assert _urls(_profile(location_rules=[_rule([], HYBRID)])) == ["karlsruhe", "berlin"]
+    assert _urls(_shared([_rule([], HYBRID)])) == ["karlsruhe", "berlin"]
 
 
 def test_area_match_is_casefolded_substring(board):
-    assert _urls(_profile(location_rules=[_rule(["berl"], ON_SITE)])) == ["berlin"]
+    assert _urls(_shared([_rule(["berl"], ON_SITE)])) == ["berlin"]
 
 
 def test_rejected_role_types_drop_matching_titles(mock_http):
     mock_http(lambda r: _page([_job(title="Platform Engineer Intern")]))
-    result = an.fetch_postings([_profile(rejected_role_types=["intern"])], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared(rejected=["intern"]))
     assert result.postings == []
+
+
+def test_rejected_role_types_keep_non_matching_titles(mock_http):
+    mock_http(lambda r: _page([_job(title="Platform Engineer Intern", url="https://www.arbeitnow.com/view/i")]))
+    assert _urls(_shared(rejected=["director"])) == ["i"]
 
 
 def test_age_filter_uses_unix_seconds(mock_http):
     stale = _job(title="Platform Engineer Old", created_at=NOW_TS - 100 * 86400, url="https://www.arbeitnow.com/view/old")
     fresh = _job(title="Platform Engineer New", created_at=NOW_TS - 3600, url="https://www.arbeitnow.com/view/new")
     mock_http(lambda r: _page([stale, fresh]))
-    result = an.fetch_postings([_profile()], max_posting_age_days=30, now=NOW)
+    result = an.fetch_postings([_profile()], max_posting_age_days=30, now=NOW, shared=_shared())
     assert [p.url for p in result.postings] == ["https://www.arbeitnow.com/view/new"]
 
 
@@ -150,7 +157,7 @@ def test_homepage_url_is_dropped(mock_http):
             ]
         )
     )
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert result.postings == []
 
 
@@ -163,7 +170,7 @@ def test_pagination_stops_on_missing_next(mock_http):
         return _page([_job(title=f"Platform Engineer {page}", url=f"https://www.arbeitnow.com/view/{page}")], next_url=None)
 
     mock_http(handler)
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert calls == ["1"]
     assert len(result.postings) == 1
 
@@ -182,14 +189,14 @@ def test_pagination_stops_on_empty_data(mock_http):
         return _page([], next_url="https://www.arbeitnow.com/api/job-board-api?page=3")
 
     mock_http(handler)
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert calls == ["1", "2"]
     assert len(result.postings) == 1
 
 
 def test_http_500_returns_error_without_raising(mock_http):
     mock_http(lambda r: httpx.Response(500, text="boom"))
-    result = an.fetch_postings([_profile()], now=NOW)
+    result = an.fetch_postings([_profile()], now=NOW, shared=_shared())
     assert result.postings == []
     assert "Arbeitnow" in result.error
 
@@ -197,6 +204,6 @@ def test_http_500_returns_error_without_raising(mock_http):
 def test_deadline_already_passed_makes_no_request(mock_http):
     calls = []
     mock_http(lambda r: calls.append(1) or _page([]))
-    result = an.fetch_postings([_profile()], now=NOW, deadline=time.monotonic() - 1)
+    result = an.fetch_postings([_profile()], now=NOW, deadline=time.monotonic() - 1, shared=_shared())
     assert calls == []
     assert result.postings == []

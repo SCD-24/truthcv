@@ -14,7 +14,7 @@ import pytest
 
 import truthcv.infra.secretstore as secretstore
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.screening import jev
 
 FERNET_KEY = "h2oN5GQVeWVhciVjWNImtAmWFyPGlrWvDCq8vXuqfmo="
@@ -71,12 +71,18 @@ def full_profile():
         name="p",
         enabled=True,
         keywords=["backend"],
-        rejected_role_types=["internship"],
         salary_floor=100000,
         currency="USD",
         employment_country="Canada",
         eor_allowed=False,
-        location_rules=[LocationRule(["Germany"], [REMOTE])],
+    )
+
+
+@pytest.fixture()
+def full_shared():
+    return SharedCriteria(
+        location_rules=(LocationRule(["Germany"], [REMOTE]),),
+        rejected_role_types=("internship",),
     )
 
 
@@ -111,7 +117,7 @@ def test_enabled_falls_back_to_env_key(data_dir, monkeypatch):
 # --- question construction ----------------------------------------------
 
 
-def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_profile):
+def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_profile, full_shared):
     secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForScreening": True})
     captured = {}
 
@@ -122,7 +128,7 @@ def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_pr
         return {"answers": {name: {"noul": 0.0} for name in body["questions"]}}
 
     _install_fake_urlopen(monkeypatch, handler)
-    jev.evaluate_hard_requirements(full_profile, "some posting text")
+    jev.evaluate_hard_requirements(full_profile, "some posting text", full_shared)
 
     body = captured["body"]
     assert body["state"] == "some posting text"
@@ -142,15 +148,37 @@ def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_pr
 @pytest.mark.parametrize(
     ("rules", "asked"),
     [
-        ([LocationRule(["DE"], [REMOTE]), LocationRule([], [REMOTE])], True),
-        ([LocationRule(["DE"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID])], False),
-        ([LocationRule(["DE"], [REMOTE, HYBRID])], False),
-        ([], False),
+        ((LocationRule(["DE"], [REMOTE]), LocationRule([], [REMOTE])), True),
+        ((LocationRule(["DE"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID])), False),
+        ((), False),
     ],
 )
 def test_remote_question_only_when_every_rule_is_remote_only(rules, asked):
-    profile = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=rules)
-    assert ("remote_model" in jev._hard_requirement_questions(profile)) is asked
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"])
+    questions = jev._hard_requirement_questions(profile, SharedCriteria(location_rules=rules))
+    assert ("remote_model" in questions) is asked
+
+
+def test_rejected_role_types_one_question_each():
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"])
+    shared = SharedCriteria(rejected_role_types=("internship", "intern"))
+    questions = jev._hard_requirement_questions(profile, shared)
+    assert set(questions) == {"rejected_role_type:internship", "rejected_role_type:intern"}
+
+
+def test_shared_criteria_reach_the_request(data_dir, monkeypatch):
+    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForScreening": True})
+    captured = {}
+
+    def handler(request):
+        captured["names"] = set(json.loads(request.data)["questions"])
+        return {"answers": {}}
+
+    _install_fake_urlopen(monkeypatch, handler)
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"])
+    shared = SharedCriteria(rejected_role_types=("internship",))
+    jev.evaluate_hard_requirements(profile, "text", shared)
+    assert captured["names"] == {"rejected_role_type:internship"}
 
 
 def test_no_applicable_requirements_makes_no_request(data_dir, monkeypatch):
@@ -161,7 +189,7 @@ def test_no_applicable_requirements_makes_no_request(data_dir, monkeypatch):
 
     _install_fake_urlopen(monkeypatch, handler)
     profile = JobProfile(name="p", enabled=True, keywords=["backend"])
-    assert jev.evaluate_hard_requirements(profile, "text") == []
+    assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []
 
 
 def test_disabled_makes_no_request(data_dir, monkeypatch, full_profile):
@@ -169,7 +197,7 @@ def test_disabled_makes_no_request(data_dir, monkeypatch, full_profile):
         raise AssertionError("should not be called")
 
     _install_fake_urlopen(monkeypatch, handler)
-    assert jev.evaluate_hard_requirements(full_profile, "text") == []
+    assert jev.evaluate_hard_requirements(full_profile, "text", SharedCriteria()) == []
 
 
 # --- threshold mapping ----------------------------------------------------
@@ -187,7 +215,7 @@ def test_answers_above_threshold_map_to_failures_below_to_passes(data_dir, monke
         return {"answers": answers}
 
     _install_fake_urlopen(monkeypatch, handler)
-    failures = jev.evaluate_hard_requirements(profile, "text")
+    failures = jev.evaluate_hard_requirements(profile, "text", SharedCriteria())
     names = {name for name, _ in failures}
     assert names == {"eor_allowed"}
 
@@ -203,7 +231,7 @@ def test_fail_open_on_timeout(data_dir, monkeypatch):
         return TimeoutError("timed out")
 
     _install_fake_urlopen(monkeypatch, handler)
-    assert jev.evaluate_hard_requirements(profile, "text") == []
+    assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []
 
 
 def test_fail_open_on_http_500(data_dir, monkeypatch, caplog):
@@ -214,7 +242,7 @@ def test_fail_open_on_http_500(data_dir, monkeypatch, caplog):
         return urllib.error.HTTPError(jev.API_URL, 500, "Server Error", {}, None)
 
     _install_fake_urlopen(monkeypatch, handler)
-    assert jev.evaluate_hard_requirements(profile, "text") == []
+    assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []
     assert "jev_secret" not in caplog.text
 
 
@@ -322,7 +350,7 @@ def test_fail_open_when_response_body_is_not_a_dict(data_dir, monkeypatch):
         return []
 
     _install_fake_urlopen(monkeypatch, handler)
-    assert jev.evaluate_hard_requirements(profile, "text") == []
+    assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []
 
 
 def test_check_key_fail_open_when_response_body_is_not_a_dict(monkeypatch):
@@ -342,4 +370,4 @@ def test_fail_open_on_incomplete_read(data_dir, monkeypatch):
         return ({}, http.client.IncompleteRead(b"x"))
 
     _install_fake_urlopen(monkeypatch, handler)
-    assert jev.evaluate_hard_requirements(profile, "text") == []
+    assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []

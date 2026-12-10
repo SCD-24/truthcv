@@ -81,9 +81,10 @@ def _expected_counts() -> dict[str, int]:
 
         cfg = _agentconfig_store.load()
         searched = cfg.searched_boards()
+        shared = cfg.shared_criteria
         return {
-            "direct": len(compose_direct_boards(cfg.profiles, searched)),
-            "dork": len(compose_queries(cfg.profiles, cfg.dork_recency, searched)),
+            "direct": len(compose_direct_boards(cfg.profiles, searched, shared=shared)),
+            "dork": len(compose_queries(cfg.profiles, cfg.dork_recency, searched, shared=shared)),
         }
     except Exception:
         return {}

@@ -9,10 +9,13 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.jobfeeds import remoterocketship as rr
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
+
+
+NO_SHARED = SharedCriteria()
 
 
 def _profile(**kwargs) -> JobProfile:
@@ -64,13 +67,14 @@ def mock_http(monkeypatch):
 
 
 def test_keywords_go_to_keyword_filters_not_the_closed_title_enum():
-    filters = rr.filters_for_profile(_profile(keywords=["platform engineer", "SRE"]))
+    filters = rr.filters_for_profile(_profile(keywords=["platform engineer", "SRE"]), shared=NO_SHARED)
     assert filters["keywordFilters"] == ["platform engineer", "SRE"]
     assert "jobTitleFilters" not in filters
 
 
 def test_rejected_role_types_become_excluded_keywords():
-    filters = rr.filters_for_profile(_profile(rejected_role_types=["intern", "sales"]))
+    shared = SharedCriteria(rejected_role_types=("intern", "sales"))
+    filters = rr.filters_for_profile(_profile(), shared=shared)
     assert filters["excludedKeywordFilters"] == ["intern", "sales"]
 
 
@@ -78,14 +82,14 @@ def test_salary_floor_keeps_postings_that_state_no_salary():
     """A posting with no stated salary must survive the floor: the agent screens
     salary from the posting text, and dropping it here would hide roles it could
     still negotiate."""
-    filters = rr.filters_for_profile(_profile(salary_floor=120000))
+    filters = rr.filters_for_profile(_profile(salary_floor=120000), shared=NO_SHARED)
     assert filters["minSalaryFilter"] == 120000
     assert filters["showJobsWithoutSalaryWithMinSalaryFilter"] is True
 
 
 def test_zero_and_missing_salary_floor_send_no_salary_filter():
-    assert "minSalaryFilter" not in rr.filters_for_profile(_profile(salary_floor=0))
-    assert "minSalaryFilter" not in rr.filters_for_profile(_profile(salary_floor=None))
+    assert "minSalaryFilter" not in rr.filters_for_profile(_profile(salary_floor=0), shared=NO_SHARED)
+    assert "minSalaryFilter" not in rr.filters_for_profile(_profile(salary_floor=None), shared=NO_SHARED)
 
 
 def _rule(areas, *modes) -> LocationRule:
@@ -109,27 +113,27 @@ def _exact(rule_flags: tuple[bool, bool, bool], **extra) -> dict:
 
 def test_remote_only_rule_sends_only_the_remote_flag_and_its_area():
     rule = _rule(["Germany"], REMOTE)
-    filters = rr.filters_for_profile(_profile(), rule=rule)
+    filters = rr.filters_for_profile(_profile(), rule=rule, shared=NO_SHARED)
     assert filters == _exact((True, False, False), locationFilters=["Germany"])
 
 
 def test_hybrid_and_on_site_rule_sends_both_flags_and_its_areas():
     rule = _rule(["Karlsruhe", " Berlin "], HYBRID, ON_SITE)
-    filters = rr.filters_for_profile(_profile(), rule=rule)
+    filters = rr.filters_for_profile(_profile(), rule=rule, shared=NO_SHARED)
     assert filters == _exact((False, True, True), locationFilters=["Karlsruhe", "Berlin"])
 
 
 def test_empty_area_rule_omits_the_location_filter():
-    filters = rr.filters_for_profile(_profile(), rule=_rule([], REMOTE, HYBRID, ON_SITE))
+    filters = rr.filters_for_profile(_profile(), rule=_rule([], REMOTE, HYBRID, ON_SITE), shared=NO_SHARED)
     assert filters == _exact((True, True, True))
 
 
 def test_a_profile_with_no_rules_keeps_the_remote_only_default():
-    assert rr.filters_for_profile(_profile()) == _exact((True, False, False))
+    assert rr.filters_for_profile(_profile(), shared=NO_SHARED) == _exact((True, False, False))
 
 
 def test_items_per_page_never_exceeds_the_boards_ceiling():
-    assert rr.filters_for_profile(_profile())["itemsPerPage"] == 50
+    assert rr.filters_for_profile(_profile(), shared=NO_SHARED)["itemsPerPage"] == 50
 
 
 def test_filters_ask_for_newest_first_and_invent_no_date_filter():
@@ -137,7 +141,7 @@ def test_filters_ask_for_newest_first_and_invent_no_date_filter():
     pushed into the request — an invented key would be silently ignored and the
     window lost. Newest-first ordering is what makes the client-side window
     useful on a capped page."""
-    filters = rr.filters_for_profile(_profile())
+    filters = rr.filters_for_profile(_profile(), shared=NO_SHARED)
     assert filters["sortBy"] == "DateAdded"
     assert "postedAfter" not in filters
     assert "maxPostingAgeDays" not in filters
@@ -166,7 +170,7 @@ def test_a_redirect_is_followed_rather_than_reported_as_a_failure(mock_http):
         return httpx.Response(200, json={"jobOpenings": [_opening()]})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
 
     assert len(seen) == 2
     assert result.error == ""
@@ -190,7 +194,7 @@ def test_no_key_returns_empty_without_calling_out(mock_http):
         raise AssertionError("fetch_postings called the API without a key")
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "", now=NOW)
+    result = rr.fetch_postings([_profile()], "", now=NOW, shared=NO_SHARED)
     assert result.postings == []
     assert result.error == ""
 
@@ -203,7 +207,7 @@ def test_successful_fetch_maps_postings(mock_http):
         return httpx.Response(200, json={"jobOpenings": [_opening()], "totalCount": 1})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "rr_secret", now=NOW)
+    result = rr.fetch_postings([_profile()], "rr_secret", now=NOW, shared=NO_SHARED)
 
     assert captured["auth"] == "Bearer rr_secret"
     assert result.error == ""
@@ -221,14 +225,14 @@ def test_posting_without_a_url_is_dropped(mock_http):
     """An agent cannot open, screen, or apply to a posting with no URL — leaving
     it in the prompt only invites a guess at where it lives."""
     mock_http(lambda r: httpx.Response(200, json={"jobOpenings": [_opening(url=""), _opening()]}))
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert [p.url for p in result.postings] == ["https://acme.example/jobs/1"]
 
 
 def test_postings_are_deduplicated_by_url_across_profiles(mock_http):
     mock_http(lambda r: httpx.Response(200, json={"jobOpenings": [_opening()]}))
     result = rr.fetch_postings(
-        [_profile(name="a"), _profile(name="b")], "k", now=NOW
+        [_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED
     )
     assert len(result.postings) == 1
     assert result.postings[0].profile == "a"
@@ -250,8 +254,10 @@ def test_a_two_rule_profile_sends_one_request_per_rule_and_merges_by_url(mock_ht
         return httpx.Response(200, json={"jobOpenings": [shared, only]})
 
     mock_http(handler)
-    profile = _profile(location_rules=[_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE)])
-    result = rr.fetch_postings([profile], "k", now=NOW)
+    criteria = SharedCriteria(
+        location_rules=(_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE))
+    )
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=criteria)
 
     filters = _bodies(calls)
     assert [(f["showRemoteJobs"], f["showHybridJobs"], f["showOnsiteJobs"]) for f in filters] == [
@@ -266,6 +272,33 @@ def test_a_two_rule_profile_sends_one_request_per_rule_and_merges_by_url(mock_ht
     ]
 
 
+def _sent_filters(mock_http, profiles, shared) -> list[dict]:
+    """Run a fetch against a mocked board and return the filter object of each request."""
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"jobOpenings": []})
+
+    mock_http(handler)
+    rr.fetch_postings(profiles, "k", now=NOW, shared=shared)
+    return _bodies(calls)
+
+
+def test_shared_criteria_drive_the_requests_of_every_profile(mock_http):
+    shared = SharedCriteria(
+        location_rules=(_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE)),
+        rejected_role_types=("intern", " sales "),
+    )
+    filters = _sent_filters(mock_http, [_profile()], shared)
+
+    excluded = {"excludedKeywordFilters": ["intern", "sales"]}
+    assert filters == [
+        _exact((True, False, False), locationFilters=["Germany"], **excluded),
+        _exact((False, True, True), locationFilters=["Karlsruhe"], **excluded),
+    ]
+
+
 def test_per_rule_requests_still_fit_the_fetch_wide_request_cap(mock_http):
     calls = []
 
@@ -274,8 +307,9 @@ def test_per_rule_requests_still_fit_the_fetch_wide_request_cap(mock_http):
         return httpx.Response(200, json={"jobOpenings": []})
 
     mock_http(handler)
-    rules = [_rule([f"Area{i}"], REMOTE) for i in range(rr.MAX_REQUESTS + 5)]
-    rr.fetch_postings([_profile(location_rules=rules), _profile(name="b")], "k", now=NOW)
+    rules = tuple(_rule([f"Area{i}"], REMOTE) for i in range(rr.MAX_REQUESTS + 5))
+    profiles = [_profile(), _profile(name="b")]
+    rr.fetch_postings(profiles, "k", now=NOW, shared=SharedCriteria(location_rules=rules))
     assert len(calls) == rr.MAX_REQUESTS
 
 
@@ -291,6 +325,7 @@ def test_disabled_and_keywordless_profiles_are_skipped(mock_http):
         [_profile(name="off", enabled=False), _profile(name="bare", keywords=[]), _profile(name="ok")],
         "k",
         now=NOW,
+        shared=NO_SHARED,
     )
     assert len(calls) == 1
 
@@ -309,7 +344,7 @@ def test_freshness_window_drops_older_postings_but_keeps_undated_ones(mock_http)
             },
         )
     )
-    result = rr.fetch_postings([_profile()], "k", max_posting_age_days=7, now=NOW)
+    result = rr.fetch_postings([_profile()], "k", max_posting_age_days=7, now=NOW, shared=NO_SHARED)
     urls = [p.url for p in result.postings]
     # The old one goes; the undated one stays, matching the agent's own rule
     # that an unstated date is never a rejection reason.
@@ -320,14 +355,14 @@ def test_unset_or_zero_age_window_filters_nothing(mock_http):
     old = (NOW - timedelta(days=400)).isoformat()
     mock_http(lambda r: httpx.Response(200, json={"jobOpenings": [_opening(created_at=old)]}))
     for window in (None, 0, 999, True):
-        result = rr.fetch_postings([_profile()], "k", max_posting_age_days=window, now=NOW)
+        result = rr.fetch_postings([_profile()], "k", max_posting_age_days=window, now=NOW, shared=NO_SHARED)
         assert len(result.postings) == 1, window
 
 
 def test_postings_are_capped(mock_http):
     openings = [_opening(url=f"https://acme.example/jobs/{i}") for i in range(200)]
     mock_http(lambda r: httpx.Response(200, json={"jobOpenings": openings}))
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(result.postings) == rr.MAX_POSTINGS
 
 
@@ -339,7 +374,7 @@ def test_request_count_is_capped_across_profiles(mock_http):
         return httpx.Response(200, json={"jobOpenings": []})
 
     mock_http(handler)
-    rr.fetch_postings([_profile(name=f"p{i}") for i in range(30)], "k", now=NOW)
+    rr.fetch_postings([_profile(name=f"p{i}") for i in range(30)], "k", now=NOW, shared=NO_SHARED)
     assert len(calls) == rr.MAX_REQUESTS
 
 
@@ -357,7 +392,7 @@ def test_a_slow_feed_stops_at_the_budget_and_keeps_what_it_got(mock_http, monkey
         return httpx.Response(200, json={"jobOpenings": [_opening(url=f"https://a.example/{len(calls)}")]})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile(name=f"p{i}") for i in range(8)], "k", now=NOW)
+    result = rr.fetch_postings([_profile(name=f"p{i}") for i in range(8)], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 4  # 0s, 5s, 10s, 15s — the 5th would start at the 20s budget
     assert len(result.postings) == 4  # what was collected is kept, not discarded
@@ -375,7 +410,7 @@ def test_a_request_never_outlives_the_remaining_budget(mock_http, monkeypatch):
         return httpx.Response(200, json={"jobOpenings": []})
 
     mock_http(handler)
-    rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW)
+    rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
     assert timeouts[0] == rr.TIMEOUT_SECONDS
     # 16s spent, 4s of budget left — the second request must not be allowed 12s.
     assert timeouts[1] == pytest.approx(4.0)
@@ -403,7 +438,7 @@ def test_an_explicit_deadline_overrides_the_default_budget(mock_http, monkeypatc
     mock_http(handler)
     # A deadline 3s out — far tighter than the module's own 20s BUDGET_SECONDS
     # — must be what actually governs the request's timeout.
-    rr.fetch_postings([_profile(name="a")], "k", now=NOW, deadline=3.0)
+    rr.fetch_postings([_profile(name="a")], "k", now=NOW, deadline=3.0, shared=NO_SHARED)
     assert timeouts[0] == pytest.approx(3.0)
 
 
@@ -423,7 +458,7 @@ def test_account_level_failures_stop_after_one_request(mock_http, status, messag
         return httpx.Response(status, json={"message": message})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW)
+    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
     # A rejected key or an exhausted quota is a fact about the account, not
     # about this profile — retrying burns quota to be told the same thing.
     assert len(calls) == 1
@@ -439,7 +474,7 @@ def test_transport_failure_is_reported_not_raised(mock_http):
         raise httpx.ConnectError("no route to host")
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(calls) == 1  # only a timeout earns a retry
     assert result.postings == []
     assert "Could not reach Remote Rocketship" in result.error
@@ -459,7 +494,7 @@ def test_a_timed_out_page_is_retried_once_and_can_succeed(mock_http, timeout_err
         return httpx.Response(200, json={"jobOpenings": [_opening()]})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 2
     assert result.error == ""
@@ -474,7 +509,7 @@ def test_a_second_timeout_reports_the_error_and_stops_the_fetch(mock_http):
         raise httpx.ReadTimeout("slow")
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW)
+    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 2  # one retry, and profile b is never requested
     assert result.error == "Could not reach Remote Rocketship: ReadTimeout."
@@ -492,7 +527,7 @@ def test_a_timeout_is_not_retried_once_the_deadline_has_passed(mock_http, monkey
         raise httpx.ReadTimeout("slow")
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW, deadline=5.0)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, deadline=5.0, shared=NO_SHARED)
 
     assert len(calls) == 1
     assert result.error == "Could not reach Remote Rocketship: ReadTimeout."
@@ -517,7 +552,7 @@ def test_the_retry_timeout_is_recomputed_from_the_deadline(
         return httpx.Response(200, json={"jobOpenings": []})
 
     mock_http(handler)
-    rr.fetch_postings([_profile()], "k", now=NOW, deadline=20.0)
+    rr.fetch_postings([_profile()], "k", now=NOW, deadline=20.0, shared=NO_SHARED)
 
     full = rr.TIMEOUT_SECONDS
     assert timeouts[0] == {"connect": rr.CONNECT_TIMEOUT_SECONDS, "read": full, "write": full, "pool": full}
@@ -526,7 +561,7 @@ def test_the_retry_timeout_is_recomputed_from_the_deadline(
 
 def test_unexpected_response_shape_is_reported_not_raised(mock_http):
     mock_http(lambda r: httpx.Response(200, json={"nope": True}))
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert result.postings == []
     assert "unexpected response shape" in result.error
 
@@ -541,7 +576,7 @@ def test_a_failing_profile_does_not_discard_a_succeeding_one(mock_http):
         return responses.pop(0)
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW)
+    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
     assert len(result.postings) == 1
     assert result.error == "Unable to fetch jobs"
 
@@ -562,7 +597,7 @@ def test_pagination_accumulates_postings_beyond_one_page(mock_http):
         return httpx.Response(200, json={"jobOpenings": first_page if page == 1 else second_page})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
 
     assert len(result.postings) == rr.ITEMS_PER_PAGE + 5
     assert len(result.postings) > rr.ITEMS_PER_PAGE
@@ -576,7 +611,7 @@ def test_a_short_page_stops_the_pagination_loop(mock_http):
         return httpx.Response(200, json={"jobOpenings": [_opening()]})  # 1 < ITEMS_PER_PAGE
 
     mock_http(handler)
-    rr.fetch_postings([_profile()], "k", now=NOW)
+    rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(calls) == 1
 
 
@@ -593,7 +628,7 @@ def test_max_postings_stops_the_loop_mid_page(mock_http, monkeypatch):
         return httpx.Response(200, json={"jobOpenings": openings})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(result.postings) == 30
     assert len(calls) == 1
 
@@ -614,7 +649,7 @@ def test_max_requests_stops_pagination_regardless_of_budget_or_postings(mock_htt
         return httpx.Response(200, json={"jobOpenings": openings})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(calls) == rr.MAX_REQUESTS
     assert len(result.postings) == rr.MAX_REQUESTS * rr.ITEMS_PER_PAGE
 
@@ -637,7 +672,7 @@ def test_budget_exhaustion_can_stop_mid_pagination_for_one_profile(mock_http, mo
         return httpx.Response(200, json={"jobOpenings": openings})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 2  # 0s, 11s — the 3rd would start at 22s, past the 20s budget
     assert len(result.postings) == 2 * rr.ITEMS_PER_PAGE
@@ -669,7 +704,7 @@ def test_last_profile_reclaims_budget_earlier_empty_profiles_did_not_spend(mock_
         _profile(name="c", keywords=["kw-c"]),
         _profile(name="d", keywords=["kw-d"]),
     ]
-    result = rr.fetch_postings(profiles, "k", now=NOW)
+    result = rr.fetch_postings(profiles, "k", now=NOW, shared=NO_SHARED)
 
     d_postings = [p for p in result.postings if p.profile == "d"]
     assert len(d_postings) == rr.MAX_POSTINGS
@@ -692,7 +727,7 @@ def test_budget_exhaustion_with_more_profiles_remaining_reports_profiles_skipped
 
     mock_http(handler)
     result = rr.fetch_postings(
-        [_profile(name="a"), _profile(name="b"), _profile(name="c")], "k", now=NOW
+        [_profile(name="a"), _profile(name="b"), _profile(name="c")], "k", now=NOW, shared=NO_SHARED
     )
 
     assert result.error == rr._BUDGET_MESSAGE_PROFILES_SKIPPED
@@ -721,7 +756,7 @@ def test_second_profile_is_still_requested_when_first_could_fill_the_budget_alon
 
     mock_http(handler)
     result = rr.fetch_postings(
-        [_profile(name="a", keywords=["kw-a"]), _profile(name="b", keywords=["kw-b"])], "k", now=NOW
+        [_profile(name="a", keywords=["kw-a"]), _profile(name="b", keywords=["kw-b"])], "k", now=NOW, shared=NO_SHARED
     )
 
     assert calls_by_keyword["kw-b"] > 0
@@ -751,7 +786,7 @@ def test_stall_check_is_scoped_to_the_current_profiles_own_pages(mock_http, monk
 
     mock_http(handler)
     result = rr.fetch_postings(
-        [_profile(name="a", keywords=["kw-a"]), _profile(name="b", keywords=["kw-b"])], "k", now=NOW
+        [_profile(name="a", keywords=["kw-a"]), _profile(name="b", keywords=["kw-b"])], "k", now=NOW, shared=NO_SHARED
     )
 
     assert any(p.url == "https://acme.example/b/only" for p in result.postings)
@@ -770,7 +805,7 @@ def test_a_board_that_ignores_the_page_param_terminates_instead_of_looping(mock_
         return httpx.Response(200, json={"jobOpenings": same_page})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 2  # page 1, then one repeat that is detected as stalled
     assert len(result.postings) == rr.ITEMS_PER_PAGE
@@ -791,13 +826,13 @@ def test_dedupe_by_url_holds_across_pages(mock_http):
         return httpx.Response(200, json={"jobOpenings": page1 if page == 1 else page2})
 
     mock_http(handler)
-    result = rr.fetch_postings([_profile()], "k", now=NOW)
+    result = rr.fetch_postings([_profile()], "k", now=NOW, shared=NO_SHARED)
     assert len(result.postings) == rr.ITEMS_PER_PAGE + 3
 
 
 def test_the_api_key_never_appears_in_the_result(mock_http):
     mock_http(lambda r: httpx.Response(401, json={"message": "Invalid API key"}))
-    result = rr.fetch_postings([_profile()], "rr_super_secret", now=NOW)
+    result = rr.fetch_postings([_profile()], "rr_super_secret", now=NOW, shared=NO_SHARED)
     assert "rr_super_secret" not in result.error
     assert "rr_super_secret" not in repr(result)
 

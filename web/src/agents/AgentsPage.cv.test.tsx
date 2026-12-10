@@ -48,6 +48,9 @@ function makeConfig(): AgentConfig {
     maxPostingAgeDays: null,
     dorkRecency: "d",
     companyBoards: [],
+    locationRules: [],
+    acceptedRoleTypes: [],
+    rejectedRoleTypes: [],
   };
 }
 

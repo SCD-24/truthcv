@@ -48,7 +48,7 @@ from truthcv.domain.screening.model import validate_verdict as _validate_verdict
 from truthcv.domain.screening.posting import validate_posting_text as _validate_posting_text
 from truthcv.domain.screening.role import validate_role_title as _validate_role_title
 from truthcv.domain.screening.store import Screening
-from truthcv.services.agent_config import load_enabled_profile as _load_enabled_profile
+from truthcv.services.agent_config import load_enabled_profile_and_shared as _load_enabled_profile_and_shared
 from truthcv.services.errors import Conflict, NotFound, Refused
 
 logger = logging.getLogger(__name__)
@@ -238,7 +238,7 @@ def claim_screening_for_apply(screening_id: str) -> ApplyClaimResult:
 def _evaluate_profile_criteria(profile_name: str, evidence: dict, agent_reason: str) -> dict:
     """Check ``profile_name``'s six hard requirements against the posting's stated evidence.
 
-    Loads the named ENABLED profile via ``load_enabled_profile`` (which
+    Loads the named ENABLED profile via ``load_enabled_profile_and_shared`` (which
     raises ``ValueError`` naming the enabled ones for an unknown/disabled
     name), then runs ``truthcv.domain.screening.criteria.evaluate_hard_requirements`` over
     ``evidence``. Returns ``{}`` when the posting is compatible with every
@@ -249,8 +249,10 @@ def _evaluate_profile_criteria(profile_name: str, evidence: dict, agent_reason: 
     operator sees both why the posting failed and what the agent said about
     it.
     """
-    profile = _load_enabled_profile(profile_name)
-    failing_criterion, evidence_reason = _evaluate_hard_requirements(profile, evidence)
+    profile, shared = _load_enabled_profile_and_shared(profile_name)
+    failing_criterion, evidence_reason = _evaluate_hard_requirements(
+        profile, evidence, shared=shared
+    )
     if not failing_criterion:
         return {}
     combined_reason = f"{evidence_reason} {agent_reason}".strip()
@@ -276,8 +278,8 @@ def _evaluate_jev_criteria(profile_name: str, posting_text: str, agent_reason: s
     try:
         if not _jev.enabled():
             return {}
-        profile = _load_enabled_profile(profile_name)
-        failures = _jev.evaluate_hard_requirements(profile, posting_text)
+        profile, shared = _load_enabled_profile_and_shared(profile_name)
+        failures = _jev.evaluate_hard_requirements(profile, posting_text, shared=shared)
     except Exception:
         logger.warning("Jev hard-requirement cross-check failed; ignoring.", exc_info=True)
         return {}

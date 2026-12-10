@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from truthcv.domain.agentconfig import boards, dorks
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import SharedCriteria
 from truthcv.adapters.http.main import app
 
 _REAL_CLIENT = httpx.Client
@@ -73,7 +74,7 @@ def test_the_boards_raw_domain_is_recognised_as_api_backed_too():
     assert boards.resolve_signin_url("remoterocketship.com") == ""
     profile = JobProfile(name="p", enabled=True, keywords=["backend"])
     sources = ["ashby", "greenhouse", "lever", "workday", "remoterocketship.com"]
-    entries = dorks.compose_profile_queries(profile, None, sources)
+    entries = dorks.compose_profile_queries(profile, None, sources, shared=SharedCriteria())
     assert {e["source"] for e in entries} == set(dorks.DEFAULT_BOARD_DOMAINS)
 
 
@@ -108,7 +109,7 @@ def test_an_api_board_composes_no_google_dork():
     would send the agent to the aggregator's own listing pages instead."""
     profile = JobProfile(name="p", enabled=True, keywords=["backend"])
     sources = ["ashby", "greenhouse", "lever", "workday", "remoterocketship"]
-    entries = dorks.compose_profile_queries(profile, None, sources)
+    entries = dorks.compose_profile_queries(profile, None, sources, shared=SharedCriteria())
     assert {e["source"] for e in entries} == set(dorks.DEFAULT_BOARD_DOMAINS)
     assert not any("remoterocketship" in e["query"] for e in entries)
 
@@ -116,7 +117,9 @@ def test_an_api_board_composes_no_google_dork():
 def test_a_non_api_extra_board_still_composes_a_dork():
     """Guards the exclusion above against over-reach: only API boards are skipped."""
     profile = JobProfile(name="p", enabled=True, keywords=["backend"])
-    entries = dorks.compose_profile_queries(profile, None, ["remoterocketship", "linkedin"])
+    entries = dorks.compose_profile_queries(
+        profile, None, ["remoterocketship", "linkedin"], shared=SharedCriteria()
+    )
     assert "linkedin.com" in {e["source"] for e in entries}
 
 

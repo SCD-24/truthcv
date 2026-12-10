@@ -196,8 +196,9 @@ their application history is this tool surface. You have the following tools:
   applicable). All four are the posting's OWN stated
   values, never the profile's, and none of them is mandatory — `""` is a
   legitimate, common answer, not an omission. Evidence that contradicts any
-  of the profile's six hard requirements (location rules, working language,
-  salary floor, employment country, rejected role types, or EOR) is stored
+  of the six hard requirements (location rules and rejected role types, shared
+  by all profiles; working language, salary floor, employment country, or EOR,
+  from the matched profile) is stored
   as an automatic rejection (the verdict is downgraded to `rejected`) — not
   an error to retry, and never fabricate `remote`/`""` to get past it.
   A posting that does not state its remote arrangement (`remoteArrangement`
@@ -244,8 +245,8 @@ their application history is this tool surface. You have the following tools:
   returned `email` is the per-company `+tcv_` tracking address. Type
   returned values verbatim; never construct an email address by hand.
 - `get_job_profiles` — returns the configured job search profiles and their
-  full criteria (salary band, location rules, employment country, and the
-  rest), so a posting can be matched against the profile it satisfies.
+  full criteria (salary band, employment country, and the rest; location rules
+  and role types are shared by all profiles), so a posting can be matched against the profile it satisfies.
 - `recommend_salary` — given the matched profile's name (and, optionally, a
   derived proposed figure), returns the operator's salary ask for that
   profile, clamped to its configured band. This is the **only** source for a

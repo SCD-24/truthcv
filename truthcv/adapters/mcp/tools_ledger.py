@@ -323,6 +323,7 @@ def record_screening(
     checked — together with ``remote_arrangement`` — against the named
     profile's six hard requirements: location rules, working language, salary
     floor, employment country, rejected role types, and EOR/PEO allowance
+    (the location rules and rejected role types are shared by all profiles)
     (the profile must be one of the agent config's ENABLED profiles, or the
     call is refused naming the ones that are). When the posting's stated
     evidence conflicts with ANY of the six, the asserted verdict is NOT
@@ -337,8 +338,8 @@ def record_screening(
     exempt from the ``posting_text`` requirement above.
 
     ``location_stated`` is the location the posting itself states (e.g. "Berlin,
-    Germany"). The profile's location rules (areas plus allowed work modes) are
-    checked against it by casefolded substring: a hybrid or on-site posting
+    Germany"). The location rules (areas plus allowed work modes), shared by all
+    profiles, are checked against it by casefolded substring: a hybrid or on-site posting
     outside every allowed area is rejected with ``failing_criterion='location'``,
     while one that states no location is held for review (deferred), not
     rejected.
@@ -451,9 +452,28 @@ def get_profile_answers(company: str = "") -> dict:
 
 
 def get_job_profiles() -> list[dict]:
-    """The configured job search profiles from agent_config.json, as plain dicts."""
+    """The configured job search profiles from agent_config.json, as plain dicts.
+
+    The location rules, accepted role types and rejected role types are shared
+    by all profiles, so every returned profile carries the config's shared
+    values under those keys; the derived ``locations`` and ``remote_model``
+    keys are omitted.
+    """
     cfg = _agentconfig_store.load()
-    return [profile.to_dict() for profile in cfg.profiles]
+    shared = cfg.shared_criteria
+    criteria = {
+        "location_rules": [rule.to_dict() for rule in shared.location_rules],
+        "accepted_role_types": list(shared.accepted_role_types),
+        "rejected_role_types": list(shared.rejected_role_types),
+    }
+    legacy_keys = ("locations", "remote_model")
+    return [
+        {
+            **{k: v for k, v in profile.to_dict().items() if k not in legacy_keys},
+            **criteria,
+        }
+        for profile in cfg.profiles
+    ]
 
 
 def recommend_salary(profile_name: str, proposed: int | None = None) -> dict:
