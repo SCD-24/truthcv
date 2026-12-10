@@ -20,7 +20,7 @@ const CONFIG = {
     { profile: 'A', profiles: ['A'], source: 'greenhouse.io', query: 'q1', url: 'https://www.google.com/search?q=q1' },
     { profile: 'B', profiles: ['B'], source: 'lever.co', query: 'q2', url: 'https://www.google.com/search?q=q2' },
   ],
-  directBoards: [{ url: 'https://board.test/jobs', profiles: [{ profile: 'A', keywords: ['dev'], locations: ['Berlin'] }] }],
+  directBoards: [{ url: 'https://board.test/jobs', profiles: [{ profile: 'A', keywords: ['dev'], locations: ['Berlin'], locationRules: [{ areas: ['Berlin'], workModes: ['remote', 'hybrid'] }] }] }],
   feedPostings: [{ url: 'https://feed.test/1', title: 'Feed job', source: 'rr', profile: 'A' }],
 };
 

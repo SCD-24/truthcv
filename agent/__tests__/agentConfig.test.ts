@@ -61,6 +61,7 @@ describe('agent-config.js — stdout is drained before exit', () => {
     const profiles = Array.from({ length: PROFILE_COUNT }, (_, i) => ({
       id: `profile-${i}`,
       enabled: true,
+      locationRules: [{ areas: ['Germany'], workModes: ['remote'] }],
       description: 'x'.repeat(1024),
     }));
     // Mirrors the keys the job_config branch emits, in order.
