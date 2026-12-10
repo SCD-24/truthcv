@@ -226,13 +226,18 @@ def test_direct_boards_contains_only_direct_mode_boards(client, data_dir):
 
 def test_direct_boards_profile_entry_carries_locations_on_the_wire(client, data_dir):
     """Regression: DirectBoardProfileModel must carry locations to GET /api/agent/config.
-    compose_direct_boards no longer emits remote_model, so remoteModel is null."""
+    compose_direct_boards emits locations and locationRules, never remoteModel."""
     client.put(
         "/api/agent/config",
         json={
             "jobBoards": [{"source": "custom-direct.example.com", "mode": "direct"}],
             "profiles": [
-                {"name": "p", "enabled": True, "keywords": ["backend"], "locations": ["Berlin", "Remote"]}
+                {
+                    "name": "p",
+                    "enabled": True,
+                    "keywords": ["backend"],
+                    "locationRules": [{"areas": ["Berlin", "Remote"], "workModes": ["hybrid"]}],
+                }
             ],
         },
     )
@@ -240,8 +245,8 @@ def test_direct_boards_profile_entry_carries_locations_on_the_wire(client, data_
     board = next(b for b in got["directBoards"] if b["url"] == "custom-direct.example.com")
     profile_entry = next(p for p in board["profiles"] if p["profile"] == "p")
     assert profile_entry["locations"] == ["Berlin", "Remote"]
-    # The api plan tightens this to the key being absent.
-    assert not profile_entry.get("remoteModel")
+    assert profile_entry["locationRules"] == [{"areas": ["Berlin", "Remote"], "workModes": ["hybrid"]}]
+    assert "remoteModel" not in profile_entry
 
 
 def test_direct_boards_profile_entry_carries_title_keywords_on_the_wire(client, data_dir):
@@ -358,9 +363,13 @@ def test_title_keywords_round_trip_and_drive_search_queries(client, data_dir):
 
 
 def test_profile_search_fields_round_trip_through_put_and_get(client, data_dir):
-    """keywords and locations survive a PUT then GET round-trip on the wire,
-    under their camelCase aliases. Sources are no longer per-profile — see
-    the jobBoards tests."""
+    """keywords and a two-rule locationRules survive a PUT then GET round-trip
+    on the wire, under their camelCase aliases. Sources are no longer
+    per-profile — see the jobBoards tests."""
+    rules = [
+        {"areas": ["Berlin", "Munich"], "workModes": ["hybrid", "on_site"]},
+        {"areas": [], "workModes": ["remote"]},
+    ]
     r = client.put(
         "/api/agent/config",
         json={
@@ -369,7 +378,7 @@ def test_profile_search_fields_round_trip_through_put_and_get(client, data_dir):
                     "name": "Senior Python",
                     "enabled": True,
                     "keywords": ["Python", "FastAPI"],
-                    "locations": ["Berlin", "Remote"],
+                    "locationRules": rules,
                 }
             ]
         },
@@ -377,11 +386,60 @@ def test_profile_search_fields_round_trip_through_put_and_get(client, data_dir):
     assert r.status_code == 200
     profile = r.json()["profiles"][0]
     assert profile["keywords"] == ["Python", "FastAPI"]
-    assert profile["locations"] == ["Berlin", "Remote"]
+    assert profile["locationRules"] == rules
 
     got_profile = client.get("/api/agent/config").json()["profiles"][0]
     assert got_profile["keywords"] == ["Python", "FastAPI"]
-    assert got_profile["locations"] == ["Berlin", "Remote"]
+    assert got_profile["locationRules"] == rules
+
+
+def _put_rules(client, rules):
+    """PUT one profile carrying ``rules`` as its locationRules; return the response."""
+    return client.put(
+        "/api/agent/config",
+        json={"profiles": [{"name": "p", "enabled": True, "keywords": ["x"], "locationRules": rules}]},
+    )
+
+
+def test_location_rule_comma_string_areas_are_split(client, data_dir):
+    r = _put_rules(client, [{"areas": " Berlin, ,Munich ", "workModes": ["remote"]}])
+    assert r.status_code == 200
+    assert r.json()["profiles"][0]["locationRules"][0]["areas"] == ["Berlin", "Munich"]
+
+
+def test_location_rule_unknown_work_mode_is_422_naming_allowed_values(client, data_dir):
+    r = _put_rules(client, [{"areas": ["Berlin"], "workModes": ["teleport"]}])
+    assert r.status_code == 422
+    for allowed in ("remote", "hybrid", "on_site"):
+        assert allowed in r.text
+
+
+def test_location_rule_empty_work_modes_is_422(client, data_dir):
+    assert _put_rules(client, [{"areas": ["Berlin"], "workModes": []}]).status_code == 422
+
+
+def test_location_rule_office_alias_is_stored_as_on_site_and_duplicates_collapse(client, data_dir):
+    r = _put_rules(client, [{"areas": ["Berlin"], "workModes": ["office", "on_site", "remote"]}])
+    assert r.status_code == 200
+    assert r.json()["profiles"][0]["locationRules"][0]["workModes"] == ["remote", "on_site"]
+    got = client.get("/api/agent/config").json()["profiles"][0]
+    assert got["locationRules"][0]["workModes"] == ["remote", "on_site"]
+
+
+def test_legacy_only_put_is_migrated_and_get_has_no_legacy_keys(client, data_dir):
+    r = client.put(
+        "/api/agent/config",
+        json={
+            "profiles": [
+                {"name": "p", "enabled": True, "keywords": ["x"], "locations": ["Berlin"], "remoteModel": "hybrid"}
+            ]
+        },
+    )
+    assert r.status_code == 200
+    got = client.get("/api/agent/config").json()["profiles"][0]
+    assert got["locationRules"] == [{"areas": ["Berlin"], "workModes": ["remote", "hybrid"]}]
+    assert "locations" not in got
+    assert "remoteModel" not in got
 
 
 def test_job_boards_round_trip_source_and_signin_url(client, data_dir):

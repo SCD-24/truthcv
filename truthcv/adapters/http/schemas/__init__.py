@@ -54,6 +54,7 @@ from .prompts import (
     PromptPresetOut,
 )
 from .jobs import (
+    LocationRuleModel,
     JobProfileModel,
     JobBoardModel,
     DirectBoardProfileModel,
@@ -240,6 +241,7 @@ __all__ = [
     "LetterGenerateRequest",
     "LetterSaveRequest",
     "LinkModel",
+    "LocationRuleModel",
     "MAX_DISMISS_IDS",
     "ModelInfo",
     "ModelList",

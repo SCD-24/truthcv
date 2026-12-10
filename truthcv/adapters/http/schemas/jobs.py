@@ -2,12 +2,45 @@
 
 from __future__ import annotations
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from truthcv.domain.agentconfig.boards import posting_url_pattern_error, search_url_error
+from truthcv.domain.agentconfig.workmode import WORK_MODES, legacy_rules, normalise_work_mode
 
 from .common import _Camel
+
+
+def _split_text_list(v):
+    """Split a comma-delimited string into stripped, non-blank items; clean a list the same way."""
+    if isinstance(v, str):
+        return [s.strip() for s in v.split(",") if s.strip()]
+    if isinstance(v, list):
+        return [s.strip() for s in v if isinstance(s, str) and s.strip()]
+    return v
+
+
+class LocationRuleModel(_Camel):
+    """Areas a role may be in (empty = anywhere) and the work modes allowed there."""
+
+    areas: list[str] = Field(default_factory=list)
+    work_modes: list[str]
+
+    @field_validator("areas", mode="before")
+    @classmethod
+    def _split_areas(cls, v):
+        return _split_text_list(v)
+
+    @field_validator("work_modes")
+    @classmethod
+    def _validate_work_modes(cls, v: list[str]) -> list[str]:
+        """Normalise each mode, reject unknown ones, collapse duplicates into canonical order."""
+        normalised = {normalise_work_mode(mode) for mode in v}
+        if None in normalised:
+            raise ValueError(f"workModes must each be one of {', '.join(WORK_MODES)}")
+        if not normalised:
+            raise ValueError(f"workModes must not be empty; allowed values: {', '.join(WORK_MODES)}")
+        return [mode for mode in WORK_MODES if mode in normalised]
 
 
 class JobProfileModel(_Camel):
@@ -17,8 +50,7 @@ class JobProfileModel(_Camel):
     enabled: bool = True
     keywords: list[str] = Field(default_factory=list)
     title_keywords: list[str] = Field(default_factory=list)
-    locations: list[str] = Field(default_factory=list)
-    remote_model: str | None = None
+    location_rules: list[LocationRuleModel] = Field(default_factory=list)
     employment_country: str | None = None
     eor_allowed: bool | None = None
     require_entity_verification: bool = True
@@ -55,14 +87,32 @@ class JobProfileModel(_Camel):
             raise ValueError("glassdoor_min_reviews must be >= 0")
         return v
 
-    @field_validator("keywords", "title_keywords", "locations", "accepted_role_types", "rejected_role_types", mode="before")
+    @field_validator("keywords", "title_keywords", "accepted_role_types", "rejected_role_types", mode="before")
     @classmethod
     def _split_comma_delimited_lists(cls, v):
-        if isinstance(v, str):
-            return [s.strip() for s in v.split(",") if s.strip()]
-        if isinstance(v, list):
-            return [s.strip() for s in v if isinstance(s, str) and s.strip()]
-        return v
+        return _split_text_list(v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_location_keys(cls, data):
+        """Input-only back-compat: legacy ``locations`` / ``remoteModel`` become one rule.
+
+        Applied only when no ``locationRules`` was sent, with the same
+        derivation the domain uses for a stored legacy profile. The legacy keys
+        are consumed here, so they never appear on the model or in a response.
+        """
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        locations = data.pop("locations", None)
+        remote_model = data.pop("remoteModel", data.pop("remote_model", None))
+        if "locationRules" in data or "location_rules" in data:
+            return data
+        if locations is None and remote_model is None:
+            return data
+        rules = legacy_rules(_split_text_list(locations) or [], remote_model)
+        data["locationRules"] = [rule.to_dict() for rule in rules]
+        return data
 
 
 class JobBoardModel(_Camel):
@@ -132,7 +182,7 @@ class DirectBoardProfileModel(_Camel):
     title_keywords: list[str] = Field(default_factory=list)
     locations: list[str] = Field(default_factory=list)
     rejected_role_types: list[str] = Field(default_factory=list)
-    remote_model: str | None = None
+    location_rules: list[LocationRuleModel] = Field(default_factory=list)
 
 
 class DirectBoardModel(_Camel):

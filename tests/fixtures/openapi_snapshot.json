@@ -2774,6 +2774,13 @@
             "title": "Keywords",
             "type": "array"
           },
+          "locationRules": {
+            "items": {
+              "$ref": "#/components/schemas/LocationRuleModel"
+            },
+            "title": "Locationrules",
+            "type": "array"
+          },
           "locations": {
             "items": {
               "type": "string"
@@ -2792,17 +2799,6 @@
             },
             "title": "Rejectedroletypes",
             "type": "array"
-          },
-          "remoteModel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remotemodel"
           },
           "titleKeywords": {
             "items": {
@@ -3399,11 +3395,11 @@
             "title": "Keywords",
             "type": "array"
           },
-          "locations": {
+          "locationRules": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/LocationRuleModel"
             },
-            "title": "Locations",
+            "title": "Locationrules",
             "type": "array"
           },
           "name": {
@@ -3417,17 +3413,6 @@
             },
             "title": "Rejectedroletypes",
             "type": "array"
-          },
-          "remoteModel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remotemodel"
           },
           "requireEntityVerification": {
             "default": true,
@@ -3570,6 +3555,30 @@
           }
         },
         "title": "LinkModel",
+        "type": "object"
+      },
+      "LocationRuleModel": {
+        "description": "Areas a role may be in (empty = anywhere) and the work modes allowed there.",
+        "properties": {
+          "areas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "workModes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Workmodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workModes"
+        ],
+        "title": "LocationRuleModel",
         "type": "object"
       },
       "ModelInfo": {
@@ -3989,6 +3998,11 @@
           "languageRequirement": {
             "default": "",
             "title": "Languagerequirement",
+            "type": "string"
+          },
+          "locationStated": {
+            "default": "",
+            "title": "Locationstated",
             "type": "string"
           },
           "postedDate": {
@@ -4728,6 +4742,11 @@
             "title": "Languagerequirement",
             "type": "string"
           },
+          "locationStated": {
+            "default": "",
+            "title": "Locationstated",
+            "type": "string"
+          },
           "postedDate": {
             "default": "",
             "title": "Posteddate",
@@ -4886,6 +4905,11 @@
           "languageRequirement": {
             "default": "",
             "title": "Languagerequirement",
+            "type": "string"
+          },
+          "locationStated": {
+            "default": "",
+            "title": "Locationstated",
             "type": "string"
           },
           "postedDate": {
