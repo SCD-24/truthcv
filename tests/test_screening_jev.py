@@ -14,7 +14,7 @@ import pytest
 
 import truthcv.infra.secretstore as secretstore
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import HYBRID, REMOTE, LocationRule
+from truthcv.domain.agentconfig.workmode import HYBRID, REMOTE, LocationRule, SharedCriteria
 from truthcv.domain.screening import jev
 
 FERNET_KEY = "h2oN5GQVeWVhciVjWNImtAmWFyPGlrWvDCq8vXuqfmo="
@@ -151,6 +151,48 @@ def test_one_request_covers_every_set_requirement(data_dir, monkeypatch, full_pr
 def test_remote_question_only_when_every_rule_is_remote_only(rules, asked):
     profile = JobProfile(name="p", enabled=True, keywords=["backend"], location_rules=rules)
     assert ("remote_model" in jev._hard_requirement_questions(profile)) is asked
+
+
+@pytest.mark.parametrize(
+    ("rules", "asked"),
+    [
+        ((LocationRule(["DE"], [REMOTE]), LocationRule([], [REMOTE])), True),
+        ((LocationRule(["DE"], [REMOTE]), LocationRule(["Karlsruhe"], [REMOTE, HYBRID])), False),
+        ((), False),
+    ],
+)
+def test_shared_remote_question_only_when_every_shared_rule_is_remote_only(rules, asked):
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"])
+    questions = jev._hard_requirement_questions(profile, SharedCriteria(location_rules=rules))
+    assert ("remote_model" in questions) is asked
+
+
+def test_shared_rejected_role_types_one_question_each_and_profile_ignored():
+    profile = JobProfile(
+        name="p",
+        enabled=True,
+        keywords=["backend"],
+        rejected_role_types=["contract"],
+        location_rules=[LocationRule(["DE"], [REMOTE])],
+    )
+    shared = SharedCriteria(rejected_role_types=("internship", "intern"))
+    questions = jev._hard_requirement_questions(profile, shared)
+    assert set(questions) == {"rejected_role_type:internship", "rejected_role_type:intern"}
+
+
+def test_shared_reaches_the_request(data_dir, monkeypatch):
+    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForScreening": True})
+    captured = {}
+
+    def handler(request):
+        captured["names"] = set(json.loads(request.data)["questions"])
+        return {"answers": {}}
+
+    _install_fake_urlopen(monkeypatch, handler)
+    profile = JobProfile(name="p", enabled=True, keywords=["backend"])
+    shared = SharedCriteria(rejected_role_types=("internship",))
+    jev.evaluate_hard_requirements(profile, "text", shared)
+    assert captured["names"] == {"rejected_role_type:internship"}
 
 
 def test_no_applicable_requirements_makes_no_request(data_dir, monkeypatch):

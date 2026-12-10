@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import LocationRule
+from truthcv.domain.agentconfig.workmode import LocationRule, SharedCriteria
 from truthcv.domain.screening.criteria import (
     EOR_STATED_VALUES,
     LOCATION_CRITERION,
@@ -450,6 +450,51 @@ class TestEvaluateHardRequirements:
             "eor_stated": "yes",
         }
         assert evaluate_hard_requirements(profile, evidence) == ("", "")
+
+
+class TestEvaluateHardRequirementsShared:
+    """With ``shared`` given, the profile's own three shared fields are ignored."""
+
+    @staticmethod
+    def _empty_profile(**overrides):
+        return _full_profile(
+            location_rules=[], accepted_role_types=[], rejected_role_types=[], **overrides
+        )
+
+    def test_shared_location_reject(self):
+        shared = SharedCriteria(location_rules=(GERMANY_REMOTE,))
+        evidence = {"remote_arrangement": "on_site", "location_stated": "Berlin"}
+        criterion, _ = evaluate_hard_requirements(self._empty_profile(), evidence, shared)
+        assert criterion == REMOTE_MODEL_CRITERION
+
+    def test_shared_location_hold(self):
+        shared = SharedCriteria(location_rules=(KARLSRUHE_ANY,))
+        criterion, _ = evaluate_hard_requirements(
+            self._empty_profile(), {"remote_arrangement": "on_site"}, shared
+        )
+        assert criterion == LOCATION_UNSTATED_CRITERION
+
+    def test_shared_rejected_role_type(self):
+        shared = SharedCriteria(rejected_role_types=("internship",))
+        criterion, reason = evaluate_hard_requirements(
+            self._empty_profile(), {"role_type_stated": "Internship"}, shared
+        )
+        assert criterion == "rejected_role_types"
+        assert "internship" in reason
+
+    def test_shared_wins_over_differing_profile_fields(self):
+        profile = _full_profile(
+            location_rules=[KARLSRUHE_ANY], rejected_role_types=["contract"]
+        )
+        shared = SharedCriteria(
+            location_rules=(GERMANY_REMOTE,), rejected_role_types=("internship",)
+        )
+        remote = {"remote_arrangement": "remote", "role_type_stated": "contract"}
+        assert evaluate_hard_requirements(profile, remote, shared) == ("", "")
+        criterion, _ = evaluate_hard_requirements(
+            profile, {"role_type_stated": "internship"}, shared
+        )
+        assert criterion == "rejected_role_types"
 
 
 class TestHoldsForReview:

@@ -25,7 +25,11 @@ import urllib.error
 import urllib.request
 
 from truthcv.domain.agentconfig.store import JobProfile
-from truthcv.domain.agentconfig.workmode import REMOTE
+from truthcv.domain.agentconfig.workmode import REMOTE, SharedCriteria
+from truthcv.domain.screening.criteria import (
+    shared_location_rules,
+    shared_rejected_role_types,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -175,8 +179,14 @@ def confirm(statement: str, state: str) -> bool:
     return score >= JEV_REJECT_THRESHOLD
 
 
-def _hard_requirement_questions(profile: JobProfile) -> dict[str, str]:
+def _hard_requirement_questions(
+    profile: JobProfile, shared: SharedCriteria | None = None
+) -> dict[str, str]:
     """Build one Noul question per hard requirement the profile actually sets.
+
+    Rejected role types and location rules come from ``shared`` when given,
+    ignoring the profile's own copies; with ``shared`` None the profile's own
+    fields are used (a transition, removed once every caller passes ``shared``).
 
     Keyed by a stable criterion name, so a flagged answer can be traced back
     to the requirement it corresponds to. A profile that sets none of these
@@ -184,7 +194,7 @@ def _hard_requirement_questions(profile: JobProfile) -> dict[str, str]:
     """
     questions: dict[str, str] = {}
 
-    for role_type in profile.rejected_role_types:
+    for role_type in shared_rejected_role_types(profile, shared):
         role_type = role_type.strip()
         if not role_type:
             continue
@@ -207,7 +217,7 @@ def _hard_requirement_questions(profile: JobProfile) -> dict[str, str]:
             "The employer hires through an EOR / employer-of-record arrangement."
         )
 
-    rules = profile.location_rules
+    rules = shared_location_rules(profile, shared)
     if rules and all(rule.work_modes == [REMOTE] for rule in rules):
         questions["remote_model"] = (
             "The posting requires the employee to work on-site rather than fully remote."
@@ -216,14 +226,16 @@ def _hard_requirement_questions(profile: JobProfile) -> dict[str, str]:
     return questions
 
 
-def evaluate_hard_requirements(profile: JobProfile, posting_text: str) -> list[tuple[str, str]]:
+def evaluate_hard_requirements(
+    profile: JobProfile, posting_text: str, shared: SharedCriteria | None = None
+) -> list[tuple[str, str]]:
     """Cross-check a posting against a profile's hard requirements via Jev.
 
     Builds one question per hard requirement the profile sets
     (``_hard_requirement_questions``) and sends them all in a SINGLE request,
     with ``posting_text`` as the state. Returns a ``(failing_criterion,
     reason)`` pair for every question whose Noul answer is at or above
-    JEV_REJECT_THRESHOLD.
+    JEV_REJECT_THRESHOLD. ``shared`` is passed through to the question builder.
 
     Fails open (returns ``[]``) when Jev is not enabled, the profile sets no
     applicable requirement, or the request fails for any reason — a
@@ -231,7 +243,7 @@ def evaluate_hard_requirements(profile: JobProfile, posting_text: str) -> list[t
     """
     if not enabled():
         return []
-    questions = _hard_requirement_questions(profile)
+    questions = _hard_requirement_questions(profile, shared)
     if not questions:
         return []
 

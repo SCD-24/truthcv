@@ -16,6 +16,7 @@ from truthcv.domain.agentconfig.workmode import (
     REMOTE,
     WORK_MODES,
     LocationRule,
+    SharedCriteria,
     canonical_text,
 )
 
@@ -384,8 +385,32 @@ def eor_compatible(eor_allowed: bool | None, eor_stated: str) -> bool:
     return not (eor_allowed is False and eor_stated == "yes")
 
 
-def _requirement_checks(profile, evidence: dict) -> tuple:
-    """The five non-location hard-requirement checks as (criterion, compatible, reason)."""
+def shared_location_rules(profile, shared: SharedCriteria | None) -> list[LocationRule]:
+    """The location rules to enforce: ``shared``'s, else the profile's own.
+
+    The profile fallback is a transition, removed once every caller passes
+    ``shared``.
+    """
+    return list(profile.location_rules if shared is None else shared.location_rules)
+
+
+def shared_rejected_role_types(profile, shared: SharedCriteria | None) -> list[str]:
+    """The rejected role types to enforce: ``shared``'s, else the profile's own.
+
+    The profile fallback is a transition, removed once every caller passes
+    ``shared``.
+    """
+    return list(
+        profile.rejected_role_types if shared is None else shared.rejected_role_types
+    )
+
+
+def _requirement_checks(profile, evidence: dict, shared: SharedCriteria | None = None) -> tuple:
+    """The five non-location hard-requirement checks as (criterion, compatible, reason).
+
+    Rejected role types come from ``shared`` when given, else from the profile.
+    """
+    rejected = shared_rejected_role_types(profile, shared)
     language = evidence.get("language_requirement", "")
     salary = evidence.get("salary_stated", "")
     country = evidence.get("employment_country_stated", "")
@@ -403,8 +428,8 @@ def _requirement_checks(profile, evidence: dict) -> tuple:
         ("employment_country", country_compatible(profile.employment_country, country),
          f"Profile requires employment country {profile.employment_country!r} "
          f"but the posting states {country!r}."),
-        ("rejected_role_types", role_type_compatible(profile.rejected_role_types, role_type),
-         f"Profile rejects role types {profile.rejected_role_types!r} but the "
+        ("rejected_role_types", role_type_compatible(rejected, role_type),
+         f"Profile rejects role types {rejected!r} but the "
          f"posting states role type {role_type!r}."),
         ("eor_allowed", eor_compatible(profile.eor_allowed, eor),
          f"Profile requires eor_allowed={profile.eor_allowed!r} but the "
@@ -412,8 +437,15 @@ def _requirement_checks(profile, evidence: dict) -> tuple:
     )
 
 
-def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
+def evaluate_hard_requirements(
+    profile, evidence: dict, shared: SharedCriteria | None = None
+) -> tuple[str, str]:
     """Check a posting's evidence against all of a profile's hard requirements.
+
+    The location rules and rejected role types are read from ``shared`` when
+    given, ignoring the profile's own copies; with ``shared`` None the profile's
+    own fields are used (a transition, removed once every caller passes
+    ``shared``).
 
     Runs the location rules (work mode and stated location, see
     ``check_location_rules``), then working language, salary_floor,
@@ -426,13 +458,13 @@ def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
     employment_country_stated, role_type_stated, eor_stated.
     """
     failure = location_failure(
-        profile.location_rules,
+        shared_location_rules(profile, shared),
         evidence.get("remote_arrangement", ""),
         evidence.get("location_stated", ""),
     )
     if failure[0]:
         return failure
-    for criterion, compatible, reason in _requirement_checks(profile, evidence):
+    for criterion, compatible, reason in _requirement_checks(profile, evidence, shared):
         if not compatible:
             return (criterion, reason)
     return ("", "")

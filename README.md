@@ -376,8 +376,9 @@ Two independent toggles control where Jev is consulted:
 - **useForScreening** — cross-checks a posting's hard requirements (role
   type, salary floor, employment country, EOR, and remote work) against Jev
   before rejecting or passing it during screening. The remote question is
-  asked only when the profile has location rules and every rule allows
-  remote work only; a rule that allows hybrid or on-site work turns it off.
+  asked only when the shared location rules (common to all profiles) exist
+  and every rule allows remote work only; a rule that allows hybrid or
+  on-site work turns it off. Role types come from the shared rejected list.
 - **useForEmailTracking** — required before Gmail can be connected at all;
   with it off, `jev.confirm` fails open to `False` for every employer-reply
   classification, so each synced message is left an unclassified pending
