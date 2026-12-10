@@ -305,7 +305,9 @@ def _long_posting_text(role: str, company: str) -> str:
     )
 
 
-def _enable_profile(name: str = "default", remote_model=None, working_language=None) -> None:
+def _enable_profile(
+    name: str = "default", remote_model=None, working_language=None, location_rules=None
+) -> None:
     """Save an agent config with one ENABLED JobProfile named ``name``.
 
     Used by every queueing test: record_screening now refuses to queue a
@@ -321,6 +323,7 @@ def _enable_profile(name: str = "default", remote_model=None, working_language=N
             enabled=True,
             remote_model=remote_model,
             working_language=working_language,
+            location_rules=location_rules or [],
         )
     ]
     agent_config_store.save(cfg)
@@ -792,6 +795,68 @@ def test_record_screening_downgrades_verdict_on_remote_model_contradiction(data_
     assert s["verdict"] == "rejected"
     assert s["failing_criterion"] == "remote_model"
     assert s["approval"] != "pending"
+
+
+def _screen_hybrid(slug: str, **extra) -> dict:
+    """Record a passed hybrid posting against the hybrid-in-Karlsruhe profile."""
+    return tools_ledger.record_screening(
+        url=f"https://jobs.example.com/postings/{slug}",
+        role="Data Engineer",
+        company="ExampleCo",
+        verdict="passed",
+        posting_text=_long_posting_text("Data Engineer", "ExampleCo"),
+        profile="default",
+        remote_arrangement="hybrid",
+        **extra,
+    )
+
+
+def _enable_hybrid_karlsruhe() -> None:
+    """Enable a profile allowing hybrid work only in Karlsruhe."""
+    from truthcv.domain.agentconfig.workmode import LocationRule
+
+    _enable_profile(location_rules=[LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])])
+
+
+def test_record_screening_downgrades_hybrid_outside_location_rules(data_dir):
+    """A hybrid posting whose stated location is outside the rules' areas is
+    downgraded to rejected with failing_criterion='location'."""
+    _enable_hybrid_karlsruhe()
+    s = _screen_hybrid("hybrid-elsewhere", location_stated="Berlin, Germany")
+    assert s["verdict"] == "rejected"
+    assert s["failing_criterion"] == "location"
+    assert s["location_stated"]
+
+
+def test_record_screening_holds_hybrid_with_empty_location_stated(data_dir):
+    """A hybrid posting stating no location is held for review, not rejected."""
+    _enable_hybrid_karlsruhe()
+    s = _screen_hybrid("hybrid-unstated", location_stated="")
+    assert s["verdict"] == "deferred"
+    assert s["approval"] == "pending"
+
+
+def test_record_screening_accepts_hybrid_in_listed_area(data_dir):
+    """A hybrid posting in a listed area (casefolded substring) is accepted."""
+    _enable_hybrid_karlsruhe()
+    s = _screen_hybrid("hybrid-karlsruhe", location_stated="KARLSRUHE, Baden-Württemberg")
+    assert s["verdict"] == "passed"
+    assert s["failing_criterion"] == ""
+
+
+def test_record_screening_without_location_stated_still_works(data_dir):
+    """Omitting location_stated keeps working for a profile without rules."""
+    _enable_profile()
+    s = _screen_hybrid("hybrid-no-rules")
+    assert s["verdict"] == "passed"
+    assert s["location_stated"] == ""
+
+
+def test_record_screening_schema_advertises_location_stated():
+    """location_stated is a named argument, so the agent sees it in the schema."""
+    from truthcv.adapters.mcp.mcp_app import _input_schema
+
+    assert "location_stated" in _input_schema(tools_ledger.record_screening)["properties"]
 
 
 def test_record_screening_downgrades_deferred_verdict_on_remote_model_contradiction(data_dir):
