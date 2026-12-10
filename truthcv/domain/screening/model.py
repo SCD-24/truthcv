@@ -109,6 +109,10 @@ class Screening:
     # The employment country/location the posting states, free text. ""
     # means the posting states none.
     employment_country_stated: str = ""
+    # The work location the posting states, free text (e.g. "Karlsruhe,
+    # Baden-Württemberg"). "" means the posting states none; checked against
+    # the profile's location rules for hybrid/on-site postings.
+    location_stated: str = ""
     # The role type (e.g. "contract", "agency") the posting states, free
     # text. "" means the posting states none.
     role_type_stated: str = ""
@@ -175,6 +179,7 @@ class Screening:
         "language_requirement",
         "salary_stated",
         "employment_country_stated",
+        "location_stated",
         "role_type_stated",
         "eor_stated",
         "screening_blocker",

@@ -6,6 +6,7 @@ export const REJECTION_CATEGORY_LABELS: Record<string, string> = {
   working_language: "Working language",
   salary_floor: "Salary",
   employment_country: "Employment country",
+  location: "Location",
   rejected_role_types: "Role type",
   eor_allowed: "EOR / PEO",
   role_fit: "Role fit",

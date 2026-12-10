@@ -241,6 +241,7 @@ def record_screening(
     employment_country_stated: str = "",
     role_type_stated: str = "",
     eor_stated: str = "",
+    location_stated: str = "",
     **fields,
 ) -> dict:
     """Persist one screening verdict via ``screening.store.create``.
@@ -315,12 +316,12 @@ def record_screening(
     criteria this posting supposedly met, and an unchecked remote_arrangement
     is exactly how non-remote postings reached the queue before this gate
     existed. ``language_requirement``, ``salary_stated``,
-    ``employment_country_stated``, ``role_type_stated`` and ``eor_stated`` are
-    NOT required — each is the posting's OWN stated value for that piece of
+    ``employment_country_stated``, ``role_type_stated``, ``eor_stated`` and
+    ``location_stated`` are NOT required — each is the posting's OWN stated value for that piece of
     evidence, and "" legitimately means the posting stated nothing on that
     point. All are normalised by ``screening.criteria``'s validators, then
     checked — together with ``remote_arrangement`` — against the named
-    profile's six hard requirements: remote model, working language, salary
+    profile's six hard requirements: location rules, working language, salary
     floor, employment country, rejected role types, and EOR/PEO allowance
     (the profile must be one of the agent config's ENABLED profiles, or the
     call is refused naming the ones that are). When the posting's stated
@@ -334,6 +335,13 @@ def record_screening(
     reason prefixed 'Jev: '. A "rejected" verdict, or any call carrying a
     ``screening_blocker``, is exempt from this gate exactly as they are
     exempt from the ``posting_text`` requirement above.
+
+    ``location_stated`` is the location the posting itself states (e.g. "Berlin,
+    Germany"). The profile's location rules (areas plus allowed work modes) are
+    checked against it by casefolded substring: a hybrid or on-site posting
+    outside every allowed area is rejected with ``failing_criterion='location'``,
+    while one that states no location is held for review (deferred), not
+    rejected.
 
     Every field above is named explicitly rather than left to ``**fields``,
     because the MCP inputSchema is derived from this signature: a field absent
@@ -365,6 +373,7 @@ def record_screening(
         role_type_stated=role_type_stated,
         eor_stated=eor_stated,
         extra_fields=fields,
+        location_stated=location_stated,
     )
     result = screening.to_dict()
     result["created"] = created

@@ -37,6 +37,7 @@ class ScreeningLedgerItemModel(_Camel):
     posted_date: str = ""
     profile: str = ""
     remote_arrangement: str = ""
+    location_stated: str = ""
     language_requirement: str = ""
     approval: str = ""
     apply_attempts: int = 0

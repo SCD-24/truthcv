@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import REMOTE
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,8 @@ def _hard_requirement_questions(profile: JobProfile) -> dict[str, str]:
             "The employer hires through an EOR / employer-of-record arrangement."
         )
 
-    if (profile.remote_model or "").strip().casefold() == "remote":
+    rules = profile.location_rules
+    if rules and all(rule.work_modes == [REMOTE] for rule in rules):
         questions["remote_model"] = (
             "The posting requires the employee to work on-site rather than fully remote."
         )

@@ -127,9 +127,10 @@ is the operator's call.
 
 Judge each posting by the matched profile's own fields:
 
-- **`remoteModel`** — the working arrangement the operator will accept (e.g.
-  fully remote vs hybrid vs on-site). If the posting's own fields contradict
-  each other, see §7.
+- **`locationRules`** — where and how the operator will work. Each rule lists
+  `areas` (empty means anywhere) and the `workModes` it allows (`remote`,
+  `hybrid`, `on_site`). No rules means no location filter. If the posting's
+  own fields contradict each other, see §7.
 - **`employmentCountry` / `eorAllowed` / `requireEntityVerification`** — where
   and how the employer must be able to hire. When the profile requires entity
   verification, an Employer-of-Record placement does not satisfy it; check the
@@ -210,7 +211,7 @@ Two rules keep this honest:
   read the posting, not only when you search.
 
 `failing_criterion` must be one of these keys (or empty when not rejected):
-`remote_model`, `working_language`, `salary_floor`, `employment_country`,
+`remote_model`, `location`, `working_language`, `salary_floor`, `employment_country`,
 `rejected_role_types`, `eor_allowed`, `role_fit`, `posting_age`, `cooldown`,
 `other`. Put specifics in `reason`, not in `failing_criterion`.
 
@@ -218,11 +219,12 @@ A single profile passing all its criteria drives an application
 (single-profile-passes rule); each profile waives criteria independently.
 Record which profile drove each application in the screening report.
 
-The profile's `keywords` and `locations` are not screening criteria — they
-drive discovery instead, alongside the global job boards list on the Agents
-page (which includes the default boards unless the operator has switched
-one off on the Job Boards page); see §5's Discovery
-subsection.
+The profile's `keywords` and `locations` drive discovery, alongside the global
+job boards list on the Agents page (which includes the default boards unless
+the operator has switched one off on the Job Boards page); see §5's Discovery
+subsection. The profile's `locationRules` are screening criteria: they are
+checked against the posting's stated work mode and stated location (see
+`record_screening` below).
 
 **Verify entity and remote policy on the employer's own posting.** Never
 trust a job board's metadata over the company's own page — boards get remote/
@@ -851,8 +853,18 @@ employment, `"unstated"` when you looked and the posting does not say, or
 `""` when not applicable. None of these
 four is mandatory; `""` is a legitimate, common answer, not an omission.
 
+`location_stated` is the work location the POSTING states, verbatim (e.g.
+"Karlsruhe, Germany"), or `""` when it states none. Never guess a city. It is
+checked only for hybrid and on-site postings, against the profile's
+`locationRules`: a match is a casefolded substring test of a rule's area in
+the stated location. Remote postings are not location-checked. A hybrid or
+on-site posting that states no location is HELD for operator review: verdict
+`"deferred"`, not `"rejected"`. A hybrid or on-site posting whose stated
+location matches none of the areas of a rule that allows its work mode is
+rejected with failing criterion `location`.
+
 A posting whose stated evidence CONTRADICTS any of the profile's six hard
-requirements — remote model, working language, salary floor, employment
+requirements — location rules, working language, salary floor, employment
 country, rejected role types, or EOR — is stored as a REJECTION
 automatically — the verdict you asserted is discarded, `failing_criterion`
 is set, and the record never reaches the approval queue. This is not an

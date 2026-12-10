@@ -381,6 +381,8 @@ def create_or_get(fields: dict) -> tuple[Screening, bool]:
         )
     if screening.role_type_stated:
         screening.role_type_stated = validate_stated_text(screening.role_type_stated)
+    if screening.location_stated:
+        screening.location_stated = validate_stated_text(screening.location_stated)
     # A deferred screening is an unresolved decision, so it enters the operator's
     # approval queue. In semi-auto a *passing* one does too: the operator, not
     # the agent, decides whether to apply. A screening_blocker means the agent

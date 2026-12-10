@@ -5,16 +5,20 @@ from __future__ import annotations
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import LocationRule
 from truthcv.domain.screening.criteria import (
     EOR_STATED_VALUES,
+    LOCATION_CRITERION,
+    LOCATION_UNSTATED_CRITERION,
     REMOTE_ARRANGEMENT_VALUES,
+    REMOTE_MODEL_CRITERION,
+    check_location_rules,
     country_compatible,
     eor_compatible,
     evaluate,
     evaluate_hard_requirements,
     holds_for_review,
     language_compatible,
-    remote_compatible,
     role_type_compatible,
     salary_compatible,
     validate_eor_stated,
@@ -72,48 +76,61 @@ class TestValidateLanguageRequirement:
         assert validate_language_requirement(None) == ""
 
 
-class TestRemoteCompatible:
-    @pytest.mark.parametrize("arrangement", ["remote", "unstated", ""])
-    def test_remote_profile_accepts(self, arrangement):
-        assert remote_compatible("remote", arrangement) is True
+GERMANY_REMOTE = LocationRule(areas=["Germany"], work_modes=["remote"])
+KARLSRUHE_ANY = LocationRule(
+    areas=["Karlsruhe"], work_modes=["remote", "hybrid", "on_site"]
+)
+ANYWHERE_HYBRID = LocationRule(areas=[], work_modes=["hybrid"])
 
-    def test_remote_profile_rejects_hybrid(self):
-        assert remote_compatible("remote", "hybrid") is False
 
-    def test_remote_profile_rejects_on_site(self):
-        assert remote_compatible("remote", "on_site") is False
-
-    @pytest.mark.parametrize("arrangement", ["remote", "hybrid", "unstated", ""])
-    def test_hybrid_profile_accepts(self, arrangement):
-        assert remote_compatible("hybrid", arrangement) is True
-
-    def test_hybrid_profile_rejects_on_site(self):
-        assert remote_compatible("hybrid", "on_site") is False
+class TestCheckLocationRules:
+    """One test per row of the location-rule decision table."""
 
     @pytest.mark.parametrize("arrangement", REMOTE_ARRANGEMENT_VALUES)
-    def test_on_site_profile_accepts_anything(self, arrangement):
-        assert remote_compatible("on_site", arrangement) is True
+    def test_no_rules_passes(self, arrangement):
+        assert check_location_rules([], arrangement, "") == ""
 
-    @pytest.mark.parametrize("profile", [None, ""])
-    @pytest.mark.parametrize("arrangement", REMOTE_ARRANGEMENT_VALUES)
-    def test_unset_profile_accepts_anything(self, profile, arrangement):
-        assert remote_compatible(profile, arrangement) is True
+    @pytest.mark.parametrize("arrangement", ["", "unstated"])
+    def test_unstated_arrangement_passes(self, arrangement):
+        assert check_location_rules([GERMANY_REMOTE], arrangement, "") == ""
 
-    @pytest.mark.parametrize("arrangement", REMOTE_ARRANGEMENT_VALUES)
-    def test_unknown_profile_value_accepts_anything(self, arrangement):
-        assert remote_compatible("flexible", arrangement) is True
+    def test_remote_allowed_passes_without_area_check(self):
+        assert check_location_rules([GERMANY_REMOTE], "remote", "Paris") == ""
 
-    @pytest.mark.parametrize("profile_value", ["Remote", " remote ", "REMOTE"])
-    def test_profile_value_is_normalized_before_lookup(self, profile_value):
-        # JobProfile.remote_model is a free-text field, not a validated enum -
-        # "Remote"/" remote "/"REMOTE" must all behave like the canonical
-        # "remote", not fall through to "accepts anything".
-        assert remote_compatible(profile_value, "hybrid") is False
-        assert remote_compatible(profile_value, "remote") is True
+    def test_remote_not_allowed_rejects_remote_model(self):
+        rules = [LocationRule(areas=["Karlsruhe"], work_modes=["on_site"])]
+        assert check_location_rules(rules, "remote", "") == REMOTE_MODEL_CRITERION
 
-    def test_profile_on_site_alias_is_normalized(self):
-        assert remote_compatible("On-Site", "remote") is True
-        assert remote_compatible("On-Site", "hybrid") is True
+    @pytest.mark.parametrize("arrangement", ["hybrid", "on_site"])
+    def test_mode_no_rule_allows_rejects_remote_model(self, arrangement):
+        result = check_location_rules([GERMANY_REMOTE], arrangement, "Berlin")
+        assert result == REMOTE_MODEL_CRITERION
+
+    def test_hybrid_with_empty_area_rule_passes(self):
+        rules = [GERMANY_REMOTE, ANYWHERE_HYBRID]
+        assert check_location_rules(rules, "hybrid", "") == ""
+
+    @pytest.mark.parametrize("stated", ["", "unstated", "  "])
+    def test_hybrid_without_stated_location_is_held(self, stated):
+        result = check_location_rules([GERMANY_REMOTE, KARLSRUHE_ANY], "hybrid", stated)
+        assert result == LOCATION_UNSTATED_CRITERION
+        assert holds_for_review("rejected", result, "hybrid") is True
+
+    def test_hybrid_in_listed_area_passes_case_insensitively(self):
+        rules = [GERMANY_REMOTE, KARLSRUHE_ANY]
+        stated = "karlsruhe, baden-württemberg"
+        assert check_location_rules(rules, "hybrid", stated) == ""
+        assert check_location_rules(rules, "on_site", "KARLSRUHE") == ""
+
+    def test_hybrid_elsewhere_rejects_location(self):
+        rules = [GERMANY_REMOTE, KARLSRUHE_ANY]
+        assert check_location_rules(rules, "hybrid", "Munich") == LOCATION_CRITERION
+
+    def test_area_from_rule_not_allowing_mode_does_not_match(self):
+        # Germany allows only remote, so a hybrid role in Germany outside
+        # Karlsruhe is still out of area.
+        rules = [GERMANY_REMOTE, KARLSRUHE_ANY]
+        assert check_location_rules(rules, "hybrid", "Berlin, Germany") == LOCATION_CRITERION
 
 
 class TestLanguageCompatible:
@@ -155,25 +172,35 @@ class TestLanguageCompatible:
 
 class TestEvaluate:
     def test_fully_compatible_returns_empty_pair(self):
-        assert evaluate("remote", "german", "remote", "german") == ("", "")
+        assert evaluate([GERMANY_REMOTE], "german", "remote", "german") == ("", "")
 
     def test_unset_profile_and_no_requirement_is_compatible(self):
-        assert evaluate(None, None, "on_site", "") == ("", "")
+        assert evaluate([], None, "on_site", "") == ("", "")
 
     def test_remote_mismatch_is_reported(self):
-        criterion, reason = evaluate("remote", None, "on_site", "")
+        criterion, reason = evaluate([GERMANY_REMOTE], None, "on_site", "")
         assert criterion == "remote_model"
         assert "remote" in reason
         assert "on_site" in reason
 
+    def test_location_mismatch_is_reported(self):
+        criterion, reason = evaluate([KARLSRUHE_ANY], None, "hybrid", "", "Munich")
+        assert criterion == "location"
+        assert "Karlsruhe" in reason
+        assert "Munich" in reason
+
+    def test_unstated_location_is_reported_for_hold(self):
+        criterion, _ = evaluate([KARLSRUHE_ANY], None, "hybrid", "")
+        assert criterion == LOCATION_UNSTATED_CRITERION
+
     def test_language_mismatch_is_reported(self):
-        criterion, reason = evaluate(None, "german", "remote", "french")
+        criterion, reason = evaluate([], "german", "remote", "french")
         assert criterion == "working_language"
         assert "german" in reason
         assert "french" in reason
 
     def test_remote_checked_before_language_when_both_fail(self):
-        criterion, _ = evaluate("remote", "german", "on_site", "french")
+        criterion, _ = evaluate([GERMANY_REMOTE], "german", "on_site", "french")
         assert criterion == "remote_model"
 
 
@@ -297,7 +324,7 @@ def _full_profile(**overrides):
         name="p",
         enabled=True,
         keywords=["backend"],
-        remote_model="remote",
+        location_rules=[GERMANY_REMOTE],
         working_language="german",
         salary_floor=100000,
         currency="EUR",
@@ -374,9 +401,40 @@ class TestEvaluateHardRequirements:
         criterion, _ = evaluate_hard_requirements(_full_profile(), evidence)
         assert criterion == "remote_model"
 
+    def test_location_violation(self):
+        profile = _full_profile(location_rules=[GERMANY_REMOTE, KARLSRUHE_ANY])
+        evidence = {"remote_arrangement": "hybrid", "location_stated": "Munich"}
+        criterion, reason = evaluate_hard_requirements(profile, evidence)
+        assert criterion == "location"
+        assert "Munich" in reason
+
+    def test_location_in_area_passes(self):
+        profile = _full_profile(location_rules=[GERMANY_REMOTE, KARLSRUHE_ANY])
+        evidence = {
+            "remote_arrangement": "hybrid",
+            "location_stated": "karlsruhe, baden-württemberg",
+        }
+        assert evaluate_hard_requirements(profile, evidence) == ("", "")
+
+    def test_unstated_location_is_held_not_rejected(self):
+        profile = _full_profile(location_rules=[KARLSRUHE_ANY])
+        criterion, _ = evaluate_hard_requirements(profile, {"remote_arrangement": "on_site"})
+        assert criterion == LOCATION_UNSTATED_CRITERION
+        assert holds_for_review("rejected", criterion, "on_site") is True
+
+    def test_location_failure_wins_over_salary(self):
+        profile = _full_profile(location_rules=[KARLSRUHE_ANY])
+        evidence = {
+            "remote_arrangement": "hybrid",
+            "location_stated": "Munich",
+            "salary_stated": "50000",
+        }
+        criterion, _ = evaluate_hard_requirements(profile, evidence)
+        assert criterion == "location"
+
     def test_unset_profile_requirements_never_fail(self):
         profile = _full_profile(
-            remote_model="",
+            location_rules=[],
             working_language="",
             salary_floor=None,
             employment_country="",
@@ -403,10 +461,19 @@ class TestHoldsForReview:
     def test_stated_arrangement_not_held(self, arrangement):
         assert holds_for_review("rejected", "remote_model", arrangement) is False
 
-    @pytest.mark.parametrize("criterion", ["working_language", "salary_floor", ""])
+    @pytest.mark.parametrize(
+        "criterion", ["working_language", "salary_floor", "location", ""]
+    )
     def test_other_criteria_not_held(self, criterion):
         assert holds_for_review("rejected", criterion, "unstated") is False
 
     @pytest.mark.parametrize("verdict", ["passed", "deferred", ""])
     def test_non_rejected_not_held(self, verdict):
         assert holds_for_review(verdict, "remote_model", "unstated") is False
+
+    @pytest.mark.parametrize("arrangement", ["hybrid", "on_site"])
+    def test_unstated_location_held(self, arrangement):
+        assert holds_for_review("rejected", LOCATION_UNSTATED_CRITERION, arrangement) is True
+
+    def test_unstated_location_not_held_unless_rejected(self):
+        assert holds_for_review("passed", LOCATION_UNSTATED_CRITERION, "hybrid") is False

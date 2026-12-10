@@ -84,6 +84,22 @@ if ! grep -B1 'run_harness "\$POSTING_PROMPT_FILE"' "$DAILY_APPLY_SRC" | grep -q
 fi
 echo "PASS: REASON_FILE cleared before each apply session"
 
+echo "Testing: PROFILE_CRITERIA_JQ renders location rules and no longer reads remoteModel..."
+JQ_DEF="$(awk "/^PROFILE_CRITERIA_JQ='/,/^'\$/" "$DAILY_APPLY_SRC")"
+eval "$JQ_DEF"
+render_profile() { jq -r "$PROFILE_CRITERIA_JQ" <<<"$1"; }
+RULES_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"remoteModel":"office","locationRules":[{"areas":["Germany"],"workModes":["remote"]},{"areas":["Karlsruhe"],"workModes":["remote","hybrid","on_site"]}]}]}')"
+case "$RULES_OUT" in *'    - Allowed: remote in Germany'*) ;; *) echo "FAIL: Germany remote rule line missing: $RULES_OUT"; exit 1 ;; esac
+case "$RULES_OUT" in *'    - Allowed: remote, hybrid, on-site in Karlsruhe'*) ;; *) echo "FAIL: Karlsruhe all-modes rule line missing: $RULES_OUT"; exit 1 ;; esac
+case "$RULES_OUT" in *'Remote model'*|*office*) echo "FAIL: rendered text still reads remoteModel: $RULES_OUT"; exit 1 ;; esac
+ANYWHERE_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"locationRules":[{"areas":[],"workModes":["remote","hybrid"]}]}]}')"
+case "$ANYWHERE_OUT" in *'    - Allowed: remote, hybrid anywhere'*) ;; *) echo "FAIL: anywhere rule line missing: $ANYWHERE_OUT"; exit 1 ;; esac
+NONE_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true,"locationRules":[]}]}')"
+case "$NONE_OUT" in *'Location rules: none (any location and work mode)'*) ;; *) echo "FAIL: no-rules line missing: $NONE_OUT"; exit 1 ;; esac
+UNSET_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true}]}')"
+case "$UNSET_OUT" in *'Location rules: none (any location and work mode)'*) ;; *) echo "FAIL: absent locationRules not rendered as no rules: $UNSET_OUT"; exit 1 ;; esac
+echo "PASS: PROFILE_CRITERIA_JQ renders rules, anywhere and no-rules cases"
+
 echo ""
 echo "All tests passed!"
 exit 0

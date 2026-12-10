@@ -63,8 +63,7 @@ function makeProfile(overrides: Partial<JobProfile> = {}): JobProfile {
     enabled: true,
     keywords: [],
     titleKeywords: [],
-    locations: [],
-    remoteModel: null,
+    locationRules: [],
     employmentCountry: null,
     eorAllowed: null,
     requireEntityVerification: true,
@@ -245,8 +244,7 @@ describe("AgentsPage profiles section", () => {
         enabled: true,
         keywords: [],
         titleKeywords: [],
-        locations: [],
-        remoteModel: "remote",
+        locationRules: [{ areas: [], workModes: ["remote"] }],
         employmentCountry: "Germany",
         eorAllowed: false,
         requireEntityVerification: true,
@@ -262,6 +260,36 @@ describe("AgentsPage profiles section", () => {
         rejectedRoleTypes: [],
       },
     ]);
+  });
+
+  it("a two-rule profile round-trips through edit and save; the body has no legacy keys", async () => {
+    const locationRules: JobProfile["locationRules"] = [
+      { areas: ["Germany"], workModes: ["remote"] },
+      { areas: ["Karlsruhe"], workModes: ["remote", "hybrid", "on_site"] },
+    ];
+    await renderLoaded(makeConfig({ profiles: [makeProfile({ name: "DE", locationRules })] }));
+
+    fireEvent.change(screen.getByLabelText("Salary ask min"), { target: { value: "80000" } });
+    vi.mocked(updateAgentConfig).mockResolvedValueOnce(
+      makeConfig({ profiles: [makeProfile({ name: "DE", locationRules })] }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save profiles" }));
+
+    await vi.waitFor(() => expect(updateAgentConfig).toHaveBeenCalled());
+    const profile = vi.mocked(updateAgentConfig).mock.calls[0][0].profiles?.[0];
+    expect(profile?.locationRules).toEqual(locationRules);
+    expect(profile).not.toHaveProperty("locations");
+    expect(profile).not.toHaveProperty("remoteModel");
+  });
+
+  it("Save is blocked while a location rule has no work mode ticked", async () => {
+    await renderLoaded(makeConfig({ profiles: [makeProfile({ name: "P1" })] }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.click(screen.getByLabelText("Remote"));
+
+    expect(screen.getByText("Tick at least one work mode.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save profiles" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a profile's currency survives an edit and save unchanged", async () => {

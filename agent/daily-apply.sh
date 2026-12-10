@@ -235,7 +235,7 @@ log "agent mode: $AGENT_MODE"
 # --- Run ---------------------------------------------------------------------
 
 # jq program rendering one criteria block per ENABLED configured profile:
-# name, employment country, remote model, salary band (in the profile's own
+# name, employment country, location rules, salary band (in the profile's own
 # currency), Glassdoor minimum, EOR/entity-verification flags, working
 # language, and accepted/rejected role types. Missing fields render as
 # "not configured" rather than being silently dropped, so the agent never
@@ -255,11 +255,14 @@ log "agent mode: $AGENT_MODE"
 PROFILE_CRITERIA_JQ='
 def fmt_bool: if . == null then "not configured" elif . then "true" else "false" end;
 def fmt_list: if (. // []) | length > 0 then (. // [] | join(", ")) else "not configured" end;
+def fmt_modes: map(if . == "on_site" then "on-site" else . end) | join(", ");
+def fmt_rule: "    - Allowed: \((.workModes // []) | fmt_modes) \(if (.areas // []) | length > 0 then "in " + (.areas | join(", ")) else "anywhere" end)\n";
+def fmt_rules: if (. // []) | length > 0 then "\n" + (map(fmt_rule) | join("")) else " none (any location and work mode)\n" end;
 def fmt_band(min_v; max_v; cur): if (min_v != null and max_v != null and cur != null) then "\(min_v) - \(max_v) \(cur)" else "not configured" end;
 .profiles[] | select(.enabled == true) |
 "### Profile: \(.name)\n" +
 "  - Employment country: \(.employmentCountry // "not configured")\n" +
-"  - Remote model: \(.remoteModel // "not configured")\n" +
+"  - Location rules:\(.locationRules | fmt_rules)" +
 "  - Salary band: \(fmt_band(.salaryAskMin; .salaryAskMax; .currency))\n" +
 "  - Glassdoor min rating: \(.glassdoorMin // "not configured")\n" +
 "  - EOR allowed: \(.eorAllowed | fmt_bool)\n" +
@@ -267,9 +270,10 @@ def fmt_band(min_v; max_v; cur): if (min_v != null and max_v != null and cur != 
 "  - Working language: \(.workingLanguage // "not configured")\n" +
 "  - Accepted role types: \(.acceptedRoleTypes | fmt_list)\n" +
 "  - Rejected role types: \(.rejectedRoleTypes | fmt_list)\n" +
-"  - ENFORCED at record_screening time (not advisory): the remote model and\n" +
-"    working language above are checked against the posting'"'"'s stated evidence;\n" +
-"    a contradiction auto-downgrades the record to verdict=\"rejected\".\n"
+"  - ENFORCED at record_screening time (not advisory): the location rules and\n" +
+"    working language above are checked against the posting'"'"'s stated work\n" +
+"    arrangement, stated location and other evidence; a contradiction\n" +
+"    auto-downgrades the record to verdict=\"rejected\".\n"
 '
 
 # Job profiles: the run's search criteria. The agent has no built-in policy:

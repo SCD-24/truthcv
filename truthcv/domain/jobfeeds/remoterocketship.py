@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 from truthcv.domain.jobfeeds import FeedPosting, FeedResult
 
 __all__ = ["FeedPosting", "FeedResult"]
@@ -73,17 +74,17 @@ BUDGET_SECONDS = 20.0
 
 ENV_KEY = "REMOTE_ROCKETSHIP_API_KEY"
 
-# Remote-model strings the Agents page writes into a profile, mapped to the
-# feed's three visibility booleans. Anything else — including the empty/None
-# default — falls through to remote-only, which is what this board is for.
-_REMOTE_MODEL_FLAGS: dict[str, dict[str, bool]] = {
-    "remote": {"showRemoteJobs": True, "showHybridJobs": False, "showOnsiteJobs": False},
-    "hybrid": {"showRemoteJobs": True, "showHybridJobs": True, "showOnsiteJobs": False},
-    "onsite": {"showRemoteJobs": False, "showHybridJobs": False, "showOnsiteJobs": True},
-    "on-site": {"showRemoteJobs": False, "showHybridJobs": False, "showOnsiteJobs": True},
+# Canonical work mode -> the feed's visibility boolean that admits it. A rule
+# turns on exactly the flags for the modes it allows.
+_MODE_FLAGS: dict[str, str] = {
+    REMOTE: "showRemoteJobs",
+    HYBRID: "showHybridJobs",
+    ON_SITE: "showOnsiteJobs",
 }
 
-_DEFAULT_REMOTE_FLAGS = _REMOTE_MODEL_FLAGS["remote"]
+# A profile with no location rules has no filter; this board is a remote job
+# board, so its request defaults to remote-only.
+_DEFAULT_MODES = [REMOTE]
 
 
 def api_key() -> str:
@@ -100,10 +101,23 @@ def api_key() -> str:
     return os.environ.get(ENV_KEY, "").strip()
 
 
+def _rules_to_fetch(profile: JobProfile) -> list[LocationRule | None]:
+    """The rules a profile fans out into, one request series each; ``[None]`` (the
+    default remote-only request) when it has none."""
+    return list(profile.location_rules) or [None]
+
+
 def filters_for_profile(
-    profile: JobProfile, items_per_page: int = ITEMS_PER_PAGE, page: int = 1
+    profile: JobProfile,
+    items_per_page: int = ITEMS_PER_PAGE,
+    page: int = 1,
+    rule: LocationRule | None = None,
 ) -> dict:
-    """Map one job profile onto the feed's filter object.
+    """Map one job profile, narrowed by one location rule, onto the feed's filter object.
+
+    ``rule`` supplies the areas (``locationFilters``, omitted when empty) and the
+    allowed work modes (the visibility flags); ``None`` means remote-only,
+    anywhere. ``fetch_postings`` sends one filter set per rule of the profile.
 
     Keywords go to ``keywordFilters`` rather than ``jobTitleFilters``: the
     latter is a closed enum of 207 titles, and a profile's keywords are
@@ -123,7 +137,8 @@ def filters_for_profile(
         "itemsPerPage": items_per_page,
         "sortBy": "DateAdded",
     }
-    filters.update(_REMOTE_MODEL_FLAGS.get((profile.remote_model or "").strip().casefold(), _DEFAULT_REMOTE_FLAGS))
+    modes = rule.work_modes if rule is not None else _DEFAULT_MODES
+    filters.update({flag: mode in modes for mode, flag in _MODE_FLAGS.items()})
 
     keywords = [k.strip() for k in profile.keywords if k.strip()]
     if keywords:
@@ -133,7 +148,7 @@ def filters_for_profile(
     if excluded:
         filters["excludedKeywordFilters"] = excluded
 
-    locations = [loc.strip() for loc in profile.locations if loc.strip()]
+    locations = [loc.strip() for loc in (rule.areas if rule is not None else []) if loc.strip()]
     if locations:
         filters["locationFilters"] = locations
 
@@ -294,7 +309,7 @@ def _post_page(client, headers: dict, body: dict, remaining: float, deadline: fl
 
 
 def _request_page(
-    client, headers: dict, profile: JobProfile, page: int, remaining: float, deadline: float
+    client, headers: dict, profile: JobProfile, rule: LocationRule | None, page: int, remaining: float, deadline: float
 ) -> tuple[list | None, str | None, bool]:
     """POST one page for a profile. Returns (openings, error, stop_all).
 
@@ -304,7 +319,7 @@ def _request_page(
     """
     import httpx
 
-    body = {"filters": filters_for_profile(profile, page=page), "includeJobDescription": False}
+    body = {"filters": filters_for_profile(profile, page=page, rule=rule), "includeJobDescription": False}
     try:
         # No phase may wait longer than the remaining budget: the per-request
         # timeout is a ceiling, not the bound that matters to the caller.
@@ -361,6 +376,7 @@ def _fetch_profile_pages(
     client,
     headers: dict,
     profile: JobProfile,
+    rule: LocationRule | None,
     max_posting_age_days: int | None,
     moment: datetime,
     deadline: float,
@@ -372,7 +388,7 @@ def _fetch_profile_pages(
     max_postings: int,
     more_profiles_remain: bool,
 ) -> tuple[int, bool]:
-    """Fetch successive pages for one profile until a termination condition holds.
+    """Fetch successive pages for one profile and location rule until a termination condition holds.
 
     ``max_requests``/``max_postings`` are THIS profile's own share of the
     fetch-wide ceilings (``_profile_budget_shares``), not MAX_REQUESTS or
@@ -396,7 +412,7 @@ def _fetch_profile_pages(
             )
             return requests_made, True
         requests_made += 1
-        openings, error, stop = _request_page(client, headers, profile, page, remaining, deadline)
+        openings, error, stop = _request_page(client, headers, profile, rule, page, remaining, deadline)
         if error is not None:
             errors.append(error)
             return requests_made, stop
@@ -418,6 +434,10 @@ def fetch_postings(
     deadline: float | None = None,
 ) -> FeedResult:
     """Pull postings for every enabled, keyword-bearing profile. Never raises.
+
+    A profile with location rules is fetched once per rule (areas and work
+    modes sent as that rule's filters); the per-rule fetches share the
+    profile's budget like separate profiles do, and their results merge by URL.
 
     Paginates each profile up to ITEMS_PER_PAGE per request until a short
     page, its own share of what remains of MAX_POSTINGS/MAX_REQUESTS
@@ -443,7 +463,9 @@ def fetch_postings(
     if not key.strip():
         return FeedResult()
 
-    eligible = [p for p in profiles if p.enabled and p.keywords]
+    # One unit per (profile, rule): each rule is its own request series and its
+    # own share of the fetch-wide request/posting budget.
+    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(p)]
 
     deadline = deadline if deadline is not None else time.monotonic() + BUDGET_SECONDS
     moment = now or datetime.now(timezone.utc)
@@ -461,14 +483,14 @@ def fetch_postings(
         import httpx
 
         with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True) as client:
-            for index, profile in enumerate(eligible):
+            for index, (profile, rule) in enumerate(eligible):
                 if requests_made >= MAX_REQUESTS or len(postings) >= MAX_POSTINGS:
                     break
                 requests_share, postings_share = _profile_budget_shares(
                     len(eligible) - index, MAX_REQUESTS - requests_made, MAX_POSTINGS - len(postings)
                 )
                 requests_made, stop = _fetch_profile_pages(
-                    client, headers, profile, max_posting_age_days, moment, deadline,
+                    client, headers, profile, rule, max_posting_age_days, moment, deadline,
                     seen_urls, postings, errors, requests_made,
                     min(MAX_REQUESTS, requests_made + requests_share),
                     min(MAX_POSTINGS, len(postings) + postings_share),

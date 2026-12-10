@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import zoneinfo
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from pathlib import Path
 
 import logging
@@ -15,6 +15,13 @@ from truthcv.domain.agentconfig.boards import (
     is_custom_source,
     posting_url_pattern_error,
     search_url_error,
+)
+from truthcv.domain.agentconfig.workmode import (
+    LocationRule,
+    legacy_locations,
+    legacy_remote_model,
+    legacy_rules,
+    parse_rules,
 )
 from truthcv.infra.identity.company import company_identity_key
 from truthcv.infra.storage import data_dir
@@ -119,9 +126,14 @@ class JobProfile:
     # Job titles used for Google dork discovery; when empty, dork composition
     # falls back to titles detected from keywords (see truthcv/domain/agentconfig/dorks.py).
     title_keywords: list[str] = field(default_factory=list)
-    locations: list[str] = field(default_factory=list)
+    # Where the role may be and in which work modes; empty = no filter.
+    location_rules: list[LocationRule] = field(default_factory=list)
+    # Transition shim, removed by plan p-d47c728e: the pre-rules flat shape,
+    # accepted as constructor kwargs and converted into one rule exactly as
+    # load does. Ignored when location_rules is given.
+    locations: InitVar[list[str] | None] = None
     # Requirement fields (all optional/nullable per spec)
-    remote_model: str | None = None
+    remote_model: InitVar[str | None] = None
     employment_country: str | None = None
     eor_allowed: bool | None = None
     require_entity_verification: bool = True
@@ -134,6 +146,18 @@ class JobProfile:
     glassdoor_min_reviews: int | None = None
     accepted_role_types: list[str] = field(default_factory=list)
     rejected_role_types: list[str] = field(default_factory=list)
+
+    def __post_init__(self, locations: list[str] | None, remote_model: str | None) -> None:
+        """Convert the transition-shim legacy kwargs into one rule when no rules were given."""
+        self._legacy_remote_model = None
+        self._legacy_rules: list[LocationRule] = []
+        if not self.location_rules:
+            self.location_rules = legacy_rules(locations, remote_model)
+            # Kept verbatim so the transition accessor can hand back the
+            # operator's original text (e.g. "on-site") while the rules are
+            # unchanged; the job feeds still match on that raw spelling.
+            self._legacy_remote_model = remote_model
+            self._legacy_rules = [LocationRule(r.areas[:], r.work_modes[:]) for r in self.location_rules]
 
     @classmethod
     def from_dict(cls, raw: dict) -> JobProfile:
@@ -148,14 +172,25 @@ class JobProfile:
         if "enabled" in raw and isinstance(raw["enabled"], bool):
             kwargs["enabled"] = raw["enabled"]
 
-        # keywords, title_keywords, locations: list[str]
-        for field_name in ("keywords", "title_keywords", "locations"):
+        # keywords, title_keywords: list[str]
+        for field_name in ("keywords", "title_keywords"):
             if field_name in raw:
                 if _is_string_list(raw[field_name]):
                     kwargs[field_name] = raw[field_name]
 
-        # remote_model, employment_country, working_language: str | None
-        for field_name in ("remote_model", "employment_country", "working_language"):
+        # location_rules wins when present; otherwise the legacy flat
+        # locations/remote_model pair is converted into one rule.
+        if "location_rules" in raw:
+            if isinstance(raw["location_rules"], list):
+                kwargs["location_rules"] = parse_rules(raw["location_rules"])
+        else:
+            if _is_string_list(raw.get("locations")):
+                kwargs["locations"] = raw["locations"]
+            if isinstance(raw.get("remote_model"), str):
+                kwargs["remote_model"] = raw["remote_model"]
+
+        # employment_country, working_language: str | None
+        for field_name in ("employment_country", "working_language"):
             if field_name in raw and isinstance(raw[field_name], str):
                 kwargs[field_name] = raw[field_name]
 
@@ -195,8 +230,12 @@ class JobProfile:
             "enabled": self.enabled,
             "keywords": self.keywords,
             "title_keywords": self.title_keywords,
-            "locations": self.locations,
-            "remote_model": self.remote_model,
+            "location_rules": [r.to_dict() for r in self.location_rules],
+            # Derived transition keys: the wire shape (agent-config.js, the
+            # Agents page) and an older build rolled back onto this file
+            # still read them; on load `location_rules` wins when both exist.
+            "locations": legacy_locations(self.location_rules),
+            "remote_model": self._stored_remote_model(),
             "employment_country": self.employment_country,
             "eor_allowed": self.eor_allowed,
             "require_entity_verification": self.require_entity_verification,
@@ -210,6 +249,16 @@ class JobProfile:
             "accepted_role_types": self.accepted_role_types,
             "rejected_role_types": self.rejected_role_types,
         }
+
+    def _stored_remote_model(self) -> str | None:
+        """The legacy remote_model written to disk.
+
+        Returns the originally supplied legacy text while the rules are still the
+        ones derived from it; otherwise the value derived from the rules.
+        """
+        if self._legacy_remote_model is not None and self.location_rules == self._legacy_rules:
+            return self._legacy_remote_model
+        return legacy_remote_model(self.location_rules)
 
 
 @dataclass

@@ -11,6 +11,8 @@ import truthcv.domain.agentconfig.store as config_store
 import truthcv.domain.screening.jev as jev
 import truthcv.domain.screening.store as store
 from truthcv.adapters.mcp import tools_ledger
+from truthcv.domain.agentconfig.workmode import LocationRule
+from truthcv.services import screenings as screening_service
 
 
 def _set_mode(mode: str) -> None:
@@ -245,3 +247,58 @@ def test_jev_raising_leaves_deterministic_verdict_standing(data_dir, monkeypatch
     )
     assert s["verdict"] == "passed"
     assert s["failing_criterion"] == ""
+
+
+def _enable_area_profile() -> None:
+    """Save one enabled profile allowing hybrid work in Karlsruhe only."""
+    cfg = config_store.load()
+    cfg.profiles = [
+        config_store.JobProfile(
+            name="default",
+            enabled=True,
+            location_rules=[LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])],
+        )
+    ]
+    config_store.save(cfg)
+
+
+def _record_hybrid(slug: str, location_stated: str | None) -> tuple:
+    """Record a 'passed' hybrid posting through the service; optionally with a location."""
+    kwargs = {} if location_stated is None else {"location_stated": location_stated}
+    return screening_service.record_screening_verdict(
+        url=f"https://jobs.example.com/postings/{slug}",
+        role="Data Engineer",
+        company="ExampleCo",
+        verdict="passed",
+        posting_text=_long_posting_text("Data Engineer", "ExampleCo"),
+        profile="default",
+        remote_arrangement="hybrid",
+        **kwargs,
+    )
+
+
+def test_hybrid_outside_rule_areas_is_rejected_for_location(data_dir):
+    _enable_area_profile()
+    s, _ = _record_hybrid("hybrid-munich", "Munich, Germany")
+    assert s.verdict == "rejected"
+    assert s.failing_criterion == "location"
+    assert s.approval != "pending"
+    assert s.location_stated == "munich, germany"
+
+
+def test_hybrid_without_stated_location_is_held_for_review(data_dir):
+    _set_mode("semi")
+    _enable_area_profile()
+    s, _ = _record_hybrid("hybrid-unstated", None)
+    assert s.verdict == "deferred"
+    assert s.approval == "pending"
+    assert "held for your review" in s.reason
+
+
+def test_hybrid_in_listed_area_queues(data_dir):
+    _set_mode("semi")
+    _enable_area_profile()
+    s, _ = _record_hybrid("hybrid-karlsruhe", "Karlsruhe, Germany")
+    assert s.verdict == "passed"
+    assert s.failing_criterion == ""
+    assert s.approval == "pending"

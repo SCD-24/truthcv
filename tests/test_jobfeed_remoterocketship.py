@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 from truthcv.domain.jobfeeds import remoterocketship as rr
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
@@ -87,20 +88,44 @@ def test_zero_and_missing_salary_floor_send_no_salary_filter():
     assert "minSalaryFilter" not in rr.filters_for_profile(_profile(salary_floor=None))
 
 
-def test_remote_model_maps_to_visibility_flags():
-    remote = rr.filters_for_profile(_profile(remote_model="remote"))
-    assert (remote["showRemoteJobs"], remote["showHybridJobs"], remote["showOnsiteJobs"]) == (True, False, False)
+def _rule(areas, *modes) -> LocationRule:
+    return LocationRule(areas=list(areas), work_modes=list(modes))
 
-    hybrid = rr.filters_for_profile(_profile(remote_model="Hybrid"))
-    assert (hybrid["showRemoteJobs"], hybrid["showHybridJobs"]) == (True, True)
 
-    onsite = rr.filters_for_profile(_profile(remote_model="on-site"))
-    assert (onsite["showRemoteJobs"], onsite["showOnsiteJobs"]) == (False, True)
+def _exact(rule_flags: tuple[bool, bool, bool], **extra) -> dict:
+    """The full filter object for a keyword-only profile: remote/hybrid/on-site flags plus extras."""
+    remote, hybrid, onsite = rule_flags
+    return {
+        "page": 1,
+        "itemsPerPage": 50,
+        "sortBy": "DateAdded",
+        "showRemoteJobs": remote,
+        "showHybridJobs": hybrid,
+        "showOnsiteJobs": onsite,
+        "keywordFilters": ["platform engineer"],
+        **extra,
+    }
 
-    # An unset or unrecognised remote_model falls back to remote-only rather
-    # than to "everything" — this board is a remote job board.
-    unset = rr.filters_for_profile(_profile(remote_model=None))
-    assert (unset["showRemoteJobs"], unset["showOnsiteJobs"]) == (True, False)
+
+def test_remote_only_rule_sends_only_the_remote_flag_and_its_area():
+    rule = _rule(["Germany"], REMOTE)
+    filters = rr.filters_for_profile(_profile(), rule=rule)
+    assert filters == _exact((True, False, False), locationFilters=["Germany"])
+
+
+def test_hybrid_and_on_site_rule_sends_both_flags_and_its_areas():
+    rule = _rule(["Karlsruhe", " Berlin "], HYBRID, ON_SITE)
+    filters = rr.filters_for_profile(_profile(), rule=rule)
+    assert filters == _exact((False, True, True), locationFilters=["Karlsruhe", "Berlin"])
+
+
+def test_empty_area_rule_omits_the_location_filter():
+    filters = rr.filters_for_profile(_profile(), rule=_rule([], REMOTE, HYBRID, ON_SITE))
+    assert filters == _exact((True, True, True))
+
+
+def test_a_profile_with_no_rules_keeps_the_remote_only_default():
+    assert rr.filters_for_profile(_profile()) == _exact((True, False, False))
 
 
 def test_items_per_page_never_exceeds_the_boards_ceiling():
@@ -207,6 +232,51 @@ def test_postings_are_deduplicated_by_url_across_profiles(mock_http):
     )
     assert len(result.postings) == 1
     assert result.postings[0].profile == "a"
+
+
+def _bodies(calls: list) -> list[dict]:
+    return [c["filters"] for c in calls]
+
+
+def test_a_two_rule_profile_sends_one_request_per_rule_and_merges_by_url(mock_http):
+    """Each rule is its own request; a URL both rules return is kept once."""
+    calls = []
+    shared = _opening(url="https://acme.example/shared")
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        only = _opening(url=f"https://acme.example/{len(calls)}")
+        return httpx.Response(200, json={"jobOpenings": [shared, only]})
+
+    mock_http(handler)
+    profile = _profile(location_rules=[_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], HYBRID, ON_SITE)])
+    result = rr.fetch_postings([profile], "k", now=NOW)
+
+    filters = _bodies(calls)
+    assert [(f["showRemoteJobs"], f["showHybridJobs"], f["showOnsiteJobs"]) for f in filters] == [
+        (True, False, False),
+        (False, True, True),
+    ]
+    assert [f["locationFilters"] for f in filters] == [["Germany"], ["Karlsruhe"]]
+    assert [p.url for p in result.postings] == [
+        "https://acme.example/shared",
+        "https://acme.example/1",
+        "https://acme.example/2",
+    ]
+
+
+def test_per_rule_requests_still_fit_the_fetch_wide_request_cap(mock_http):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, json={"jobOpenings": []})
+
+    mock_http(handler)
+    rules = [_rule([f"Area{i}"], REMOTE) for i in range(rr.MAX_REQUESTS + 5)]
+    rr.fetch_postings([_profile(location_rules=rules), _profile(name="b")], "k", now=NOW)
+    assert len(calls) == rr.MAX_REQUESTS
 
 
 def test_disabled_and_keywordless_profiles_are_skipped(mock_http):

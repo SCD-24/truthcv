@@ -28,6 +28,7 @@ import {
 } from "../api/client";
 import { ButtonSpinner } from "../components/ButtonSpinner";
 import { SettingsModal } from "../settings/SettingsModal";
+import { LocationRulesEditor, areLocationRulesValid } from "./LocationRulesEditor";
 import { RunCoverage } from "./RunCoverage";
 import { RunCounters } from "./RunCounters";
 import { RunItemErrors } from "./RunItemErrors";
@@ -44,6 +45,7 @@ import type {
   AgentConfig,
   AgentStatus,
   JobProfile,
+  LocationRule,
   ProfileAnswers,
   RunPage,
   RunRecord,
@@ -946,8 +948,7 @@ interface ProfileDraft {
   enabled: boolean;
   keywordsText: string;
   titleKeywordsText: string;
-  locationsText: string;
-  remoteModel: string;
+  locationRules: LocationRule[];
   employmentCountry: string;
   eorAllowed: "" | "true" | "false";
   requireEntityVerification: boolean;
@@ -1000,8 +1001,7 @@ function profileToDraft(p: JobProfile): ProfileDraft {
     enabled: p.enabled,
     keywordsText: listToText(p.keywords),
     titleKeywordsText: listToText(p.titleKeywords ?? []),
-    locationsText: listToText(p.locations),
-    remoteModel: p.remoteModel ?? "",
+    locationRules: p.locationRules,
     employmentCountry: p.employmentCountry ?? "",
     eorAllowed: p.eorAllowed === null ? "" : p.eorAllowed ? "true" : "false",
     requireEntityVerification: p.requireEntityVerification,
@@ -1023,8 +1023,7 @@ function emptyDraft(): ProfileDraft {
     enabled: true,
     keywordsText: "",
     titleKeywordsText: "",
-    locationsText: "",
-    remoteModel: "remote",
+    locationRules: [{ areas: [], workModes: ["remote"] }],
     employmentCountry: "Germany",
     eorAllowed: "false",
     requireEntityVerification: true,
@@ -1047,8 +1046,7 @@ function draftToProfile(d: ProfileDraft): JobProfile {
     enabled: d.enabled,
     keywords: textToList(d.keywordsText),
     titleKeywords: textToList(d.titleKeywordsText),
-    locations: textToList(d.locationsText),
-    remoteModel: d.remoteModel.trim() || null,
+    locationRules: d.locationRules,
     employmentCountry: d.employmentCountry.trim() || null,
     eorAllowed: d.eorAllowed === "" ? null : d.eorAllowed === "true",
     requireEntityVerification: d.requireEntityVerification,
@@ -1138,6 +1136,8 @@ function ProfilesSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  const rulesValid = drafts.every((d) => areLocationRulesValid(d.locationRules));
 
   function updateDraft(index: number, patch: Partial<ProfileDraft>) {
     setDrafts((cur) => cur.map((d, i) => (i === index ? { ...d, ...patch } : d)));
@@ -1240,13 +1240,9 @@ function ProfilesSection({
                   onChange={(e) => updateDraft(index, { titleKeywordsText: e.target.value })}
                   helperText="Comma-separated job titles used for Google searches. Blank means titles are picked out of Keywords automatically."
                 />
-                <TextField
-                  label="Locations"
-                  size="small"
-                  fullWidth
-                  value={draft.locationsText}
-                  onChange={(e) => updateDraft(index, { locationsText: e.target.value })}
-                  helperText="Comma-separated. Blank means no location filter."
+                <LocationRulesEditor
+                  rules={draft.locationRules}
+                  onChange={(locationRules) => updateDraft(index, { locationRules })}
                 />
                 <TextField
                   label="Accepted role types"
@@ -1265,12 +1261,6 @@ function ProfilesSection({
                   helperText="Comma-separated. Blank means none rejected."
                 />
                 <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap" }}>
-                  <TextField
-                    label="Remote model"
-                    size="small"
-                    value={draft.remoteModel}
-                    onChange={(e) => updateDraft(index, { remoteModel: e.target.value })}
-                  />
                   <TextField
                     label="Employment country"
                     size="small"
@@ -1384,7 +1374,7 @@ function ProfilesSection({
         />
       </Stack>
       <Box>
-        <Button variant="contained" onClick={handleSave} disabled={saving}>
+        <Button variant="contained" onClick={handleSave} disabled={saving || !rulesValid}>
           {saving && <ButtonSpinner />}
           {saving ? "Saving…" : "Save profiles"}
         </Button>

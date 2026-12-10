@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 from truthcv.domain.jobfeeds import arbeitnow as an
 
 NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=timezone.utc)
@@ -78,76 +79,52 @@ def test_no_keyword_match_yields_no_postings(mock_http):
     assert result.error == ""
 
 
-def test_remote_only_profile_keeps_only_remote_jobs(mock_http):
+def _rule(areas, *modes) -> LocationRule:
+    return LocationRule(areas=list(areas), work_modes=list(modes))
+
+
+def _urls(profile) -> list[str]:
+    """Fetch the three-posting page and return the matched URLs in order."""
+    result = an.fetch_postings([profile], now=NOW)
+    return [p.url.rsplit("/", 1)[1] for p in result.postings]
+
+
+@pytest.fixture()
+def board(mock_http):
+    """One page holding a remote posting and non-remote Karlsruhe and Berlin postings."""
     mock_http(
         lambda r: _page(
             [
-                _job(title="Platform Engineer A", remote=True, url="https://www.arbeitnow.com/view/a"),
-                _job(title="Platform Engineer B", remote=False, url="https://www.arbeitnow.com/view/b"),
+                _job(title="Platform Engineer R", remote=True, location="Paris", url="https://www.arbeitnow.com/view/remote"),
+                _job(title="Platform Engineer K", remote=False, location="Karlsruhe", url="https://www.arbeitnow.com/view/karlsruhe"),
+                _job(title="Platform Engineer B", remote=False, location="Berlin", url="https://www.arbeitnow.com/view/berlin"),
             ]
         )
     )
-    result = an.fetch_postings([_profile(remote_model="remote")], now=NOW)
-    assert [p.url for p in result.postings] == ["https://www.arbeitnow.com/view/a"]
 
 
-def test_unset_remote_model_keeps_remote_and_drops_onsite(mock_http):
-    mock_http(
-        lambda r: _page(
-            [
-                _job(title="Platform Engineer A", remote=True, url="https://www.arbeitnow.com/view/a"),
-                _job(title="Platform Engineer B", remote=False, url="https://www.arbeitnow.com/view/b"),
-            ]
-        )
+def test_no_rules_passes_every_posting(board):
+    assert _urls(_profile()) == ["remote", "karlsruhe", "berlin"]
+
+
+def test_remote_posting_needs_a_rule_allowing_remote(board):
+    assert _urls(_profile(location_rules=[_rule([], REMOTE)])) == ["remote"]
+    assert _urls(_profile(location_rules=[_rule([], HYBRID, ON_SITE)])) == ["karlsruhe", "berlin"]
+
+
+def test_two_rule_profile_matches_non_remote_by_area(board):
+    profile = _profile(
+        location_rules=[_rule(["Germany"], REMOTE), _rule(["Karlsruhe"], REMOTE, HYBRID, ON_SITE)]
     )
-    result = an.fetch_postings([_profile()], now=NOW)
-    assert [p.url for p in result.postings] == ["https://www.arbeitnow.com/view/a"]
+    assert _urls(profile) == ["remote", "karlsruhe"]
 
 
-def test_hybrid_remote_model_keeps_remote_and_drops_onsite(mock_http):
-    mock_http(
-        lambda r: _page(
-            [
-                _job(title="Platform Engineer A", remote=True, url="https://www.arbeitnow.com/view/a"),
-                _job(title="Platform Engineer B", remote=False, url="https://www.arbeitnow.com/view/b"),
-            ]
-        )
-    )
-    result = an.fetch_postings([_profile(remote_model="hybrid")], now=NOW)
-    assert [p.url for p in result.postings] == ["https://www.arbeitnow.com/view/a"]
+def test_empty_area_hybrid_rule_passes_any_non_remote_posting(board):
+    assert _urls(_profile(location_rules=[_rule([], HYBRID)])) == ["karlsruhe", "berlin"]
 
 
-def test_onsite_profile_keeps_only_onsite_jobs(mock_http):
-    mock_http(
-        lambda r: _page(
-            [
-                _job(title="Platform Engineer A", remote=True, url="https://www.arbeitnow.com/view/a"),
-                _job(title="Platform Engineer B", remote=False, url="https://www.arbeitnow.com/view/b"),
-            ]
-        )
-    )
-    result = an.fetch_postings([_profile(remote_model="onsite")], now=NOW)
-    assert [p.url for p in result.postings] == ["https://www.arbeitnow.com/view/b"]
-
-
-def test_location_filter_matches_substring_or_remote(mock_http):
-    mock_http(
-        lambda r: _page(
-            [
-                _job(title="Platform Engineer A", remote=False, location="Munich", url="https://www.arbeitnow.com/view/a"),
-                _job(title="Platform Engineer B", remote=False, location="Berlin", url="https://www.arbeitnow.com/view/b"),
-                _job(title="Platform Engineer C", remote=True, location="Paris", url="https://www.arbeitnow.com/view/c"),
-            ]
-        )
-    )
-    # An onsite profile needs the location substring; the remote posting is
-    # dropped by remote_model, Munich by location.
-    onsite = an.fetch_postings([_profile(remote_model="onsite", locations=["berlin"])], now=NOW)
-    assert {p.url for p in onsite.postings} == {"https://www.arbeitnow.com/view/b"}
-    # The default (remote-only) profile keeps the remote posting regardless of
-    # its location, since a remote job has no fixed location to match.
-    remote = an.fetch_postings([_profile(locations=["berlin"])], now=NOW)
-    assert {p.url for p in remote.postings} == {"https://www.arbeitnow.com/view/c"}
+def test_area_match_is_casefolded_substring(board):
+    assert _urls(_profile(location_rules=[_rule(["berl"], ON_SITE)])) == ["berlin"]
 
 
 def test_rejected_role_types_drop_matching_titles(mock_http):

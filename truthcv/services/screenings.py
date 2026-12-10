@@ -58,6 +58,10 @@ logger = logging.getLogger(__name__)
 COMPANY_BLOCKED_CRITERION = "company_blocked"
 COMPANY_BLOCKED_REASON_PREFIX = "Company is on the blocklist. "
 
+# Reason prefix for a rejection held for the operator because the posting
+# never stated the evidence (its location) the profile's rules need.
+HELD_FOR_REVIEW_REASON_PREFIX = "Location not stated in the posting — held for your review. "
+
 
 def _apply_blocklist(company: str, verdict: str, reason: str, blocker: str = "") -> dict:
     """Downgrade a queueing record for a blocklisted company to ``rejected``.
@@ -288,6 +292,26 @@ def _evaluate_jev_criteria(profile_name: str, posting_text: str, agent_reason: s
     }
 
 
+def _hold_unstated_location(override: dict, remote_arrangement: str) -> dict:
+    """Turn a location-unstated rejection override into a held-for-review deferral.
+
+    ``override`` is ``_evaluate_profile_criteria``'s result. When
+    ``holds_for_review`` recognises its failing criterion the verdict becomes
+    'deferred' with no failing criterion and the same operator-facing reason
+    prefix the remote-arrangement hold uses; otherwise ``override`` is returned
+    unchanged.
+    """
+    if not _holds_for_review(
+        override["verdict"], override["failing_criterion"], remote_arrangement
+    ):
+        return override
+    return {
+        "verdict": "deferred",
+        "failing_criterion": "",
+        "reason": HELD_FOR_REVIEW_REASON_PREFIX + override["reason"],
+    }
+
+
 def _gate_queueing_verdict(
     validated_verdict: str,
     posting_text: str,
@@ -300,6 +324,7 @@ def _gate_queueing_verdict(
     eor_stated: str,
     failing_criterion: str,
     reason: str,
+    location_stated: str = "",
 ) -> dict:
     """Enforce the queueing gate for a validated 'passed'/'deferred' verdict.
 
@@ -311,7 +336,10 @@ def _gate_queueing_verdict(
     country, rejected role types, EOR). A contradicted verdict is downgraded
     to ``rejected`` — with ``failing_criterion`` set and the criteria evidence
     prefixed onto ``reason`` — rather than raised, so a genuinely bad call
-    still gets a stored, explained record instead of nothing. When the
+    still gets a stored, explained record instead of nothing. A hybrid/on-site
+    posting that states no location against profile location rules is not
+    rejected but deferred, held for the operator's review (see
+    ``_hold_unstated_location``). When the
     deterministic checks all pass and Jev cross-checking is enabled, Jev's own
     opinion of the same six requirements is checked too (see
     ``_evaluate_jev_criteria``); its first reported failure downgrades the
@@ -337,10 +365,13 @@ def _gate_queueing_verdict(
         salary_stated = _validate_stated_text(salary_stated)
     if employment_country_stated:
         employment_country_stated = _validate_stated_text(employment_country_stated)
+    if location_stated:
+        location_stated = _validate_stated_text(location_stated)
     if role_type_stated:
         role_type_stated = _validate_stated_text(role_type_stated)
     evidence = {
         "remote_arrangement": remote_arrangement,
+        "location_stated": location_stated,
         "language_requirement": language_requirement,
         "salary_stated": salary_stated,
         "employment_country_stated": employment_country_stated,
@@ -349,6 +380,7 @@ def _gate_queueing_verdict(
     }
     override = _evaluate_profile_criteria(profile, evidence, reason)
     if override:
+        override = _hold_unstated_location(override, remote_arrangement)
         validated_verdict = override["verdict"]
         failing_criterion = override["failing_criterion"]
         reason = override["reason"]
@@ -364,6 +396,7 @@ def _gate_queueing_verdict(
         "failing_criterion": failing_criterion,
         "reason": reason,
         "remote_arrangement": remote_arrangement,
+        "location_stated": location_stated,
         "language_requirement": language_requirement,
         "salary_stated": salary_stated,
         "employment_country_stated": employment_country_stated,
@@ -410,6 +443,7 @@ def record_screening_verdict(
     role_type_stated: str = "",
     eor_stated: str = "",
     extra_fields: dict | None = None,
+    location_stated: str = "",
 ) -> tuple[Screening, bool]:
     """Validate, gate and create-or-get one agent-reported screening verdict.
 
@@ -464,6 +498,7 @@ def record_screening_verdict(
             eor_stated,
             failing_criterion,
             reason,
+            location_stated,
         )
         posting_text = gated["posting_text"]
         validated_verdict = gated["verdict"]
@@ -476,6 +511,7 @@ def record_screening_verdict(
         employment_country_stated = gated["employment_country_stated"]
         role_type_stated = gated["role_type_stated"]
         eor_stated = gated["eor_stated"]
+        location_stated = gated["location_stated"]
     if not screened_date:
         # The caller left it blank: stamp today's UTC date rather than leave
         # it empty, since that is what an operator scanning screening dates
@@ -499,6 +535,7 @@ def record_screening_verdict(
         "employment_country_stated": employment_country_stated,
         "role_type_stated": role_type_stated,
         "eor_stated": eor_stated,
+        "location_stated": location_stated,
     }
     return _finalize_screening(fields, named)
 

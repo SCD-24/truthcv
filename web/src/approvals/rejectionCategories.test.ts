@@ -20,6 +20,8 @@ describe("rejectionCategories", () => {
     expect(categoryLabel("eor_allowed")).toBe("EOR / PEO");
     expect(categoryLabel("none")).toBe("No reason given");
     expect(categoryLabel("company_blocked")).toBe("Company blocked");
+    expect(categoryLabel("location")).toBe("Location");
+    expect(categoryOf(r("location"))).toBe("location");
   });
 
   it("countByCategory is in label order and only present", () => {
