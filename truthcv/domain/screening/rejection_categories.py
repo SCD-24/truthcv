@@ -14,6 +14,7 @@ REJECTION_CATEGORIES = (
     "working_language",
     "salary_floor",
     "employment_country",
+    "location",
     "rejected_role_types",
     "eor_allowed",
     "role_fit",

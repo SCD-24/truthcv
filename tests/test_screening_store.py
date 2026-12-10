@@ -99,9 +99,11 @@ def test_create_normalizes_new_evidence_fields(data_dir):
             "employment_country_stated": "  Berlin,   Germany ",
             "role_type_stated": " Contract ",
             "eor_stated": "Yes",
+            "location_stated": "  Karlsruhe,   Baden-Württemberg ",
         }
     )
     assert created.salary_stated == "80k"
+    assert created.location_stated == "karlsruhe, baden-württemberg"
     assert created.employment_country_stated == "berlin, germany"
     assert created.role_type_stated == "contract"
     assert created.eor_stated == "yes"
@@ -111,6 +113,7 @@ def test_create_normalizes_new_evidence_fields(data_dir):
     assert reloaded[0].employment_country_stated == "berlin, germany"
     assert reloaded[0].role_type_stated == "contract"
     assert reloaded[0].eor_stated == "yes"
+    assert reloaded[0].location_stated == "karlsruhe, baden-württemberg"
 
 
 def test_create_leaves_empty_evidence_fields_untouched(data_dir):
@@ -119,6 +122,15 @@ def test_create_leaves_empty_evidence_fields_untouched(data_dir):
     assert created.employment_country_stated == ""
     assert created.role_type_stated == ""
     assert created.eor_stated == ""
+    assert created.location_stated == ""
+
+
+def test_old_record_without_location_stated_loads_empty(data_dir):
+    screenings_path().write_text(
+        json.dumps([{"id": "old1", "company": "Acme", "verdict": "passed"}]),
+        encoding="utf-8",
+    )
+    assert load_all()[0].location_stated == ""
 
 
 def test_create_maps_unstated_evidence_text_to_empty(data_dir):
@@ -129,9 +141,11 @@ def test_create_maps_unstated_evidence_text_to_empty(data_dir):
             "salary_stated": "Not Stated",
             "employment_country_stated": "unstated",
             "role_type_stated": "n/a",
+            "location_stated": "not stated",
         }
     )
     assert created.salary_stated == ""
+    assert created.location_stated == ""
     assert created.employment_country_stated == ""
     assert created.role_type_stated == ""
 

@@ -12,7 +12,12 @@ from __future__ import annotations
 
 import re
 
-from truthcv.domain.agentconfig.workmode import WORK_MODES, canonical_text
+from truthcv.domain.agentconfig.workmode import (
+    REMOTE,
+    WORK_MODES,
+    LocationRule,
+    canonical_text,
+)
 
 # The posting's own stated remote arrangement. "" means the field was not
 # supplied at all; "unstated" means the agent read the posting and it simply
@@ -24,13 +29,14 @@ _NO_LANGUAGE_VALUES = frozenset(
     {"", "none", "unstated", "not stated", "n/a", "any"}
 )
 
-# Profile remote-model values that only accept a posting arrangement drawn
-# from a limited set; any value not a key here (including None/"") accepts
-# any arrangement.
-_COMPATIBLE_ARRANGEMENTS = {
-    "remote": frozenset({"remote", "unstated", ""}),
-    "hybrid": frozenset({"remote", "hybrid", "unstated", ""}),
-}
+# Failing criteria the location-rule check can report. REMOTE_MODEL_CRITERION:
+# no rule allows the posting's work mode. LOCATION_CRITERION: the posting is
+# outside every area allowing its mode. LOCATION_UNSTATED_CRITERION: a
+# hybrid/on-site posting states no location, so ``holds_for_review`` routes
+# it to the operator instead of rejecting it.
+REMOTE_MODEL_CRITERION = "remote_model"
+LOCATION_CRITERION = "location"
+LOCATION_UNSTATED_CRITERION = "location_unstated"
 
 # The posting's own stated EOR/PEO requirement. "" means not supplied;
 # "unstated" means the agent looked and the posting did not say.
@@ -82,23 +88,81 @@ def validate_language_requirement(value: str) -> str:
     return cleaned
 
 
-def remote_compatible(profile_remote_model: str | None, arrangement: str) -> bool:
-    """Whether a posting's stated ``arrangement`` fits ``profile_remote_model``.
+def _normalise_area(area: str) -> str:
+    """Collapse whitespace and casefold an area name for substring matching."""
+    return " ".join(area.split()).casefold()
 
-    A profile of 'remote' accepts only a posting stated (or known to be)
-    remote/unstated/"". A profile of 'hybrid' additionally accepts hybrid.
-    'on_site', any other value, and an empty/None profile accept any
-    arrangement — there is nothing to conflict with. The profile value is a
-    plain free-text field (the Agents page's TextField), so it is normalised
-    the same way the posting's own arrangement is before the lookup: "Remote"
-    or " remote " must match 'remote', not fall through to "accepts anything".
+
+def _in_area(rules: list[LocationRule], location_stated: str) -> bool:
+    """Whether some area of ``rules``, casefolded, is a substring of the location."""
+    areas = (_normalise_area(area) for rule in rules for area in rule.areas)
+    return any(area and area in location_stated for area in areas)
+
+
+def check_location_rules(
+    rules: list[LocationRule], arrangement: str, location_stated: str
+) -> str:
+    """Check a posting's work mode and stated location against a profile's rules.
+
+    Returns "" when compatible, else the failing criterion. No rules, or an
+    arrangement that is ""/"unstated", passes. A remote posting passes iff a
+    rule allows remote; its location text is not checked. A hybrid/on-site
+    posting needs a rule allowing that mode (else ``REMOTE_MODEL_CRITERION``);
+    one with no areas passes anywhere. Otherwise an unstated location gives
+    ``LOCATION_UNSTATED_CRITERION`` (held for review) and a location matching
+    no area by casefolded substring gives ``LOCATION_CRITERION``.
     """
-    if not profile_remote_model:
-        return True
-    allowed = _COMPATIBLE_ARRANGEMENTS.get(canonical_text(profile_remote_model))
-    if allowed is None:
-        return True
-    return arrangement in allowed
+    mode = canonical_text(arrangement)
+    if not rules or mode not in WORK_MODES:
+        return ""
+    allowing = [rule for rule in rules if mode in rule.work_modes]
+    if not allowing:
+        return REMOTE_MODEL_CRITERION
+    if mode == REMOTE or any(not rule.areas for rule in allowing):
+        return ""
+    stated = validate_stated_text(location_stated)
+    if not stated:
+        return LOCATION_UNSTATED_CRITERION
+    return "" if _in_area(allowing, stated) else LOCATION_CRITERION
+
+
+def _describe_rules(rules: list[LocationRule]) -> str:
+    """One-line human summary of location rules, e.g. "hybrid in Karlsruhe"."""
+    return "; ".join(
+        f"{', '.join(rule.work_modes)} in {', '.join(rule.areas) or 'anywhere'}"
+        for rule in rules
+    )
+
+
+def _location_reason(
+    criterion: str, rules: list[LocationRule], arrangement: str, location_stated: str
+) -> str:
+    """The human-readable reason for a ``check_location_rules`` failure."""
+    allowed = _describe_rules(rules)
+    if criterion == REMOTE_MODEL_CRITERION:
+        return (
+            f"Profile location rules allow {allowed} but the posting states "
+            f"remote arrangement {arrangement!r}."
+        )
+    if criterion == LOCATION_UNSTATED_CRITERION:
+        return (
+            f"Profile location rules allow {allowed} but the {arrangement} "
+            "posting states no location."
+        )
+    return (
+        f"Profile location rules allow {allowed} but the {arrangement} posting "
+        f"states location {location_stated!r}."
+    )
+
+
+def location_failure(
+    rules: list[LocationRule], arrangement: str, location_stated: str
+) -> tuple[str, str]:
+    """``check_location_rules`` as a ``(failing_criterion, reason)`` pair; ("", "") passes."""
+    criterion = check_location_rules(rules, arrangement, location_stated)
+    if not criterion:
+        return ("", "")
+    return (criterion, _location_reason(criterion, rules, arrangement, location_stated))
 
 
 # Splits a free-text ``working_language`` value into its individual
@@ -146,26 +210,25 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
 
 
 def evaluate(
-    profile_remote_model: str | None,
+    location_rules: list[LocationRule],
     working_language: str | None,
     arrangement: str,
     requirement: str,
+    location_stated: str = "",
 ) -> tuple[str, str]:
     """Check a posting's stated criteria against a profile; return the verdict evidence.
 
     Returns ``("", "")`` when the posting is compatible with the profile on
     both criteria. Otherwise returns ``(failing_criterion, reason)`` where
-    ``failing_criterion`` is ``"remote_model"`` or ``"working_language"`` and
-    ``reason`` is a one-line, human-readable explanation naming both the
-    profile's value and the posting's stated evidence. Remote is checked
-    before language, so a posting failing both reports the remote mismatch.
+    ``failing_criterion`` is one of the ``check_location_rules`` criteria or
+    ``"working_language"`` and ``reason`` is a one-line, human-readable
+    explanation naming both the profile's value and the posting's stated
+    evidence. Location rules are checked before language, so a posting
+    failing both reports the location-rule failure.
     """
-    if not remote_compatible(profile_remote_model, arrangement):
-        return (
-            "remote_model",
-            f"Profile requires {profile_remote_model!r} but the posting states "
-            f"remote arrangement {arrangement!r}.",
-        )
+    failure = location_failure(location_rules, arrangement, location_stated)
+    if failure[0]:
+        return failure
     if not language_compatible(working_language, requirement):
         return (
             "working_language",
@@ -178,26 +241,29 @@ def evaluate(
 def holds_for_review(
     verdict: str, failing_criterion: str, remote_arrangement: str
 ) -> bool:
-    """Whether a remote-model rejection should be held for the operator instead.
+    """Whether a rejection should be held for the operator instead.
 
-    True only when the verdict is 'rejected', the posting's remote arrangement
-    (validated/normalised) is 'unstated', and the failing criterion
-    (casefolded, spaces/hyphens -> '_') is 'remote_model' or contains
-    'remote'. A rejection resting on a posting that never stated its remote
-    arrangement is not a real contradiction, so the operator decides.
+    True only when the verdict is 'rejected' and either the failing criterion
+    (casefolded, spaces/hyphens -> '_') is ``LOCATION_UNSTATED_CRITERION`` — a
+    hybrid/on-site posting that states no location — or the posting's remote
+    arrangement (validated/normalised) is 'unstated' and the criterion is
+    'remote_model' or contains 'remote'. A rejection resting on evidence the
+    posting never stated is not a real contradiction, so the operator decides.
     """
     if verdict != "rejected":
         return False
+    criterion = re.sub(
+        r"[\s-]+", "_", (failing_criterion or "").strip().casefold()
+    )
+    if criterion == LOCATION_UNSTATED_CRITERION:
+        return True
     try:
         arrangement = validate_remote_arrangement(remote_arrangement)
     except ValueError:
         return False
     if arrangement != "unstated":
         return False
-    criterion = re.sub(
-        r"[\s-]+", "_", (failing_criterion or "").strip().casefold()
-    )
-    return criterion == "remote_model" or "remote" in criterion
+    return criterion == REMOTE_MODEL_CRITERION or "remote" in criterion
 
 
 def validate_eor_stated(value: str) -> str:
@@ -318,19 +384,8 @@ def eor_compatible(eor_allowed: bool | None, eor_stated: str) -> bool:
     return not (eor_allowed is False and eor_stated == "yes")
 
 
-def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
-    """Check a posting's evidence against all six of a profile's hard requirements.
-
-    Runs remote arrangement, working language, salary_floor,
-    employment_country, rejected_role_types, and eor_allowed in that fixed
-    order and returns on the first failure as ``(failing_criterion, reason)``,
-    matching ``evaluate``'s contract; ``("", "")`` means the posting is
-    compatible with every requirement the profile actually states. ``evidence``
-    holds the screening's own evidence fields: remote_arrangement,
-    language_requirement, salary_stated, employment_country_stated,
-    role_type_stated, eor_stated.
-    """
-    remote = evidence.get("remote_arrangement", "")
+def _requirement_checks(profile, evidence: dict) -> tuple:
+    """The five non-location hard-requirement checks as (criterion, compatible, reason)."""
     language = evidence.get("language_requirement", "")
     salary = evidence.get("salary_stated", "")
     country = evidence.get("employment_country_stated", "")
@@ -338,11 +393,7 @@ def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
     # The one evidence value not funnelled through validate_stated_text:
     # normalise casing here so a caller-supplied "Yes" behaves like "yes".
     eor = (evidence.get("eor_stated") or "").strip().casefold()
-
-    checks = (
-        ("remote_model", remote_compatible(profile.remote_model, remote),
-         f"Profile requires {profile.remote_model!r} but the posting states "
-         f"remote arrangement {remote!r}."),
+    return (
         ("working_language", language_compatible(profile.working_language, language),
          f"Profile working language is {profile.working_language!r} but the "
          f"posting explicitly requires {language!r}."),
@@ -359,7 +410,29 @@ def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
          f"Profile requires eor_allowed={profile.eor_allowed!r} but the "
          f"posting states EOR {eor!r}."),
     )
-    for criterion, compatible, reason in checks:
+
+
+def evaluate_hard_requirements(profile, evidence: dict) -> tuple[str, str]:
+    """Check a posting's evidence against all of a profile's hard requirements.
+
+    Runs the location rules (work mode and stated location, see
+    ``check_location_rules``), then working language, salary_floor,
+    employment_country, rejected_role_types, and eor_allowed in that fixed
+    order and returns on the first failure as ``(failing_criterion, reason)``,
+    matching ``evaluate``'s contract; ``("", "")`` means the posting is
+    compatible with every requirement the profile actually states. ``evidence``
+    holds the screening's own evidence fields: remote_arrangement,
+    location_stated, language_requirement, salary_stated,
+    employment_country_stated, role_type_stated, eor_stated.
+    """
+    failure = location_failure(
+        profile.location_rules,
+        evidence.get("remote_arrangement", ""),
+        evidence.get("location_stated", ""),
+    )
+    if failure[0]:
+        return failure
+    for criterion, compatible, reason in _requirement_checks(profile, evidence):
         if not compatible:
             return (criterion, reason)
     return ("", "")

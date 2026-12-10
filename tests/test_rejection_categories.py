@@ -47,5 +47,19 @@ def test_examples(raw, expected):
     assert norm(raw) == expected
 
 
+def test_location_is_its_own_category():
+    assert "location" in REJECTION_CATEGORIES
+    assert norm("location") == "location"
+    assert norm("Location") == "location"
+
+
+@pytest.mark.parametrize("raw", [
+    "Location: Munich", "wrong location", "Employment country: Germany",
+    "relocation required",
+])
+def test_old_free_text_location_mapping_unchanged(raw):
+    assert norm(raw) == "employment_country"
+
+
 def test_company_blocked_is_canonical():
     assert norm("company_blocked") == "company_blocked"
