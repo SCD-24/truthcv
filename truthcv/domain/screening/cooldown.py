@@ -64,6 +64,14 @@ def same_role_cooldown_days() -> int:
     return days if days is not None else _window_from_env()
 
 
+def same_role_cooldown_expiry() -> str:
+    """ISO expiry for a same-role cooldown starting now; "" when the window is 0 days."""
+    days = same_role_cooldown_days()
+    if days <= 0:
+        return ""
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+
+
 def application_cooldown_days() -> int:
     """Cooldown days for a company-only match (same-company window).
 

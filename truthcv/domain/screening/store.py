@@ -528,6 +528,26 @@ def _approval_guard(approval: str):
     return guard
 
 
+def _approval_applier(approval: str):
+    """Build the `_mutate` apply step for a new approval state.
+
+    An operator rejection stamps a same-role cooldown, so the same job does not
+    re-enter the approval queue under a different link; moving back to pending
+    (un-reject) clears it.
+    """
+    # Deferred: cooldown imports this module at load time.
+    from .cooldown import same_role_cooldown_expiry
+
+    def apply(screening: Screening) -> None:
+        screening.approval = approval
+        if approval == "rejected":
+            screening.cooldown_expires = same_role_cooldown_expiry()
+        elif approval == "pending":
+            screening.cooldown_expires = ""
+
+    return apply
+
+
 def set_approval(screening_id: str, approval: str) -> Screening | None:
     """Set a screening's approval state — the operator's decision, never the agent's.
 
@@ -539,7 +559,7 @@ def set_approval(screening_id: str, approval: str) -> Screening | None:
         raise ValueError(f"Unknown approval state '{approval}'.")
     return _mutate(
         screening_id,
-        lambda s: setattr(s, "approval", approval),
+        _approval_applier(approval),
         guard=_approval_guard(approval),
     )
 
