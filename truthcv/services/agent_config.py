@@ -113,16 +113,19 @@ def _sweep_blocked_from_queue(cfg: agent_config_store.AgentConfig) -> None:
         screening_store.set_approval(s.id, "rejected")
 
 
-def load_enabled_profile(profile_name: str):
-    """Return the named ENABLED JobProfile, or raise ``ValueError`` naming the enabled ones.
+def load_enabled_profile_and_shared(profile_name: str) -> tuple:
+    """Return the named ENABLED JobProfile and the config's shared criteria.
 
-    Evaluating hard requirements against a profile nobody is currently
-    searching under would be meaningless, so a disabled or unknown name is
-    refused rather than silently matched.
+    Both come from one config load, so the profile and the location rules and
+    role types it is judged against can never be read from different saves. A
+    disabled or unknown name raises ``ValueError`` naming the enabled ones:
+    evaluating hard requirements against a profile nobody is currently
+    searching under would be meaningless, so it is refused rather than
+    silently matched.
 
-    Public because the screening gate (truthcv/services/screenings.py) and the agent
-    tools both need the same lookup; one definition keeps the match rule and
-    the refusal text from drifting apart.
+    Public because the screening gate (truthcv/services/screenings.py) needs
+    this lookup; one definition keeps the match rule and the refusal text from
+    drifting apart.
     """
     cfg = agent_config_store.load()
     enabled = [p for p in cfg.profiles if p.enabled]
@@ -133,7 +136,7 @@ def load_enabled_profile(profile_name: str):
         raise ValueError(
             f"Unknown or disabled profile {profile_name!r}. Enabled profiles: {names}."
         )
-    return profile
+    return profile, cfg.shared_criteria
 
 
 def recommend_salary(profile_name: str, proposed: int | None = None) -> dict:
@@ -298,7 +301,8 @@ def fetch_feed_postings(cfg: agent_config_store.AgentConfig, company_boards: lis
     def _run_remote_rocketship() -> None:
         if any(boards.api_source_key(source) == remoterocketship.SOURCE for source in resolved_sources):
             results["rr"] = remoterocketship.fetch_postings(
-                cfg.profiles, remoterocketship.api_key(), cfg.max_posting_age_days, deadline=deadline
+                cfg.profiles, remoterocketship.api_key(), cfg.max_posting_age_days,
+                deadline=deadline, shared=cfg.shared_criteria,
             )
         else:
             results["rr"] = remoterocketship.FeedResult()
@@ -306,7 +310,7 @@ def fetch_feed_postings(cfg: agent_config_store.AgentConfig, company_boards: lis
     def _run_arbeitnow() -> None:
         if any(boards.api_source_key(source) == arbeitnow.SOURCE for source in resolved_sources):
             results["arbeitnow"] = arbeitnow.fetch_postings(
-                cfg.profiles, cfg.max_posting_age_days, deadline=deadline
+                cfg.profiles, cfg.max_posting_age_days, deadline=deadline, shared=cfg.shared_criteria
             )
         else:
             results["arbeitnow"] = arbeitnow.FeedResult()
@@ -379,10 +383,14 @@ def build_agent_config(include_feed: bool) -> dict:
     # operator-disabled board is excluded from the dorks rather than
     # defaulting to "dork"/enabled the way a bare source string would.
     searched = cfg.searched_boards()
-    data["search_queries"] = compose_queries(cfg.profiles, cfg.dork_recency, searched)
+    data["search_queries"] = compose_queries(
+        cfg.profiles, cfg.dork_recency, searched, shared=cfg.shared_criteria
+    )
 
     # One entry per direct-mode board, for the agent to search on-site.
-    data["direct_boards"] = compose_direct_boards(cfg.profiles, searched)
+    data["direct_boards"] = compose_direct_boards(
+        cfg.profiles, searched, shared=cfg.shared_criteria
+    )
 
     # Postings from API-backed boards, on request only. fetch_postings never
     # raises, so a Remote Rocketship outage degrades this response to the

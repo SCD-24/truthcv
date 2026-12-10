@@ -43,16 +43,17 @@ def _enable_profile(
     """Save an agent config with one ENABLED JobProfile carrying hard requirements.
 
     Mirrors ``tests/test_agent_mcp.py``'s own ``_enable_profile`` helper, kept
-    local to this file to avoid coupling the two test modules.
+    local to this file to avoid coupling the two test modules. Rejected role
+    types are shared criteria, so they are set on the config, not the profile.
     """
     cfg = config_store.load()
+    cfg.rejected_role_types = rejected_role_types or []
     cfg.profiles = [
         config_store.JobProfile(
             name=name,
             enabled=True,
             salary_floor=salary_floor,
             employment_country=employment_country,
-            rejected_role_types=rejected_role_types or [],
             eor_allowed=eor_allowed,
         )
     ]
@@ -209,7 +210,7 @@ def test_jev_enabled_downgrades_verdict_with_jev_prefixed_reason(data_dir, monke
     monkeypatch.setattr(
         jev,
         "evaluate_hard_requirements",
-        lambda profile, posting_text: [("remote_model", "Jev flagged this posting.")],
+        lambda profile, posting_text, shared=None: [("remote_model", "Jev flagged this posting.")],
     )
     s = tools_ledger.record_screening(
         url="https://jobs.example.com/postings/jev-flagged",
@@ -232,7 +233,7 @@ def test_jev_raising_leaves_deterministic_verdict_standing(data_dir, monkeypatch
     _enable_profile()
     monkeypatch.setattr(jev, "enabled", lambda: True)
 
-    def _boom(profile, posting_text):
+    def _boom(profile, posting_text, shared=None):
         raise RuntimeError("Jev transport exploded")
 
     monkeypatch.setattr(jev, "evaluate_hard_requirements", _boom)
@@ -249,14 +250,16 @@ def test_jev_raising_leaves_deterministic_verdict_standing(data_dir, monkeypatch
     assert s["failing_criterion"] == ""
 
 
-def _enable_area_profile() -> None:
-    """Save one enabled profile allowing hybrid work in Karlsruhe only."""
+def _enable_area_profile(profile_rules: list[LocationRule] | None = None) -> None:
+    """Save one enabled profile and shared rules allowing hybrid work in Karlsruhe only.
+
+    ``profile_rules`` seeds the profile's own copy, which screening must ignore.
+    """
     cfg = config_store.load()
+    cfg.location_rules = [LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])]
     cfg.profiles = [
         config_store.JobProfile(
-            name="default",
-            enabled=True,
-            location_rules=[LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])],
+            name="default", enabled=True, location_rules=profile_rules or []
         )
     ]
     config_store.save(cfg)
@@ -302,3 +305,10 @@ def test_hybrid_in_listed_area_queues(data_dir):
     assert s.verdict == "passed"
     assert s.failing_criterion == ""
     assert s.approval == "pending"
+
+
+def test_profile_own_location_rules_are_ignored_for_screening(data_dir):
+    _enable_area_profile([LocationRule(areas=["Munich"], work_modes=["hybrid"])])
+    s, _ = _record_hybrid("hybrid-own-rules", "Munich, Germany")
+    assert s.verdict == "rejected"
+    assert s.failing_criterion == "location"
