@@ -19,8 +19,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from truthcv.domain.agentconfig.store import JobProfile
+from truthcv.domain.agentconfig.workmode import HYBRID, ON_SITE, REMOTE, LocationRule
 from truthcv.domain.jobfeeds import FeedPosting, FeedResult
-from truthcv.domain.jobfeeds.remoterocketship import _DEFAULT_REMOTE_FLAGS, _REMOTE_MODEL_FLAGS
 
 __all__ = ["FeedPosting", "FeedResult"]
 
@@ -45,13 +45,9 @@ MAX_PAGES = 5
 # remoterocketship.MAX_POSTINGS so neither feed can crowd the prompt out.
 MAX_POSTINGS = 60
 
-# Remote-model strings the Agents page writes into a profile, reconciled
-# against this board's single ``remote`` boolean via remoterocketship's
-# _REMOTE_MODEL_FLAGS/_DEFAULT_REMOTE_FLAGS. Arbeitnow has no ``hybrid``
-# signal of its own, so a remote posting (remote==True) is kept whenever
-# showRemoteJobs is set and an onsite posting (remote==False) is kept
-# whenever showOnsiteJobs is set — in practice "hybrid" and unset/unknown
-# values both resolve to remote-only, and "onsite"/"on-site" to onsite-only.
+# A profile's location rules are matched against this board's single
+# ``remote`` boolean and free-text ``location``. Arbeitnow has no ``hybrid``
+# signal of its own, so any non-remote posting is treated as hybrid or on-site.
 
 
 def _within_age(created_at: object, max_posting_age_days: int | None, now: datetime) -> bool:
@@ -85,23 +81,25 @@ def _matches_keywords(job: dict, keywords: list[str]) -> bool:
     return False
 
 
-def _matches_remote_model(job: dict, remote_model: str) -> bool:
-    """Whether a posting's remote flag satisfies a profile's remote_model."""
-    remote = bool(job.get("remote"))
-    flags = _REMOTE_MODEL_FLAGS.get((remote_model or "").strip().casefold(), _DEFAULT_REMOTE_FLAGS)
-    return flags["showRemoteJobs"] if remote else flags["showOnsiteJobs"]
+def _rule_matches(job: dict, rule: LocationRule) -> bool:
+    """Whether one location rule admits a posting.
 
-
-def _matches_locations(job: dict, locations: list[str]) -> bool:
-    """Whether a posting satisfies a profile's location list: a substring
-    match on the posting's location, OR a remote posting (which has no fixed
-    location to match against)."""
-    if not locations:
-        return True
+    A remote posting needs the rule to allow remote (no fixed location to
+    check). A non-remote posting needs hybrid or on_site allowed AND the
+    rule's areas empty (anywhere) or one a casefold substring of the location.
+    """
     if bool(job.get("remote")):
-        return True
+        return REMOTE in rule.work_modes
+    if HYBRID not in rule.work_modes and ON_SITE not in rule.work_modes:
+        return False
     location = str(job.get("location") or "").casefold()
-    return any(loc.strip().casefold() in location for loc in locations if loc.strip())
+    return not rule.areas or any(area.strip().casefold() in location for area in rule.areas)
+
+
+def _matches_rules(job: dict, rules: list[LocationRule]) -> bool:
+    """Whether a posting satisfies a profile's rules: no rules means no filter,
+    otherwise SOME rule must admit it."""
+    return not rules or any(_rule_matches(job, rule) for rule in rules)
 
 
 def _matches_rejected_role_types(job: dict, rejected_role_types: list[str]) -> bool:
@@ -115,9 +113,7 @@ def _profile_matches(job: dict, profile: JobProfile) -> bool:
     keywords = [k.strip() for k in profile.keywords if k.strip()]
     if not _matches_keywords(job, keywords):
         return False
-    if not _matches_locations(job, [loc for loc in profile.locations if loc.strip()]):
-        return False
-    if not _matches_remote_model(job, profile.remote_model):
+    if not _matches_rules(job, profile.location_rules):
         return False
     if _matches_rejected_role_types(job, profile.rejected_role_types):
         return False
