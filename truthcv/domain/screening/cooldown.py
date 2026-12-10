@@ -140,6 +140,22 @@ def _parse(ts: str) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _derived_rejection_expiry(s) -> datetime | None:
+    """Expiry derived for an operator rejection recorded without a usable one.
+
+    Rejections made before ``cooldown_expires`` was stamped have approval
+    'rejected' and no (or an unparsable) expiry; they count as updated_at plus
+    the same-role window. None for any other record or when that window is 0.
+    """
+    if s.approval != "rejected":
+        return None
+    days = same_role_cooldown_days()
+    updated = _parse(s.updated_at)
+    if days <= 0 or not updated:
+        return None
+    return updated + timedelta(days=days)
+
+
 def _screening_expiries(company: str, role: str | None) -> list[tuple[datetime, str]]:
     """(expiry, window) pairs from screening records' own ``cooldown_expires``.
 
@@ -151,7 +167,7 @@ def _screening_expiries(company: str, role: str | None) -> list[tuple[datetime, 
     expiries = []
     for s in load_screenings():
         if _matches(company, role, s.company, s.role):
-            dt = _parse(s.cooldown_expires)
+            dt = _parse(s.cooldown_expires) or _derived_rejection_expiry(s)
             if dt:
                 window = "same_role" if role else "same_company"
                 expiries.append((dt, window))

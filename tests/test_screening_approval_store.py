@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -216,3 +216,63 @@ def test_operator_rejection_of_plain_role_covers_marked_listing(monkeypatch):
     _same_role_days(monkeypatch, 30)
     _rejected_by_operator("Contoso", "Data Engineer")
     assert cooldown_module.cooldown("Contoso", "Data Engineer (m/w/d)").in_cooldown
+
+
+def _legacy_rejection(company: str, role: str, days_ago: int, by: str = "operator"):
+    """A rejection as stored before cooldown_expires was stamped: expiry blank."""
+    rec = store.create({"company": company, "role": role, "verdict": "deferred"})
+    if by == "operator":
+        store.set_approval(rec.id, "rejected")
+    records = store.load_all()
+    for r in records:
+        r.cooldown_expires = ""
+        r.updated_at = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+    store._write_all(records)
+    return rec
+
+
+def test_legacy_operator_rejection_is_in_cooldown_for_its_role_only(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _legacy_rejection("Contoso", "Staff Engineer", days_ago=1)
+    status = cooldown_module.cooldown("Contoso", "Staff Engineer")
+    assert status.in_cooldown
+    assert status.window == "same_role"
+    assert not cooldown_module.cooldown("Contoso", "Designer").in_cooldown
+
+
+def test_legacy_operator_rejection_older_than_window_is_not_in_cooldown(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _legacy_rejection("Contoso", "Staff Engineer", days_ago=31)
+    assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
+
+
+def test_legacy_operator_rejection_with_zero_day_window_gives_none(monkeypatch):
+    _same_role_days(monkeypatch, 0)
+    _legacy_rejection("Contoso", "Staff Engineer", days_ago=1)
+    assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
+
+
+def test_agent_rejection_without_expiry_gives_none(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    _legacy_rejection("Contoso", "Staff Engineer", days_ago=1, by="agent")
+    assert not cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
+
+
+def test_stamped_operator_rejection_keeps_its_own_expiry(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    rejected = _rejected_by_operator("Contoso", "Staff Engineer")
+    records = store.load_all()
+    records[0].updated_at = (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()
+    store._write_all(records)
+    status = cooldown_module.cooldown("Contoso", "Staff Engineer")
+    assert status.in_cooldown
+    assert status.expires == datetime.fromisoformat(rejected.cooldown_expires).isoformat()
+
+
+def test_clear_rejected_keeps_updated_at_and_derived_cooldown(monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    rec = _legacy_rejection("Contoso", "Staff Engineer", days_ago=29)
+    before = store.get(rec.id).updated_at
+    assert store.clear_rejected() == 1
+    assert store.get(rec.id).updated_at == before
+    assert cooldown_module.cooldown("Contoso", "Staff Engineer").in_cooldown
