@@ -35,6 +35,7 @@ import type {
   SaveDocumentResult,
   ScreeningRecord,
   RejectedScreeningPage,
+  ClearRejectedResult,
   ScreeningLedgerPage,
   CoverLetterDraft,
   CooldownStatus,
@@ -606,6 +607,16 @@ export function listRejectedPage(opts: {
   if (opts.category) params.set("category", opts.category);
   const qs = params.toString();
   return request<RejectedScreeningPage>(`/api/screenings/rejected${qs ? `?${qs}` : ""}`);
+}
+
+/** Clear rejected screenings — one category when given, all when omitted.
+ * Returns how many were cleared. */
+export function clearRejected(category?: string): Promise<ClearRejectedResult> {
+  return request<ClearRejectedResult>("/api/screenings/rejected/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(category ? { category } : {}),
+  });
 }
 
 /** Record the operator's decision on one screening. */

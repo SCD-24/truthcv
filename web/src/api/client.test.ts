@@ -6,12 +6,24 @@
  * the same way approvals.client.test.ts stubs it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateScreeningLetter, GuardrailBlockedError } from "./client";
+import { clearRejected, generateScreeningLetter, GuardrailBlockedError } from "./client";
 
 function stubFetchError(status: number, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: false,
     status,
+    headers: { get: () => "application/json" },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function stubFetchOk(body: unknown) {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
     headers: { get: () => "application/json" },
     json: async () => body,
     text: async () => JSON.stringify(body),
@@ -41,5 +53,23 @@ describe("generateScreeningLetter — guardrail block detection", () => {
     const err = await generateScreeningLetter("s1").catch((e) => e);
     expect(err).not.toBeInstanceOf(GuardrailBlockedError);
     expect(err.message).toContain("Something went wrong");
+  });
+});
+
+describe("clearRejected", () => {
+  it("posts the category in the body and returns the cleared count", async () => {
+    const fetchMock = stubFetchOk({ cleared: 3 });
+    await expect(clearRejected("agent")).resolves.toEqual({ cleared: 3 });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/screenings/rejected/clear");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ category: "agent" });
+  });
+
+  it("omits the category from the body when clearing everything", async () => {
+    const fetchMock = stubFetchOk({ cleared: 7 });
+    await expect(clearRejected()).resolves.toEqual({ cleared: 7 });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({});
   });
 });
