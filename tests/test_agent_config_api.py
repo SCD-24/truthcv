@@ -224,22 +224,24 @@ def test_direct_boards_contains_only_direct_mode_boards(client, data_dir):
     assert "custom-direct.example.com" not in dork_sources
 
 
-def test_direct_boards_profile_entry_carries_remote_model_on_the_wire(client, data_dir):
-    """Regression: DirectBoardProfileModel used to drop remote_model, so
-    compose_direct_boards's value never reached GET /api/agent/config."""
+def test_direct_boards_profile_entry_carries_locations_on_the_wire(client, data_dir):
+    """Regression: DirectBoardProfileModel must carry locations to GET /api/agent/config.
+    compose_direct_boards no longer emits remote_model, so remoteModel is null."""
     client.put(
         "/api/agent/config",
         json={
             "jobBoards": [{"source": "custom-direct.example.com", "mode": "direct"}],
             "profiles": [
-                {"name": "p", "enabled": True, "keywords": ["backend"], "remoteModel": "remote"}
+                {"name": "p", "enabled": True, "keywords": ["backend"], "locations": ["Berlin", "Remote"]}
             ],
         },
     )
     got = client.get("/api/agent/config").json()
     board = next(b for b in got["directBoards"] if b["url"] == "custom-direct.example.com")
     profile_entry = next(p for p in board["profiles"] if p["profile"] == "p")
-    assert profile_entry["remoteModel"] == "remote"
+    assert profile_entry["locations"] == ["Berlin", "Remote"]
+    # The api plan tightens this to the key being absent.
+    assert not profile_entry.get("remoteModel")
 
 
 def test_direct_boards_profile_entry_carries_title_keywords_on_the_wire(client, data_dir):
@@ -1200,3 +1202,55 @@ class TestDorkRecency:
         client.put("/api/agent/config", json={"maxPostingAgeDays": 21})
         client.put("/api/agent/config", json={"targetCompanies": ["Acme"]})
         assert client.get("/api/agent/config").json()["maxPostingAgeDays"] == 21
+
+
+def _stored_profile() -> dict:
+    """The single stored profile, as the config's own dict."""
+    from truthcv.domain.agentconfig import store
+
+    return store.load().to_dict()["profiles"][0]
+
+
+def test_service_put_round_trips_location_rules(data_dir):
+    """location_rules sent to the update workflow are stored and read back verbatim."""
+    from truthcv.services.agent_config import update_agent_config
+
+    rules = [
+        {"areas": ["Berlin"], "work_modes": ["hybrid", "on_site"]},
+        {"areas": [], "work_modes": ["remote"]},
+    ]
+    update_agent_config({"profiles": [{"name": "p", "enabled": True, "keywords": ["x"], "location_rules": rules}]})
+    assert _stored_profile()["location_rules"] == rules
+
+
+def test_service_put_legacy_fields_migrate_to_one_rule(data_dir):
+    """A profile sent with only the flat locations/remote_model is stored as one rule."""
+    from truthcv.services.agent_config import update_agent_config
+
+    update_agent_config({
+        "profiles": [{"name": "p", "enabled": True, "keywords": ["x"], "locations": ["Berlin"], "remote_model": "hybrid"}]
+    })
+    assert _stored_profile()["location_rules"] == [{"areas": ["Berlin"], "work_modes": ["remote", "hybrid"]}]
+
+
+def test_run_coverage_expected_counts_follow_composed_per_rule_queries(data_dir):
+    """The run-coverage expectation equals the composed per-rule dork/direct counts."""
+    from truthcv.domain.agentconfig import store
+    from truthcv.domain.agentconfig.dorks import compose_direct_boards, compose_queries
+    from truthcv.services.agent_config import update_agent_config
+    from truthcv.services.runs import _expected_counts
+
+    rules = [
+        {"areas": ["Berlin"], "work_modes": ["hybrid"]},
+        {"areas": ["Lisbon"], "work_modes": ["on_site"]},
+    ]
+    update_agent_config({
+        "profiles": [{"name": "p", "enabled": True, "keywords": ["backend"], "location_rules": rules}],
+    })
+    cfg = store.load()
+    searched = cfg.searched_boards()
+    assert _expected_counts() == {
+        "direct": len(compose_direct_boards(cfg.profiles, searched)),
+        "dork": len(compose_queries(cfg.profiles, cfg.dork_recency, searched)),
+    }
+    assert _expected_counts()["dork"] > 0
