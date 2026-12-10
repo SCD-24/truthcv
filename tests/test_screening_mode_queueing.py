@@ -332,6 +332,16 @@ def test_applied_job_seen_under_new_url_is_rejected_for_cooldown(data_dir):
     _assert_cooldown_rejected(s)
 
 
+def test_rejected_job_relisted_with_gender_marker_is_rejected_for_cooldown(data_dir):
+    _set_mode("semi")
+    _enable_profile()
+    first, _ = _record_passed("original-link")
+    store.set_approval(first.id, "rejected")
+    s, created = _record_passed("marked-relisting", role="Data Engineer (m/f/d)")
+    assert created
+    _assert_cooldown_rejected(s)
+
+
 def test_operator_rejected_job_seen_under_new_url_is_rejected_for_cooldown(data_dir):
     _set_mode("semi")
     _enable_profile()

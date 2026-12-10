@@ -162,10 +162,8 @@ def clear_rejected(category: str = REJECTED_ALL) -> int:
         rows = _rejected_rows(screenings)
         if category != REJECTED_ALL:
             rows = [r for r in rows if _rejection_category(r.screening) == category]
-        now = _now()
         for row in rows:
             row.screening.rejection_cleared = True
-            row.screening.updated_at = now
         if rows:
             _write_all(screenings)
     return len(rows)
