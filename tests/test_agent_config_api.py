@@ -1320,13 +1320,13 @@ class TestMaxPostingAgeDays:
 def test_get_search_queries_carry_all_deduped_profiles(tmp_path, monkeypatch):
     """Two profiles composing the same dork URL both survive the GET response."""
     from truthcv.domain.agentconfig.dorks import compose_queries
-    from truthcv.domain.agentconfig.store import JobProfile
+    from truthcv.domain.agentconfig.store import JobProfile, SharedCriteria
 
     profiles = [
         JobProfile(name="a", keywords=["backend"], enabled=True),
         JobProfile(name="b", keywords=["backend"], enabled=True),
     ]
-    queries = compose_queries(profiles, "d", ["ashby"])
+    queries = compose_queries(profiles, "d", ["ashby"], shared=SharedCriteria())
     shared = [q for q in queries if q.get("profiles") == ["a", "b"]]
     assert shared, queries
     from truthcv.adapters.http.schemas import SearchQueryModel
@@ -1397,14 +1397,6 @@ def _stored() -> dict:
     return store.load().to_dict()
 
 
-_MIRRORED = ("location_rules", "locations", "remote_model", "accepted_role_types", "rejected_role_types")
-
-
-def _profile_fields(stored: dict) -> list[dict]:
-    """The stored profiles minus the copies of the shared keys they mirror."""
-    return [{k: v for k, v in p.items() if k not in _MIRRORED} for p in stored["profiles"]]
-
-
 def _seed_full_shared():
     """Store a profile plus a distinct value under each shared key."""
     _seed_shared(
@@ -1422,8 +1414,7 @@ def test_service_put_round_trips_location_rules(data_dir):
 
 
 def test_service_put_legacy_profile_fields_do_not_reach_shared_rules(data_dir):
-    """A profile sent with the flat locations/remote_model converts to its own
-    rule, never to the shared set."""
+    """A profile sent with the flat locations/remote_model never reaches the shared set."""
     _seed_shared(profiles=[{**_PROFILE, "locations": ["Berlin"], "remote_model": "hybrid"}])
     assert _stored()["location_rules"] == []
 
@@ -1443,7 +1434,7 @@ def test_service_partial_update_replaces_only_the_sent_shared_key(data_dir, key,
     for other in ("location_rules", "accepted_role_types", "rejected_role_types"):
         if other != key:
             assert after[other] == before[other]
-    assert _profile_fields(after) == _profile_fields(before)
+    assert after["profiles"] == before["profiles"]
 
 
 def test_service_profiles_only_update_leaves_shared_keys_unchanged(data_dir):
@@ -1473,7 +1464,7 @@ def test_service_profile_own_criteria_do_not_leak_into_shared(data_dir):
 
 
 def test_build_agent_config_composes_from_shared_for_profiles_with_empty_fields(data_dir):
-    """Queries and direct boards reflect the shared rules though the profile has none of its own."""
+    """Queries and direct boards reflect the shared rules for every profile."""
     from truthcv.services.agent_config import build_agent_config
 
     _seed_shared(
@@ -1482,7 +1473,7 @@ def test_build_agent_config_composes_from_shared_for_profiles_with_empty_fields(
         job_boards=[{"source": "custom-direct.example.com", "mode": "direct"}],
     )
     data = build_agent_config(include_feed=False)
-    assert data["profiles"][0]["location_rules"] == _OTHER_RULES
+    assert data["location_rules"] == _OTHER_RULES
     assert any("Lisbon" in unquote_plus(q["query"]) for q in data["search_queries"])
     entry = data["direct_boards"][0]["profiles"][0]
     assert entry["locations"] == ["Lisbon"]

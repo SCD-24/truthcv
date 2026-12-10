@@ -306,18 +306,19 @@ def _long_posting_text(role: str, company: str) -> str:
 
 
 def _enable_profile(
-    name: str = "default", remote_model=None, working_language=None, location_rules=None
+    name: str = "default", remote_only=False, working_language=None, location_rules=None
 ) -> None:
     """Save an agent config with one ENABLED JobProfile named ``name``.
 
     Used by every queueing test: record_screening now refuses to queue a
     verdict with no matching enabled profile, so tests exercising the
     queueing path must first give it one to check evidence against. The
-    location rules (given, or derived from ``remote_model``) are saved as the
-    config's shared criteria, which every profile is judged against.
+    location rules (given, or one remote-anywhere rule when ``remote_only``)
+    are saved as the config's shared criteria, which every profile is judged
+    against.
     """
     from truthcv.domain.agentconfig import store as agent_config_store
-    from truthcv.domain.agentconfig.workmode import legacy_rules
+    from truthcv.domain.agentconfig.workmode import LocationRule
 
     cfg = agent_config_store.load()
     cfg.profiles = [
@@ -325,7 +326,8 @@ def _enable_profile(
             name=name, enabled=True, working_language=working_language
         )
     ]
-    cfg.location_rules = location_rules or legacy_rules(None, remote_model)
+    remote_rules = [LocationRule(areas=[], work_modes=["remote"])] if remote_only else []
+    cfg.location_rules = location_rules or remote_rules
     agent_config_store.save(cfg)
 
 
@@ -782,7 +784,7 @@ def test_record_screening_downgrades_verdict_on_remote_model_contradiction(data_
     """A profile requiring 'remote' with a posting stated 'on_site' is
     downgraded to rejected with failing_criterion='remote_model', and never
     reaches the approval queue."""
-    _enable_profile(remote_model="remote")
+    _enable_profile(remote_only=True)
     s = tools_ledger.record_screening(
         url="https://jobs.example.com/postings/on-site-contradiction",
         role="Data Engineer",
@@ -902,7 +904,7 @@ def test_record_screening_downgrades_deferred_verdict_on_remote_model_contradict
     """A 'deferred' verdict — the verdict that DOES queue on its own, unlike
     'passed' under mode='full' — is still downgraded to rejected on a remote
     model contradiction, and never reaches the approval queue."""
-    _enable_profile(remote_model="remote")
+    _enable_profile(remote_only=True)
     s = tools_ledger.record_screening(
         url="https://jobs.example.com/postings/deferred-on-site-contradiction",
         role="Data Engineer",
@@ -938,7 +940,7 @@ def test_record_screening_downgrades_verdict_on_language_contradiction(data_dir)
 
 
 def test_record_screening_holds_unstated_remote_rejection_for_review(data_dir):
-    _enable_profile(remote_model="remote")
+    _enable_profile(remote_only=True)
     s = tools_ledger.record_screening(
         url="https://jobs.example.com/postings/unstated-remote-held",
         role="Data Engineer",

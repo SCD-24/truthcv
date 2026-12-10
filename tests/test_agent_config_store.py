@@ -140,7 +140,6 @@ def test_profiles_round_trip(data_dir):
             name="Senior Python",
             enabled=True,
             keywords=["Python", "FastAPI"],
-            locations=["Berlin", "Remote"],
             salary_floor=90000,
             salary_ask_min=100000,
             salary_ask_max=130000,
@@ -604,23 +603,23 @@ def test_board_for_url_empty_or_unparseable():
     assert board_for_url("not a url at all with spaces") == "unknown"
 
 
-# --- location_rules: model, legacy migration on load, stored shape ---------
+# --- location_rules: parsing and migration of a stored profile's copy -----
 
 ALL_MODES = ["remote", "hybrid", "on_site"]
 
 
-def _load_profile(data_dir, profile: dict) -> store.JobProfile:
-    """Write one raw profile dict to disk and load it back through the store."""
+def _load_with_profile(data_dir, profile: dict) -> store.AgentConfig:
+    """Write a config holding one raw profile dict and no global keys, then load it."""
     import json
 
     (data_dir / "agent_config.json").write_text(
         json.dumps({"profiles": [profile]}), encoding="utf-8"
     )
-    return store.load().profiles[0]
+    return store.load()
 
 
-def _rules(profile: store.JobProfile) -> list[dict]:
-    return [{"areas": r.areas, "work_modes": r.work_modes} for r in profile.location_rules]
+def _rules(cfg: store.AgentConfig) -> list[dict]:
+    return [{"areas": r.areas, "work_modes": r.work_modes} for r in cfg.location_rules]
 
 
 @pytest.mark.parametrize(
@@ -639,24 +638,28 @@ def test_legacy_profile_derives_one_rule(data_dir, remote_model, modes):
     raw = {"name": "p", "locations": ["Berlin"]}
     if remote_model is not None:
         raw["remote_model"] = remote_model
-    profile = _load_profile(data_dir, raw)
-    assert _rules(profile) == [{"areas": ["Berlin"], "work_modes": modes}]
+    cfg = _load_with_profile(data_dir, raw)
+    assert _rules(cfg) == [{"areas": ["Berlin"], "work_modes": modes}]
 
 
 def test_legacy_remote_model_without_locations_is_one_anywhere_rule(data_dir):
-    profile = _load_profile(data_dir, {"remote_model": "hybrid"})
-    assert _rules(profile) == [{"areas": [], "work_modes": ["remote", "hybrid"]}]
+    cfg = _load_with_profile(data_dir, {"remote_model": "hybrid"})
+    assert _rules(cfg) == [{"areas": [], "work_modes": ["remote", "hybrid"]}]
 
 
 def test_empty_legacy_derives_no_rule(data_dir):
-    profile = _load_profile(data_dir, {"name": "p", "locations": []})
-    assert profile.location_rules == []
-    assert profile.to_dict()["locations"] == []
-    assert profile.to_dict()["remote_model"] is None
+    import json
+
+    cfg = _load_with_profile(data_dir, {"name": "p", "locations": []})
+    assert cfg.location_rules == []
+    store.save(cfg)
+    stored = json.loads((data_dir / "agent_config.json").read_text(encoding="utf-8"))
+    assert stored["profiles"][0]["locations"] == []
+    assert stored["profiles"][0]["remote_model"] is None
 
 
 def test_bad_rules_are_parsed_leniently(data_dir):
-    profile = _load_profile(
+    cfg = _load_with_profile(
         data_dir,
         {
             "location_rules": [
@@ -668,19 +671,19 @@ def test_bad_rules_are_parsed_leniently(data_dir):
             ]
         },
     )
-    assert _rules(profile) == [
+    assert _rules(cfg) == [
         {"areas": ["Karlsruhe"], "work_modes": ["remote", "on_site"]},
         {"areas": [], "work_modes": ["hybrid"]},
     ]
 
 
 def test_non_list_location_rules_is_no_rules_not_legacy(data_dir):
-    profile = _load_profile(data_dir, {"location_rules": "x", "locations": ["Berlin"]})
-    assert profile.location_rules == []
+    cfg = _load_with_profile(data_dir, {"location_rules": "x", "locations": ["Berlin"]})
+    assert cfg.location_rules == []
 
 
 def test_new_key_wins_over_legacy(data_dir):
-    profile = _load_profile(
+    cfg = _load_with_profile(
         data_dir,
         {
             "location_rules": [{"areas": ["Germany"], "work_modes": ["remote"]}],
@@ -688,7 +691,15 @@ def test_new_key_wins_over_legacy(data_dir):
             "remote_model": "on_site",
         },
     )
-    assert _rules(profile) == [{"areas": ["Germany"], "work_modes": ["remote"]}]
+    assert _rules(cfg) == [{"areas": ["Germany"], "work_modes": ["remote"]}]
+
+
+def test_wrong_typed_profile_role_types_contribute_nothing():
+    cfg = store.AgentConfig.from_dict(
+        {"profiles": [{"accepted_role_types": "permanent", "rejected_role_types": [1]}]}
+    )
+    assert cfg.accepted_role_types == []
+    assert cfg.rejected_role_types == []
 
 
 def test_shared_rules_round_trip_and_stored_profile_copies(data_dir):
@@ -722,17 +733,6 @@ def test_shared_rules_round_trip_and_stored_profile_copies(data_dir):
     again = store.load()
     assert again.location_rules == rules
     assert again.shared_criteria == cfg.shared_criteria
-
-
-def test_constructor_legacy_kwargs_convert_and_rules_win():
-    legacy = store.JobProfile(locations=["Berlin"], remote_model="hybrid")
-    assert _rules(legacy) == [{"areas": ["Berlin"], "work_modes": ["remote", "hybrid"]}]
-    assert legacy.to_dict()["locations"] == ["Berlin"]
-    assert legacy.to_dict()["remote_model"] == "hybrid"
-    rule = store.LocationRule(areas=["X"], work_modes=["remote"])
-    both = store.JobProfile(location_rules=[rule], locations=["Berlin"], remote_model="hybrid")
-    assert both.location_rules == [rule]
-    assert both.to_dict()["remote_model"] == "remote"
 
 
 # --- Shared criteria: global keys, union migration on load -----------------

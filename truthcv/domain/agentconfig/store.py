@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import zoneinfo
 from collections.abc import Iterable
-from dataclasses import InitVar, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
@@ -35,7 +35,8 @@ from truthcv.infra.storage import data_dir
 DORK_RECENCIES: tuple[str, ...] = ("d", "w", "m", "y", "none")
 
 LOCATION_RULES_KEY = "location_rules"
-# The shared role-type lists, stored globally and read from each profile.
+# The shared role-type lists, stored globally; a config without a global key
+# derives it from the copies stored under each profile.
 ROLE_TYPE_KEYS: tuple[str, ...] = ("accepted_role_types", "rejected_role_types")
 
 _T = TypeVar("_T")
@@ -143,14 +144,7 @@ class JobProfile:
     # Job titles used for Google dork discovery; when empty, dork composition
     # falls back to titles detected from keywords (see truthcv/domain/agentconfig/dorks.py).
     title_keywords: list[str] = field(default_factory=list)
-    # Where the role may be and in which work modes; empty = no filter.
-    location_rules: list[LocationRule] = field(default_factory=list)
-    # Transition shim: the pre-rules flat shape, accepted as constructor
-    # kwargs and converted into one rule exactly as load does. Ignored when
-    # location_rules is given.
-    locations: InitVar[list[str] | None] = None
     # Requirement fields (all optional/nullable per spec)
-    remote_model: InitVar[str | None] = None
     employment_country: str | None = None
     eor_allowed: bool | None = None
     require_entity_verification: bool = True
@@ -161,20 +155,6 @@ class JobProfile:
     working_language: str | None = None
     glassdoor_min: float | None = None
     glassdoor_min_reviews: int | None = None
-    accepted_role_types: list[str] = field(default_factory=list)
-    rejected_role_types: list[str] = field(default_factory=list)
-
-    def __post_init__(self, locations: list[str] | None, remote_model: str | None) -> None:
-        """Convert the transition-shim legacy kwargs into one rule when no rules were given."""
-        self._legacy_remote_model = None
-        self._legacy_rules: list[LocationRule] = []
-        if not self.location_rules:
-            self.location_rules = legacy_rules(locations, remote_model)
-            # Kept verbatim so the transition accessor can hand back the
-            # operator's original text (e.g. "on-site") while the rules are
-            # unchanged; the job feeds still match on that raw spelling.
-            self._legacy_remote_model = remote_model
-            self._legacy_rules = [LocationRule(r.areas[:], r.work_modes[:]) for r in self.location_rules]
 
     @classmethod
     def from_dict(cls, raw: dict) -> JobProfile:
@@ -194,17 +174,6 @@ class JobProfile:
             if field_name in raw:
                 if _is_string_list(raw[field_name]):
                     kwargs[field_name] = raw[field_name]
-
-        # location_rules wins when present; otherwise the legacy flat
-        # locations/remote_model pair is converted into one rule.
-        if "location_rules" in raw:
-            if isinstance(raw["location_rules"], list):
-                kwargs["location_rules"] = parse_rules(raw["location_rules"])
-        else:
-            if _is_string_list(raw.get("locations")):
-                kwargs["locations"] = raw["locations"]
-            if isinstance(raw.get("remote_model"), str):
-                kwargs["remote_model"] = raw["remote_model"]
 
         # employment_country, working_language: str | None
         for field_name in ("employment_country", "working_language"):
@@ -232,12 +201,6 @@ class JobProfile:
         if "currency" in raw and isinstance(raw["currency"], str):
             kwargs["currency"] = raw["currency"]
 
-        # accepted_role_types, rejected_role_types: list[str]
-        for field_name in ("accepted_role_types", "rejected_role_types"):
-            if field_name in raw:
-                if _is_string_list(raw[field_name]):
-                    kwargs[field_name] = raw[field_name]
-
         return cls(**kwargs)
 
     def to_dict(self) -> dict:
@@ -247,12 +210,6 @@ class JobProfile:
             "enabled": self.enabled,
             "keywords": self.keywords,
             "title_keywords": self.title_keywords,
-            "location_rules": [r.to_dict() for r in self.location_rules],
-            # Derived transition keys, read by an older build rolled back onto
-            # the on-disk file and by MCP get_job_profiles; on load
-            # `location_rules` wins when both exist.
-            "locations": legacy_locations(self.location_rules),
-            "remote_model": self._stored_remote_model(),
             "employment_country": self.employment_country,
             "eor_allowed": self.eor_allowed,
             "require_entity_verification": self.require_entity_verification,
@@ -263,38 +220,55 @@ class JobProfile:
             "working_language": self.working_language,
             "glassdoor_min": self.glassdoor_min,
             "glassdoor_min_reviews": self.glassdoor_min_reviews,
-            "accepted_role_types": self.accepted_role_types,
-            "rejected_role_types": self.rejected_role_types,
         }
 
-    def _stored_remote_model(self) -> str | None:
-        """The legacy remote_model written to disk.
 
-        Returns the originally supplied legacy text while the rules are still the
-        ones derived from it; otherwise the value derived from the rules.
-        """
-        if self._legacy_remote_model is not None and self.location_rules == self._legacy_rules:
-            return self._legacy_remote_model
-        return legacy_remote_model(self.location_rules)
+def _raw_profiles(raw: dict) -> list[dict]:
+    """The dict items of the stored ``profiles`` list; [] when it is not a list."""
+    items = raw.get("profiles")
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
-def _shared_fields(raw: dict, profiles: list[JobProfile]) -> dict:
+def _raw_profile_rules(profile: dict) -> list[LocationRule]:
+    """The location rules stored under one raw profile dict.
+
+    ``location_rules`` wins when present (a non-list is no rules); otherwise
+    the flat ``locations`` / ``remote_model`` pair is converted into one rule.
+    """
+    if LOCATION_RULES_KEY in profile:
+        value = profile[LOCATION_RULES_KEY]
+        return parse_rules(value) if isinstance(value, list) else []
+    locations = profile.get("locations")
+    remote_model = profile.get("remote_model")
+    return legacy_rules(
+        locations if _is_string_list(locations) else None,
+        remote_model if isinstance(remote_model, str) else None,
+    )
+
+
+def _raw_profile_strings(profile: dict, key: str) -> list[str]:
+    """The string list stored under ``key`` in one raw profile dict; [] on a wrong type."""
+    value = profile.get(key)
+    return value if _is_string_list(value) else []
+
+
+def _shared_fields(raw: dict) -> dict:
     """The shared criteria kwargs, each key resolved independently.
 
     A global key present in ``raw`` wins (a wrong type leaves the default);
     an absent one is derived as the ordered, de-duplicated union over the
-    profiles' own values, so a config written before these were global keeps
-    every filter it had.
+    copies stored under each raw profile dict.
     """
+    profiles = _raw_profiles(raw)
     shared: dict = {}
     if LOCATION_RULES_KEY in raw:
         if isinstance(raw[LOCATION_RULES_KEY], list):
             shared[LOCATION_RULES_KEY] = parse_rules(raw[LOCATION_RULES_KEY])
     else:
-        shared[LOCATION_RULES_KEY] = _ordered_union(p.location_rules for p in profiles)
+        shared[LOCATION_RULES_KEY] = _ordered_union(_raw_profile_rules(p) for p in profiles)
     for key in ROLE_TYPE_KEYS:
         if key not in raw:
-            shared[key] = _ordered_union(getattr(p, key) for p in profiles)
+            shared[key] = _ordered_union(_raw_profile_strings(p, key) for p in profiles)
         elif _is_string_list(raw[key]):
             shared[key] = raw[key]
     return shared
@@ -571,7 +545,7 @@ class AgentConfig:
         if "dork_recency" in raw and raw["dork_recency"] in DORK_RECENCIES:
             kwargs["dork_recency"] = raw["dork_recency"]
 
-        kwargs.update(_shared_fields(raw, kwargs.get("profiles", [])))
+        kwargs.update(_shared_fields(raw))
 
         return cls(**kwargs)
 
