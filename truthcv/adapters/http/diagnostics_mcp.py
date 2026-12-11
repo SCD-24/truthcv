@@ -45,6 +45,7 @@ from truthcv.adapters.http.diagnostics_applications import (
     get_application_text,
     list_applications,
 )
+from truthcv.adapters.http.diagnostics_profile import get_truth, get_uploaded_cv
 from truthcv.adapters.http.diagnostics_runs import get_run, list_runs
 from truthcv.adapters.http.diagnostics_screenings import (
     get_screening,
@@ -125,7 +126,7 @@ def list_gmail_suggestions(limit: int = 0, offset: int = 0) -> dict:
     return {"total": total, "suggestions": [s.to_dict() for s in records]}
 
 
-# Exactly fourteen read-only tools. Nothing here writes to a store, starts a
+# Exactly sixteen read-only tools. Nothing here writes to a store, starts a
 # run, or generates a document — this registry is deliberately smaller than
 # truthcv.adapters.mcp.mcp_app._TOOL_REGISTRY, not a superset of it.
 _DIAG_TOOL_REGISTRY = {
@@ -220,6 +221,20 @@ _DIAG_TOOL_REGISTRY = {
         get_run_logs,
         "Reads sanitized log excerpts for a stored run, never raw log text. Read-only. "
         "limit defaults to 50, maximum 200; before_offset pages backward.",
+    ),
+    "get_truth": (
+        get_truth,
+        "Returns the truth file (experiences, education, skills, hobbies, "
+        "profile). Read-only. Optional section returns only that section; "
+        "an unknown section is an error.",
+    ),
+    "get_uploaded_cv": (
+        get_uploaded_cv,
+        "Returns the uploaded CV's metadata (file name, extension, size) and "
+        "a page of its extracted text, or {uploaded: false} if none. "
+        "Read-only; never returns file bytes or paths. limit defaults to "
+        "8000 chars, capped at 20000; limit<=0 means the default; negative "
+        "offset is 0; next_offset is null at the end.",
     ),
 }
 

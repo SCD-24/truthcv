@@ -4,7 +4,7 @@
 These pin down the two things that matter about a second, bearer-token-only
 MCP surface: that it is unreachable without the right token (404, never a
 hint-carrying 401/403), and that once authenticated it exposes only the
-fourteen read-only diagnostics tools — never any tool from the operational
+sixteen read-only diagnostics tools — never any tool from the operational
 registry that can write.
 
 The 404-gate tests use a bare ``TestClient(app)`` (no lifespan): the auth
@@ -35,6 +35,7 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from truthcv.adapters.http.diagnostics_mcp import (
@@ -146,7 +147,7 @@ def test_existing_operational_mcp_endpoint_has_no_auth_gate(data_dir, monkeypatc
     assert r.status_code != 404
 
 
-def test_registry_holds_exactly_the_fourteen_read_only_tools():
+def test_registry_holds_exactly_the_sixteen_read_only_tools():
     assert set(_DIAG_TOOL_REGISTRY) == {
         "get_screening",
         "search_screening_text",
@@ -162,10 +163,12 @@ def test_registry_holds_exactly_the_fourteen_read_only_tools():
         "get_agent_status",
         "get_run_events",
         "get_run_logs",
+        "get_truth",
+        "get_uploaded_cv",
     }
 
 
-def test_tools_list_handler_advertises_exactly_the_fourteen_diagnostics_tools():
+def test_tools_list_handler_advertises_exactly_the_sixteen_diagnostics_tools():
     result = _run_sync(_handle_diag_list_tools(None, None))
     names = {tool.name for tool in result.tools}
     assert names == {
@@ -183,6 +186,8 @@ def test_tools_list_handler_advertises_exactly_the_fourteen_diagnostics_tools():
         "get_agent_status",
         "get_run_events",
         "get_run_logs",
+        "get_truth",
+        "get_uploaded_cv",
     }
     # None of the operational, write-capable tools are reachable here.
     assert "record_application" not in names
@@ -647,3 +652,82 @@ def test_tool_errors_do_not_echo_secret_exception(monkeypatch):
     monkeypatch.setitem(_DIAG_TOOL_REGISTRY, "get_status", (fails, "read-only"))
     result = _run_sync(_handle_diag_call_tool(None, _ToolCallParams("get_status")))
     assert result.is_error and "secret" not in result.content[0].text
+
+
+def _seed_truth():
+    from truthcv.domain.truth import Experience, Skill, Truth, save
+
+    save(Truth(
+        experiences=[Experience.from_dict(
+            {"id": "exp-1", "role": "Engineer", "company": "Acme", "source": "uploaded-cv"}
+        )],
+        skills=[Skill.from_dict(
+            {"id": "sk-1", "value": "Python", "source": "uploaded-cv"}
+        )],
+    ))
+
+
+def test_get_truth_returns_every_section(data_dir):
+    _seed_truth()
+    out = _call("get_truth")
+    assert set(out) == {"experiences", "education", "skills", "hobbies", "profile"}
+    assert out["experiences"][0]["company"] == "Acme"
+
+
+def test_get_truth_one_section(data_dir):
+    _seed_truth()
+    out = _call("get_truth", section="skills")
+    assert list(out) == ["skills"]
+    assert out["skills"][0]["value"] == "Python"
+
+
+def test_get_truth_unknown_section_errors_without_echoing_input(data_dir):
+    from truthcv.adapters.http.diagnostics_profile import get_truth
+
+    with pytest.raises(ValueError):
+        get_truth(section="bogus")
+    result = _run_sync(_handle_diag_call_tool(
+        None, _ToolCallParams("get_truth", {"section": "SECRET-bogus"})
+    ))
+    assert result.is_error
+    assert result.content[0].text == "Diagnostics tool failed."
+
+
+def _seed_upload(text: str, data: bytes = b"%PDF-binary-bytes"):
+    import truthcv.domain.truth.pdf as pdf
+
+    pdf.persist_source_text(text)
+    pdf.persist_profile(data, ".pdf")
+
+
+def test_get_uploaded_cv_metadata_and_paging(data_dir):
+    text = "".join(str(i % 10) for i in range(50))
+    _seed_upload(text)
+    first = _call("get_uploaded_cv", limit=20)
+    assert first["uploaded"] is True
+    assert first["file"] == {"name": "profile.pdf", "extension": ".pdf", "size_bytes": 17}
+    page = first["extracted_text"]
+    assert (page["total_length"], page["offset"], page["next_offset"]) == (50, 0, 20)
+    assert page["text"] == text[:20]
+    last = _call("get_uploaded_cv", offset=40, limit=20)["extracted_text"]
+    assert last["text"] == text[40:] and last["next_offset"] is None
+
+
+def test_get_uploaded_cv_clamps_limit_and_offset(data_dir):
+    _seed_upload("x" * 30000)
+    default = _call("get_uploaded_cv", limit=0)["extracted_text"]
+    assert len(default["text"]) == 8000
+    capped = _call("get_uploaded_cv", limit=99999)["extracted_text"]
+    assert len(capped["text"]) == 20000
+    assert _call("get_uploaded_cv", offset=-5)["extracted_text"]["offset"] == 0
+
+
+def test_get_uploaded_cv_without_upload(data_dir):
+    assert _call("get_uploaded_cv") == {"uploaded": False}
+
+
+def test_get_uploaded_cv_leaks_no_path_or_bytes(data_dir):
+    _seed_upload("cv text", data=b"RAW-PDF-BYTES")
+    dumped = json.dumps(_call("get_uploaded_cv"))
+    assert str(data_dir) not in dumped
+    assert "RAW-PDF-BYTES" not in dumped

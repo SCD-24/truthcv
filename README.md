@@ -616,11 +616,12 @@ CI/CD = Continuous Integration and Continuous Delivery
 `/mcp/diagnostics` is a second, separate MCP streamable-HTTP JSON-RPC endpoint
 on the `app` service, for a remote MCP client (Claude Desktop, an inspector,
 your own tooling) to inspect a running TruthCV without touching the
-operational `/mcp` surface the agent uses. It exposes exactly twelve read-only
+operational `/mcp` surface the agent uses. It exposes exactly sixteen read-only
 tools — `list_runs`, `get_run`, `get_run_events`, `get_run_logs`,
 `get_agent_status`, `list_screenings`, `get_screening`,
-`search_screening_text`, `list_applications`, `get_status`,
-`get_gmail_sync_status`, `list_gmail_suggestions` — and none of
+`search_screening_text`, `list_applications`, `get_application`,
+`get_application_text`, `get_status`, `get_gmail_sync_status`,
+`list_gmail_suggestions`, `get_truth`, `get_uploaded_cv` — and none of
 them can start a run, record a screening or application, or generate a
 document. `get_status` reports per-store counts (including Gmail suggestion
 count and last sync time) and whether secret encryption is available; it
@@ -634,6 +635,13 @@ text preview. `get_screening` returns one screening plus its full stored
 `next_offset`). `search_screening_text` does a literal, case-insensitive search
 within that text (context default 200 / max 1000 characters; matches default
 20 / max 50).
+
+`get_truth` returns the truth file, or one section of it when `section` is
+given (`experiences`, `education`, `skills`, `hobbies` or `profile`; any other
+value is an error). `get_uploaded_cv` returns the uploaded CV's file name,
+extension and size plus its extracted text in pages (default 8000 characters,
+max 20000, with `next_offset`); it never returns the file's bytes or a
+filesystem path, and `{"uploaded": false}` when no CV has been uploaded.
 
 `list_runs` returns per-run summaries (counters, `item_error_count`,
 `coverage_counts`), not full records. `get_run` is the bounded detail view:
