@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -247,6 +247,8 @@ def _is_unread_placeholder(screening: Screening) -> bool:
 
 
 _ACTIVE_APPROVALS = ("pending", "approved", "applied")
+# Approval states still waiting in the operator queue (not yet applied/rejected).
+_QUEUED_APPROVALS = ("pending", "approved")
 
 
 def _profile_key(s: str) -> str:
@@ -641,6 +643,39 @@ def set_approval_many(
         if any(isinstance(o, Screening) for _, o in results):
             _write_all(screenings)
     return results
+
+
+def reject_queued_where(
+    matches: Callable[[Screening], bool],
+    patch_for: Callable[[Screening], dict],
+) -> list[Screening]:
+    """Reject every queued screening ``matches`` selects: one lock, one load, one write.
+
+    Per selected record this is ``update(id, patch_for(record))`` followed by
+    ``set_approval(id, "rejected")`` (same editable-field whitelist, failing-
+    criterion normalization, cooldown stamp and ``rejection_cleared`` reset),
+    minus the per-record rewrite. Only records whose approval is ``pending`` or
+    ``approved`` are considered; applied and other records are never touched.
+
+    Args:
+        matches: selector run on each queued record, inside the lock.
+        patch_for: builds the editable-field patch for one selected record.
+
+    Returns:
+        The rejected records, in file order. Nothing is written when none match.
+    """
+    with locked(screenings_path()):
+        screenings = load_all()
+        rejected = [
+            s for s in screenings if s.approval in _QUEUED_APPROVALS and matches(s)
+        ]
+        for screening in rejected:
+            _apply_editable(screening, patch_for(screening))
+            _normalize_if_rejected(screening)
+            _approve_in_memory(screening, screenings, "rejected")
+        if rejected:
+            _write_all(screenings)
+    return rejected
 
 
 def record_apply_failure(

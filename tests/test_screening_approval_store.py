@@ -174,6 +174,89 @@ def test_set_approval_many_reject_stamps_cooldown(data_dir, monkeypatch):
     assert store.get(s.id).cooldown_expires == rejected.cooldown_expires
 
 
+_BLOCK_PREFIX = "Company is on the blocklist. "
+
+
+def _block_patch(s: Screening) -> dict:
+    return {
+        "verdict": "rejected",
+        "failing_criterion": "company_blocked",
+        "reason": (_BLOCK_PREFIX + (s.reason or "")).rstrip(),
+    }
+
+
+def _queue_fixture():
+    """Pending + approved Zalando, a pending other company, an applied Zalando."""
+    base = {"role": "Staff", "verdict": "deferred", "reason": "fits"}
+    pending = store.create({**base, "company": "Zalando"})
+    approved = store.set_approval(store.create({**base, "company": "Zalando SE"}).id, "approved")
+    other = store.create({**base, "company": "Contoso"})
+    applied = store.set_approval(store.create({**base, "company": "Zalando GmbH"}).id, "applied")
+    return pending, approved, other, applied
+
+
+def _is_zalando(s: Screening) -> bool:
+    return s.company.startswith("Zalando")
+
+
+def _fields(s: Screening) -> dict:
+    d = s.to_dict()
+    d.pop("updated_at")
+    d.pop("cooldown_expires")
+    return d
+
+
+def test_reject_queued_where_equals_sequential_update_and_set_approval(data_dir, monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    pending, approved, _, _ = _queue_fixture()
+    seeded = store.screenings_path().read_text(encoding="utf-8")
+    rejected = store.reject_queued_where(_is_zalando, _block_patch)
+    after_batch = {s.id: s for s in store.load_all()}
+    assert [s.id for s in rejected] == [pending.id, approved.id]
+
+    store.screenings_path().write_text(seeded, encoding="utf-8")
+    for s in store.load_all():
+        if s.id in (pending.id, approved.id):
+            store.update(s.id, _block_patch(s))
+            store.set_approval(s.id, "rejected")
+    for s in store.load_all():
+        assert _fields(s) == _fields(after_batch[s.id])
+        assert bool(s.cooldown_expires) == bool(after_batch[s.id].cooldown_expires)
+    assert after_batch[pending.id].reason == _BLOCK_PREFIX + "fits"
+    assert after_batch[pending.id].approval == "rejected"
+    assert after_batch[pending.id].failing_criterion == "company_blocked"
+
+
+def test_reject_queued_where_leaves_other_records_untouched(data_dir):
+    _, _, other, applied = _queue_fixture()
+    store.reject_queued_where(_is_zalando, _block_patch)
+    assert store.get(other.id) == other
+    assert store.get(applied.id) == applied
+
+
+def test_reject_queued_where_writes_once(data_dir, monkeypatch):
+    _queue_fixture()
+    calls = []
+    real = store._write_all
+    monkeypatch.setattr(store, "_write_all", lambda s: (calls.append(1), real(s))[1])
+    store.reject_queued_where(_is_zalando, _block_patch)
+    assert len(calls) == 1
+
+
+def test_reject_queued_where_no_match_does_not_write(data_dir, monkeypatch):
+    _queue_fixture()
+    monkeypatch.setattr(store, "_write_all", lambda _: pytest.fail("wrote"))
+    assert store.reject_queued_where(lambda s: False, _block_patch) == []
+
+
+def test_reject_queued_where_stamps_cooldown(data_dir, monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    pending, *_ = _queue_fixture()
+    [rejected, _] = store.reject_queued_where(_is_zalando, _block_patch)
+    assert datetime.fromisoformat(rejected.cooldown_expires) > datetime.now(timezone.utc)
+    assert store.get(pending.id).cooldown_expires == rejected.cooldown_expires
+
+
 def test_record_apply_failure_increments_and_keeps_approval(data_dir):
     s = store.create({"company": "Contoso", "verdict": "deferred"})
     store.set_approval(s.id, "approved")
