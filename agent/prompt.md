@@ -181,8 +181,11 @@ their application history is this tool surface. You have the following tools:
   the enabled JobProfile name you screened against, and `remote_arrangement`
   is what the posting itself states about remote work — `remote`, `hybrid`,
   `on_site`, or `unstated` when it does not say. Also pass
-  `language_requirement`, the language the posting EXPLICITLY requires (e.g.
-  "German"), or `""` when it states none. Also pass `salary_stated` (the
+  `language_requirement`, every language the job REQUIRES, comma-separated,
+  lower-case, no levels (e.g. "german, english"; plus / nice-to-have
+  languages are not listed; a posting written in a language other than the
+  working language that does not say the job is done in the working language
+  requires its own language), or `""` when none. Also pass `salary_stated` (the
   posting's own stated salary, or `""` when it states none),
   `employment_country_stated` (the posting's own stated employment country,
   or `""` when it states none), `location_stated` (the work location the

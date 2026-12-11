@@ -170,6 +170,35 @@ class TestLanguageCompatible:
     def test_multi_valued_profile_rejects_unlisted_language(self):
         assert language_compatible("English or German", "french") is False
 
+    @pytest.mark.parametrize(
+        ("working_language", "requirement", "expected"),
+        [
+            ("English", "", True),
+            ("English", "english", True),
+            ("English", "English (fluent)", True),
+            ("English", "english c1", True),
+            ("English", "fluent English", True),
+            ("English", "German", False),
+            ("English", "German (C1)", False),
+            ("English", "german and english", False),
+            ("English", "English, German (B2)", False),
+            ("English", "deutsch", False),
+            ("English, German", "german c1", True),
+            ("English, German", "german and english", True),
+            ("English, German", "french", False),
+            ("English", "English; German", False),
+            ("English", "English & German", False),
+            ("English", "English + German", False),
+            ("English", "English (fluent, C1)", True),
+            ("English", "very good English skills", True),
+            ("English", "n/a", True),
+        ],
+    )
+    def test_every_required_language_must_be_a_working_language(
+        self, working_language, requirement, expected
+    ):
+        assert language_compatible(working_language, requirement) is expected
+
     def test_agent_no_language_synonym_is_always_compatible(self):
         # "unstated" mirrors the remote-arrangement vocabulary; it must
         # normalize to "no requirement" rather than being compared literally.

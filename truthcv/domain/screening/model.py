@@ -98,9 +98,10 @@ class Screening:
     # truthcv.domain.screening.criteria.REMOTE_ARRANGEMENT_VALUES: "" means not supplied,
     # "unstated" means the agent looked and the posting did not say.
     remote_arrangement: str = ""
-    # A working language the posting EXPLICITLY requires, free text (e.g.
-    # "German"). "" means the posting states none — never inferred from
-    # e.g. the posting's own language.
+    # Every language the posting requires, comma-separated free text (e.g.
+    # "German, English"). "" means the posting states none. The agent reports
+    # the posting's own language when the posting is written in a
+    # non-working language and does not say otherwise.
     language_requirement: str = ""
     # Highest salary figure the posting states, free text (e.g. "80k",
     # "€70,000-90,000"). "" means the posting states no salary — never

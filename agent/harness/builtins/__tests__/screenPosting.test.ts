@@ -249,6 +249,28 @@ describe('screenPosting', () => {
     expect(screenPostingTool.description).toContain('remote_model, location, working_language');
   });
 
+  it('instructs the model to list every required language and nothing else', async () => {
+    let systemPrompt = '';
+    const adapter: ProviderAdapter = {
+      async *sendMessage(request) {
+        systemPrompt = request.systemPrompt;
+        yield doneWith(VALID_VERDICT_JSON);
+      },
+    };
+    await screenPosting(VALID_ARGS, adapter);
+    expect(systemPrompt).toContain('EVERY language the job REQUIRES');
+    expect(systemPrompt).toContain('NOT listed');
+    expect(systemPrompt).toContain('von Vorteil');
+    expect(systemPrompt).toContain("list the posting's own language as required");
+    expect(systemPrompt).toContain('failingCriterion "working_language"');
+  });
+
+  it('passes a multi-language requirement through unchanged to language_requirement', async () => {
+    const reply = JSON.stringify({ ...JSON.parse(VALID_VERDICT_JSON), languageRequirement: 'german, english' });
+    const result = await screenPosting(VALID_ARGS, stubAdapter([doneWith(reply)]));
+    expect(JSON.parse(result.content).language_requirement).toBe('german, english');
+  });
+
   it("defaults location_stated to '' when locationStated is missing or non-string", async () => {
     const { locationStated: _omit, ...without } = JSON.parse(VALID_VERDICT_JSON);
     for (const reply of [without, { ...without, locationStated: 7 }]) {

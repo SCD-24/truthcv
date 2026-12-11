@@ -146,9 +146,10 @@ rules and role types, which are shared by all profiles:
   how to answer a salary-expectation field when the posting states none; the
   figure to ask for always comes from the matched profile's own band via
   `recommend_salary`, never a number stated here.
-- **`workingLanguage`** — the language the role must be workable in. A hard
-  requirement of a different working language in the posting fails; "is a
-  plus" phrasing does not.
+- **`workingLanguage`** — the language the role must be workable in. A posting
+  passes only if every language it requires is this language (levels
+  ignored); a posting that requires any other language fails. "Is a plus"
+  phrasing does not count as required.
 - **`glassdoorMin` / `glassdoorMinReviews`** — the employer-review threshold,
   and the review count under which it is waived. Record the rating and review
   count you found with `record_company_finding`, source_class `review_site`.
@@ -836,11 +837,15 @@ queueing verdict. Never guess it to get a posting past the gate —
 `"unstated"` is the honest answer for a posting that is silent, and the tool
 accepts it as such.
 
-`language_requirement` is a working language the posting EXPLICITLY
-requires — "fließend Deutsch" or "German C1 required" becomes `"German"`. A
-posting merely WRITTEN in German for a role that does not itself demand
-German has no language requirement: pass `""`. This one is never mandatory;
-"" is a legitimate, common answer, not an omission.
+`language_requirement` lists EVERY language the job REQUIRES, comma-separated,
+English names, lower-case, no levels — "fließend Deutsch" and "English
+required" become `"german, english"`. A language described as a plus, nice to
+have, advantage, "von Vorteil" or "wünschenswert" is not listed. A posting
+written in a language other than the profile's working language that does not
+itself say the job is done in the working language (e.g. "our company language
+is English") requires its own language: list it. This one is never mandatory;
+"" is a legitimate answer for a posting in the working language that names no
+other language, not an omission.
 
 `salary_stated`, `employment_country_stated`, `role_type_stated`, and
 `eor_stated` carry the same kind of evidence, and are likewise the
