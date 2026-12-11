@@ -40,44 +40,17 @@ from truthcv.adapters.http.diagnostics_paging import (  # noqa: F401
     _MAX_LIST_LIMIT,
     _clamp_limit,
 )
+from truthcv.adapters.http.diagnostics_applications import (
+    get_application,
+    get_application_text,
+    list_applications,
+)
 from truthcv.adapters.http.diagnostics_runs import get_run, list_runs
 from truthcv.adapters.http.diagnostics_screenings import (
     get_screening,
     list_screenings,
     search_screening_text,
 )
-
-
-def _application_summary(a) -> dict:
-    """A read-only summary of one tracked application."""
-    return {
-        "id": a.id,
-        "company": a.company,
-        "role": a.role,
-        "status": a.status,
-        "submitted": a.submitted,
-        "submission_type": a.submission_type,
-        "application_date": a.application_date,
-        "profile": a.profile,
-        "run_id": a.run_id,
-        "screening_id": a.screening_id,
-    }
-
-
-def list_applications(limit: int = 0, offset: int = 0) -> dict:
-    """A summarised page of tracked applications, newest-created first.
-
-    `limit` is clamped by `_clamp_limit` (default 20, cap 200; <=0 means
-    the default).
-    """
-    records = sorted(
-        _applications_store.load_all(), key=lambda a: a.created_at, reverse=True
-    )
-    total = len(records)
-    if offset > 0:
-        records = records[offset:]
-    records = records[:_clamp_limit(limit)]
-    return {"total": total, "applications": [_application_summary(a) for a in records]}
 
 
 def get_status() -> dict:
@@ -152,7 +125,7 @@ def list_gmail_suggestions(limit: int = 0, offset: int = 0) -> dict:
     return {"total": total, "suggestions": [s.to_dict() for s in records]}
 
 
-# Exactly twelve read-only tools. Nothing here writes to a store, starts a
+# Exactly fourteen read-only tools. Nothing here writes to a store, starts a
 # run, or generates a document — this registry is deliberately smaller than
 # truthcv.adapters.mcp.mcp_app._TOOL_REGISTRY, not a superset of it.
 _DIAG_TOOL_REGISTRY = {
@@ -198,8 +171,24 @@ _DIAG_TOOL_REGISTRY = {
     "list_applications": (
         list_applications,
         "Lists tracked applications, newest-created first, summarised. "
-        "Read-only. limit defaults to 20, capped at 200; limit<=0 means "
-        "the default.",
+        "Read-only. Optional q: case-insensitive substring search over "
+        "company, website, application_url, notes, posting and role; total "
+        "is the filtered count. limit defaults to 20, capped at 200; "
+        "limit<=0 means the default.",
+    ),
+    "get_application": (
+        get_application,
+        "Returns one application by id, or {} if none exists. Read-only. "
+        "The posting and CV/cover-letter sources are replaced by "
+        "posting_length and source_length; read text with "
+        "get_application_text.",
+    ),
+    "get_application_text": (
+        get_application_text,
+        "Returns a page of an application's text: kind is posting, cv or "
+        "cover_letter; {} if the id is unknown. Read-only. limit defaults "
+        "to 8000 chars, capped at 20000; limit<=0 means the default; "
+        "negative offset is 0; next_offset is null at the end.",
     ),
     "get_status": (
         get_status,

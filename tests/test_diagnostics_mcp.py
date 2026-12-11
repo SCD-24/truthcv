@@ -4,7 +4,7 @@
 These pin down the two things that matter about a second, bearer-token-only
 MCP surface: that it is unreachable without the right token (404, never a
 hint-carrying 401/403), and that once authenticated it exposes only the
-twelve read-only diagnostics tools — never any tool from the operational
+fourteen read-only diagnostics tools — never any tool from the operational
 registry that can write.
 
 The 404-gate tests use a bare ``TestClient(app)`` (no lifespan): the auth
@@ -146,7 +146,7 @@ def test_existing_operational_mcp_endpoint_has_no_auth_gate(data_dir, monkeypatc
     assert r.status_code != 404
 
 
-def test_registry_holds_exactly_the_twelve_read_only_tools():
+def test_registry_holds_exactly_the_fourteen_read_only_tools():
     assert set(_DIAG_TOOL_REGISTRY) == {
         "get_screening",
         "search_screening_text",
@@ -154,6 +154,8 @@ def test_registry_holds_exactly_the_twelve_read_only_tools():
         "get_run",
         "list_screenings",
         "list_applications",
+        "get_application",
+        "get_application_text",
         "get_status",
         "get_gmail_sync_status",
         "list_gmail_suggestions",
@@ -163,7 +165,7 @@ def test_registry_holds_exactly_the_twelve_read_only_tools():
     }
 
 
-def test_tools_list_handler_advertises_exactly_the_twelve_diagnostics_tools():
+def test_tools_list_handler_advertises_exactly_the_fourteen_diagnostics_tools():
     result = _run_sync(_handle_diag_list_tools(None, None))
     names = {tool.name for tool in result.tools}
     assert names == {
@@ -173,6 +175,8 @@ def test_tools_list_handler_advertises_exactly_the_twelve_diagnostics_tools():
         "get_run",
         "list_screenings",
         "list_applications",
+        "get_application",
+        "get_application_text",
         "get_status",
         "get_gmail_sync_status",
         "list_gmail_suggestions",
@@ -249,6 +253,108 @@ def test_list_runs_round_trips_a_seeded_run(data_dir):
     assert not result.is_error, text
     payload = json.loads(text)
     assert any(r["id"] == "diag-run-1" for r in payload["runs"])
+
+
+def _call(name: str, **arguments):
+    result = _run_sync(_handle_diag_call_tool(None, _ToolCallParams(name, arguments)))
+    assert not result.is_error, result.content[0].text
+    return json.loads(result.content[0].text)
+
+
+def _seed_application(**fields):
+    import truthcv.domain.applications.store as apps_store
+
+    app = apps_store.create({"company": "Acme", "role": "Engineer", **fields})
+    apps_store.save_cv_document(app.id, "CV-" + "c" * 30)
+    apps_store.save_cover_letter_document(app.id, "LETTER-" + "l" * 30)
+    return apps_store.get(app.id)
+
+
+def test_list_applications_q_filters_via_the_service_search(data_dir):
+    _seed_application(company="Acme")
+    _seed_application(company="Globex", notes="needle in notes")
+
+    assert _call("list_applications", q="GLOBEX")["total"] == 1
+    hit = _call("list_applications", q="needle")
+    assert [a["company"] for a in hit["applications"]] == ["Globex"]
+    assert _call("list_applications")["total"] == 2
+
+
+def test_get_application_returns_lengths_not_text(data_dir):
+    app = _seed_application(posting="P" * 50)
+
+    payload = _call("get_application", application_id=app.id)
+
+    assert payload["id"] == app.id
+    assert payload["posting_length"] == 50
+    assert payload["cv_document"]["source_length"] == len(app.cv_document.source)
+    assert payload["cover_letter_document"]["source_length"] == len(
+        app.cover_letter_document.source
+    )
+    assert "posting" not in payload
+    assert "source" not in payload["cv_document"]
+    assert "source" not in payload["cover_letter_document"]
+    assert "PPPP" not in json.dumps(payload)
+    assert "CV-" not in json.dumps(payload)
+
+
+def test_get_application_unknown_id_is_empty(data_dir):
+    assert _call("get_application", application_id="nope") == {}
+    assert _call("get_application_text", application_id="nope", kind="posting") == {}
+
+
+def test_get_application_without_documents_reports_none(data_dir):
+    import truthcv.domain.applications.store as apps_store
+
+    app = apps_store.create({"company": "Bare"})
+    payload = _call("get_application", application_id=app.id)
+    assert payload["cv_document"] is None
+    assert payload["cover_letter_document"] is None
+    assert payload["posting_length"] == 0
+
+
+def test_get_application_text_pages_each_kind(data_dir):
+    app = _seed_application(posting="0123456789")
+    expected = {
+        "posting": app.posting,
+        "cv": app.cv_document.source,
+        "cover_letter": app.cover_letter_document.source,
+    }
+    for kind, text in expected.items():
+        first = _call("get_application_text", application_id=app.id, kind=kind, limit=4)
+        assert first["kind"] == kind
+        assert first["total_length"] == len(text)
+        assert first["offset"] == 0
+        assert first["text"] == text[:4]
+        assert first["next_offset"] == 4
+        last = _call(
+            "get_application_text", application_id=app.id, kind=kind,
+            offset=len(text) - 2, limit=50,
+        )
+        assert last["text"] == text[-2:]
+        assert last["next_offset"] is None
+
+
+def test_get_application_text_clamps_and_rejects_bad_kind(data_dir):
+    app = _seed_application(posting="x" * 30000)
+
+    default = _call("get_application_text", application_id=app.id, kind="posting", limit=0)
+    assert len(default["text"]) == 8000
+    capped = _call("get_application_text", application_id=app.id, kind="posting", limit=99999)
+    assert len(capped["text"]) == 20000
+    neg = _call("get_application_text", application_id=app.id, kind="posting", offset=-5)
+    assert neg["offset"] == 0
+    assert "error" in _call("get_application_text", application_id=app.id, kind="bogus")
+
+
+def test_get_application_text_missing_document_is_empty_text(data_dir):
+    import truthcv.domain.applications.store as apps_store
+
+    app = apps_store.create({"company": "Bare"})
+    page = _call("get_application_text", application_id=app.id, kind="cv")
+    assert page["total_length"] == 0
+    assert page["text"] == ""
+    assert page["next_offset"] is None
 
 
 # --- _clamp_limit -----------------------------------------------------------
