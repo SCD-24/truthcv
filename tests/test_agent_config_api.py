@@ -762,6 +762,22 @@ def test_put_blocklist_sweeps_queued_screenings_of_blocked_company(client, data_
     assert _reload(pending.id).reason == "Company is on the blocklist. Good fit."
 
 
+def test_put_blocklist_writes_screenings_once_and_leaves_others_untouched(client, data_dir, monkeypatch):
+    """Sweeping several queued screenings is one write of screenings.json, not one per record."""
+    from truthcv.domain.screening import store as screening_store
+
+    matching = [_screening_with_approval("Acme", "pending", f"https://acme.example/jobs/{n}") for n in (1, 2, 3)]
+    other = _screening_with_approval("Globex", "pending", "https://globex.example/jobs/1")
+    calls = []
+    real = screening_store._write_all
+    monkeypatch.setattr(screening_store, "_write_all", lambda s: (calls.append(1), real(s))[1])
+    r = client.put("/api/agent/config", json={"blockedCompanies": ["Acme"]})
+    assert r.status_code == 200
+    assert len(calls) == 1
+    assert all(_reload(s.id).approval == "rejected" for s in matching)
+    assert _reload(other.id).to_dict() == other.to_dict()
+
+
 def test_put_blocklist_leaves_applied_screenings_unchanged(client, data_dir):
     applied = _screening_with_approval("Acme", "applied", "https://acme.example/jobs/3")
     client.put("/api/agent/config", json={"blockedCompanies": ["Acme"]})

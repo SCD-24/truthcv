@@ -10,6 +10,7 @@ from truthcv.domain.agentconfig.salary import format_ask as _format_ask
 from truthcv.infra.identity.company import company_identity_key
 from truthcv.infra.identity.url import posting_dedupe_key
 from truthcv.domain.screening import store as screening_store
+from truthcv.domain.screening.model import Screening
 
 # The optional numeric windows are the exception to exclude_none: for them a
 # null is a real value meaning "unset", and dropping it made those fields
@@ -91,26 +92,31 @@ def update_agent_config(sent: dict) -> agent_config_store.AgentConfig:
     return saved
 
 
+def _blocked_patch(s: Screening) -> dict:
+    """The editable fields a queued screening takes when its company is blocked."""
+    reason = s.reason or ""
+    if not reason.startswith(BLOCKED_REASON_PREFIX.rstrip()):
+        reason = (BLOCKED_REASON_PREFIX + reason).rstrip()
+    return {
+        "verdict": "rejected",
+        "failing_criterion": BLOCKED_CRITERION,
+        "reason": reason,
+    }
+
+
 def _sweep_blocked_from_queue(cfg: agent_config_store.AgentConfig) -> None:
     """Reject every queued (pending or approved) screening for a blocked company.
 
     Blocking a company must take its items out of the approval queue, not
     only stop new ones. Matched by ``is_blocked`` (identity key), so blocking
     "Zalando" also sweeps "Zalando SE". Applied records and any other approval
-    state are left untouched.
+    state are left untouched. One ``reject_queued_where`` call, so the sweep is
+    one lock, one load and one write of screenings.json.
     """
-    for s in screening_store.load_all():
-        if s.approval not in ("pending", "approved") or not agent_config_store.is_blocked(cfg, s.company):
-            continue
-        reason = s.reason or ""
-        if not reason.startswith(BLOCKED_REASON_PREFIX.rstrip()):
-            reason = (BLOCKED_REASON_PREFIX + reason).rstrip()
-        screening_store.update(s.id, {
-            "verdict": "rejected",
-            "failing_criterion": BLOCKED_CRITERION,
-            "reason": reason,
-        })
-        screening_store.set_approval(s.id, "rejected")
+    screening_store.reject_queued_where(
+        lambda s: agent_config_store.is_blocked(cfg, s.company),
+        _blocked_patch,
+    )
 
 
 def load_enabled_profile_and_shared(profile_name: str) -> tuple:
