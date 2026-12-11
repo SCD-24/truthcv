@@ -324,17 +324,23 @@ def _evaluate_jev_criteria(profile_name: str, posting_text: str, agent_reason: s
     }
 
 
-def _hold_unstated_location(override: dict, remote_arrangement: str) -> dict:
+def _hold_unstated_location(
+    override: dict, remote_arrangement: str, location_stated: str = ""
+) -> dict:
     """Turn a location-unstated rejection override into a held-for-review deferral.
 
     ``override`` is ``_evaluate_profile_criteria``'s result. When
     ``holds_for_review`` recognises its failing criterion the verdict becomes
     'deferred' with no failing criterion and the same operator-facing reason
     prefix the remote-arrangement hold uses; otherwise ``override`` is returned
-    unchanged.
+    unchanged. An unstated remote arrangement is held only when no location is
+    stated; a stated location is judged as on-site, so it is not held.
     """
     if not _holds_for_review(
-        override["verdict"], override["failing_criterion"], remote_arrangement
+        override["verdict"],
+        override["failing_criterion"],
+        remote_arrangement,
+        location_stated,
     ):
         return override
     return {
@@ -412,7 +418,9 @@ def _gate_queueing_verdict(
     }
     override = _evaluate_profile_criteria(profile, evidence, reason)
     if override:
-        override = _hold_unstated_location(override, remote_arrangement)
+        override = _hold_unstated_location(
+            override, remote_arrangement, location_stated
+        )
         validated_verdict = override["verdict"]
         failing_criterion = override["failing_criterion"]
         reason = override["reason"]
@@ -499,7 +507,7 @@ def record_screening_verdict(
     validated_blocker = _validate_blocker(screening_blocker) if screening_blocker else ""
     validated_verdict = _validate_verdict(verdict, blocker=validated_blocker)
     if not validated_blocker and _holds_for_review(
-        validated_verdict, failing_criterion, remote_arrangement
+        validated_verdict, failing_criterion, remote_arrangement, location_stated
     ):
         validated_verdict = "deferred"
         failing_criterion = ""
