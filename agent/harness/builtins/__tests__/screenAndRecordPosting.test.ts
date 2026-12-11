@@ -53,6 +53,17 @@ describe('screenAndRecordPosting', () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ location_stated: '' }));
   });
 
+  it('forwards a location rejection for a posting with a stated location but unstated arrangement', async () => {
+    const rejected = { ...proposal, verdict: 'rejected', failingCriterion: 'location',
+      remoteArrangement: 'unstated', locationStated: 'Paris, France' };
+    const record = vi.fn(async () => stored({ verdict: 'rejected', failing_criterion: 'location' }));
+    const result = await screenAndRecordPosting(args, adapter(JSON.stringify(rejected)), record);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      verdict: 'rejected', failing_criterion: 'location', remote_arrangement: 'unstated', location_stated: 'Paris, France',
+    }));
+    expect(JSON.parse(result.content)).toMatchObject({ verdict: 'rejected', actionable: false });
+  });
+
   it('rejects missing metadata and caller-supplied verdict before model work', async () => {
     const provider = adapter();
     const record = vi.fn(async () => stored());

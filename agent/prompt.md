@@ -202,9 +202,12 @@ their application history is this tool surface. You have the following tools:
   as an automatic rejection (the verdict is downgraded to `rejected`) — not
   an error to retry, and never fabricate `remote`/`""` to get past it.
   A posting that does not state its remote arrangement (`remoteArrangement`
-  `"unstated"`) does NOT fail a remote-model requirement: if nothing else
-  fails, use verdict `"deferred"` so the operator decides; never `"rejected"`
-  on remote model alone when it is unstated.
+  `"unstated"`) does NOT fail a remote-model requirement on that ground
+  alone. If it states a location, it is judged against the location rules as
+  an on-site posting: a stated location outside every area of a rule that
+  allows `on_site` is rejected with failing criterion `location`. If it
+  states neither a remote arrangement nor a location and nothing else fails,
+  use verdict `"deferred"` so the operator decides.
   A hybrid or on-site posting whose `location_stated` is `""` (it states no
   location) is HELD for operator review: use verdict `"deferred"`, never
   `"rejected"`, for that reason alone. A hybrid or on-site posting whose stated

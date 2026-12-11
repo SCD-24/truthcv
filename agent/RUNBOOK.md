@@ -859,7 +859,9 @@ four is mandatory; `""` is a legitimate, common answer, not an omission.
 "Karlsruhe, Germany"), or `""` when it states none. Never guess a city. It is
 checked only for hybrid and on-site postings, against the shared
 `locationRules`: a match is a casefolded substring test of a rule's area in
-the stated location. Remote postings are not location-checked. A hybrid or
+the stated location. Remote postings are not location-checked. A posting whose
+`remote_arrangement` is `"unstated"` but which states a location is judged as
+on-site; one that states neither is deferred. A hybrid or
 on-site posting that states no location is HELD for operator review: verdict
 `"deferred"`, not `"rejected"`. A hybrid or on-site posting whose stated
 location matches none of the areas of a rule that allows its work mode is
@@ -874,10 +876,13 @@ is set, and the record never reaches the approval queue. This is not an
 error to retry and not a bug to work around: it is the gate doing its job.
 Do not vary the profile, the
 arrangement, or the language and call it again to see if a different
-combination gets through. A posting that does not state its remote arrangement
-(remoteArrangement "unstated") does NOT fail a remote-model requirement: if
-nothing else fails, use verdict "deferred" so the operator decides; never
-"rejected" on remote model alone when it is unstated.
+combination gets through. A posting that does not state its remote arrangement (remoteArrangement
+"unstated") does NOT fail a remote-model requirement on that ground alone. If
+it states a location, it is judged against the shared location rules as an
+on-site posting: a stated location outside every area of a rule that allows
+`on_site` is rejected with failing criterion `location`. If it states neither
+a remote arrangement nor a location and nothing else fails, use verdict
+"deferred" so the operator decides.
 
 Fabricating `remote_arrangement` as `"remote"` when the posting doesn't say
 so, or leaving `language_requirement` empty when the posting names one, to

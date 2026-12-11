@@ -463,7 +463,7 @@ Google dorks. One `record_discovery_coverage` is recorded per composed entry.
   still gets its own chunk, so that query can exceed the limit); one query per chunk per board,
   ordered chunk-major. No title is dropped.
 - **Negatives.** The shared rejected role types are appended as `-"term"` in whatever word budget the titles leave; any that would
-  overflow are dropped. Screening still enforces role types, and checks a hybrid or on-site posting's stated location against the shared location rules; a posting that states no location is held for operator review, not rejected.
+  overflow are dropped. Screening still enforces role types, and checks a hybrid or on-site posting's stated location against the shared location rules; a posting that states no location is held for operator review, not rejected. A posting that states a location but no work mode is judged as on-site; one that states neither is deferred.
 - **Quoting.** Every term is quoted for exact match; embedded double quotes are
   stripped from titles, locations and negatives; terms empty after stripping are
   dropped.
