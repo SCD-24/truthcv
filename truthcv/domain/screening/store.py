@@ -588,6 +588,61 @@ def set_approval(screening_id: str, approval: str) -> Screening | None:
     )
 
 
+def _approve_in_memory(
+    screening: Screening, screenings: list[Screening], approval: str
+) -> Screening | ApprovalConflict:
+    """Guard then apply one approval to an already-loaded record; no I/O."""
+    try:
+        _approval_guard(approval)(screening, screenings)
+    except ApprovalConflict as conflict:
+        return conflict
+    _approval_applier(approval)(screening)
+    screening.updated_at = _now()
+    return screening
+
+
+def set_approval_many(
+    changes: list[tuple[str, str]],
+) -> list[tuple[str, Screening | ApprovalConflict | None]]:
+    """Apply several approval decisions with one lock, one load, one write.
+
+    Each pair behaves as ``set_approval`` called in order: the one-active-
+    approval guard sees earlier changes in the same batch. Instead of raising,
+    a refused pair is reported in place.
+
+    Args:
+        changes: ``(screening_id, approval)`` pairs, applied in order.
+
+    Returns:
+        One ``(id, outcome)`` pair per input, in input order. ``outcome`` is
+        the updated ``Screening``, an ``ApprovalConflict`` instance (record
+        left unchanged), or ``None`` for an unknown id. Nothing is written
+        when no record changed.
+
+    Raises:
+        ValueError: any approval value is unknown; checked before the lock is
+            taken, so nothing is written.
+    """
+    for _, approval in changes:
+        if approval not in APPROVAL_VALUES:
+            raise ValueError(f"Unknown approval state '{approval}'.")
+    results: list[tuple[str, Screening | ApprovalConflict | None]] = []
+    with locked(screenings_path()):
+        screenings = load_all()
+        by_id = {s.id: s for s in screenings}
+        for screening_id, approval in changes:
+            screening = by_id.get(screening_id)
+            outcome = (
+                None
+                if screening is None
+                else _approve_in_memory(screening, screenings, approval)
+            )
+            results.append((screening_id, outcome))
+        if any(isinstance(o, Screening) for _, o in results):
+            _write_all(screenings)
+    return results
+
+
 def record_apply_failure(
     screening_id: str,
     error: str,
