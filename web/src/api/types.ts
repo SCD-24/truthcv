@@ -584,6 +584,9 @@ export interface ScreeningRecord {
    * verdict. A strict union (like `screeningBlocker` above) so a typo is
    * caught at compile time. "" means unrecorded (older records). */
   remoteArrangement: "" | "remote" | "hybrid" | "on_site" | "unstated";
+  /** The location text the posting itself states, verbatim; "" or absent when
+   * it states none (or the record predates this evidence being captured). */
+  locationStated?: string;
   /** A working language the posting explicitly requires; "" when it states
    * none (or the record predates this evidence being captured). */
   languageRequirement: string;

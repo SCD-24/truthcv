@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import type { HarnessEvent, ProviderAdapter } from '../../providers/types.js';
-import { screenPosting } from '../screenPosting.js';
+import { screenPosting, screenPostingTool } from '../screenPosting.js';
 
 /** A stub {@link ProviderAdapter} that yields exactly the given script once. */
 function stubAdapter(script: HarnessEvent[]): ProviderAdapter {
@@ -225,6 +225,28 @@ describe('screenPosting', () => {
 
     expect(systemPrompt).toContain('locationStated');
     expect(JSON.parse(result.content).location_stated).toBe('Karlsruhe, Germany');
+  });
+
+  it('accepts location as a failingCriterion and tells the model to judge a located, mode-less posting as on-site', async () => {
+    let systemPrompt = '';
+    const adapter: ProviderAdapter = {
+      async *sendMessage(request) {
+        systemPrompt = request.systemPrompt;
+        yield doneWith(JSON.stringify({
+          ...JSON.parse(VALID_VERDICT_JSON), verdict: 'rejected', failingCriterion: 'location',
+          remoteArrangement: 'unstated', locationStated: 'Paris, France',
+        }));
+      },
+    };
+
+    const result = await screenPosting(VALID_ARGS, adapter);
+
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.content)).toMatchObject({ verdict: 'rejected', failing_criterion: 'location' });
+    expect(systemPrompt).toContain('remote_model, location, working_language');
+    expect(systemPrompt).toContain('as an on-site posting');
+    expect(systemPrompt).toContain('states neither a remote arrangement nor a location');
+    expect(screenPostingTool.description).toContain('remote_model, location, working_language');
   });
 
   it("defaults location_stated to '' when locationStated is missing or non-string", async () => {

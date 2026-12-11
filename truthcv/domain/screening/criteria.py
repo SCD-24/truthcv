@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from truthcv.domain.agentconfig.workmode import (
+    ON_SITE,
     REMOTE,
     WORK_MODES,
     LocationRule,
@@ -105,8 +106,9 @@ def check_location_rules(
 ) -> str:
     """Check a posting's work mode and stated location against the shared location rules.
 
-    Returns "" when compatible, else the failing criterion. No rules, or an
-    arrangement that is ""/"unstated", passes. A remote posting passes iff a
+    Returns "" when compatible, else the failing criterion. No rules passes. An
+    arrangement that is ""/"unstated" with no stated location passes (held for
+    review elsewhere); with a stated location it is judged as "on_site". A remote posting passes iff a
     rule allows remote; its location text is not checked. A hybrid/on-site
     posting needs a rule allowing that mode (else ``REMOTE_MODEL_CRITERION``);
     one with no areas passes anywhere. Otherwise an unstated location gives
@@ -114,6 +116,8 @@ def check_location_rules(
     no area by casefolded substring gives ``LOCATION_CRITERION``.
     """
     mode = canonical_text(arrangement)
+    if mode not in WORK_MODES and validate_stated_text(location_stated):
+        mode = ON_SITE
     if not rules or mode not in WORK_MODES:
         return ""
     allowing = [rule for rule in rules if mode in rule.work_modes]
@@ -211,7 +215,10 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
 
 
 def holds_for_review(
-    verdict: str, failing_criterion: str, remote_arrangement: str
+    verdict: str,
+    failing_criterion: str,
+    remote_arrangement: str,
+    location: str = "",
 ) -> bool:
     """Whether a rejection should be held for the operator instead.
 
@@ -221,6 +228,8 @@ def holds_for_review(
     arrangement (validated/normalised) is 'unstated' and the criterion is
     'remote_model' or contains 'remote'. A rejection resting on evidence the
     posting never stated is not a real contradiction, so the operator decides.
+    The unstated-arrangement hold applies only when ``location`` is empty: a
+    posting stating a location is judged as on-site, so it is not held.
     """
     if verdict != "rejected":
         return False
@@ -233,7 +242,7 @@ def holds_for_review(
         arrangement = validate_remote_arrangement(remote_arrangement)
     except ValueError:
         return False
-    if arrangement != "unstated":
+    if arrangement != "unstated" or validate_stated_text(location):
         return False
     return criterion == REMOTE_MODEL_CRITERION or "remote" in criterion
 

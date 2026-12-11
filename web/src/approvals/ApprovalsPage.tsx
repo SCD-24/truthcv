@@ -406,13 +406,20 @@ function remoteArrangementLabel(value: "remote" | "hybrid" | "on_site" | "unstat
   }
 }
 
-/** Which profile a posting was judged against, and the remote/language
+/** Upper-cases the first letter of a stated location, leaving the rest as the
+ * posting wrote it. */
+function capitalise(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** Which profile a posting was judged against, and the location/remote/language
  * evidence behind the verdict. Omits itself entirely when the record carries
- * none of the three (older records, or nothing to show) rather than
+ * none of the four (older records, or nothing to show) rather than
  * rendering empty chips or placeholders. */
 function ScreeningEvidenceLine({ record }: { record: ScreeningRecord }) {
   const parts = [
     record.profile && `Profile: ${record.profile}`,
+    record.locationStated && `Location: ${capitalise(record.locationStated)}`,
     record.remoteArrangement && `Remote: ${remoteArrangementLabel(record.remoteArrangement)}`,
     record.languageRequirement && `Language required: ${record.languageRequirement}`,
   ].filter(Boolean);

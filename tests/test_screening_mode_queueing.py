@@ -7,6 +7,8 @@ that ignores its instructions still cannot put a posting past the operator.
 
 from __future__ import annotations
 
+import pytest
+
 import truthcv.domain.agentconfig.store as config_store
 import truthcv.domain.applications as app_store
 import truthcv.domain.screening.jev as jev
@@ -252,24 +254,31 @@ def test_jev_raising_leaves_deterministic_verdict_standing(data_dir, monkeypatch
 
 
 def _enable_area_profile() -> None:
-    """Save one enabled profile and shared rules allowing hybrid work in Karlsruhe only."""
+    """Save one enabled profile and shared rules allowing hybrid and on-site work in Karlsruhe only."""
     cfg = config_store.load()
-    cfg.location_rules = [LocationRule(areas=["Karlsruhe"], work_modes=["hybrid"])]
+    cfg.location_rules = [LocationRule(areas=["Karlsruhe"], work_modes=["hybrid", "on_site"])]
     cfg.profiles = [config_store.JobProfile(name="default", enabled=True)]
     config_store.save(cfg)
 
 
-def _record_hybrid(slug: str, location_stated: str | None) -> tuple:
-    """Record a 'passed' hybrid posting through the service; optionally with a location."""
+def _record_hybrid(
+    slug: str,
+    location_stated: str | None,
+    remote_arrangement: str = "hybrid",
+    verdict: str = "passed",
+    **extra,
+) -> tuple:
+    """Record a hybrid posting through the service; optionally with a location."""
     kwargs = {} if location_stated is None else {"location_stated": location_stated}
+    kwargs.update(extra)
     return screening_service.record_screening_verdict(
         url=f"https://jobs.example.com/postings/{slug}",
         role="Data Engineer",
         company="ExampleCo",
-        verdict="passed",
+        verdict=verdict,
         posting_text=_long_posting_text("Data Engineer", "ExampleCo"),
         profile="default",
-        remote_arrangement="hybrid",
+        remote_arrangement=remote_arrangement,
         **kwargs,
     )
 
@@ -290,6 +299,46 @@ def test_hybrid_without_stated_location_is_held_for_review(data_dir):
     assert s.verdict == "deferred"
     assert s.approval == "pending"
     assert "held for your review" in s.reason
+
+
+@pytest.mark.parametrize(
+    ("verdict", "extra", "criterion"),
+    [
+        ("passed", {}, "location"),
+        ("deferred", {}, "location"),
+        ("rejected", {"failing_criterion": "Remote model"}, "remote_model"),
+    ],
+)
+def test_unstated_arrangement_with_outside_location_is_rejected_not_held(
+    data_dir, verdict, extra, criterion
+):
+    _set_mode("semi")
+    _enable_area_profile()
+    s, _ = _record_hybrid("unstated-berlin", "Berlin", "unstated", verdict, **extra)
+    assert s.verdict == "rejected"
+    assert s.approval != "pending"
+    assert s.failing_criterion == criterion
+    assert "held for your review" not in s.reason
+
+
+@pytest.mark.parametrize("verdict", ["passed", "deferred"])
+def test_unstated_arrangement_in_listed_area_is_not_location_rejected(data_dir, verdict):
+    _set_mode("semi")
+    _enable_area_profile()
+    s, _ = _record_hybrid("unstated-karlsruhe", "Karlsruhe", "unstated", verdict)
+    assert s.failing_criterion != "location"
+    assert s.verdict == verdict
+
+
+def test_unstated_arrangement_without_location_stays_held(data_dir):
+    _set_mode("semi")
+    _enable_area_profile()
+    s, _ = _record_hybrid(
+        "unstated-nowhere", None, "unstated", "rejected", failing_criterion="Remote model"
+    )
+    assert s.verdict == "deferred"
+    assert s.approval == "pending"
+    assert s.failing_criterion == ""
 
 
 def test_hybrid_in_listed_area_queues(data_dir):

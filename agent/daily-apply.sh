@@ -274,7 +274,9 @@ def fmt_band(min_v; max_v; cur): if (min_v != null and max_v != null and cur != 
 "  - ENFORCED at record_screening time (not advisory): the location rules and\n" +
 "    working language above are checked against the posting'"'"'s stated work\n" +
 "    arrangement, stated location and other evidence; a contradiction\n" +
-"    auto-downgrades the record to verdict=\"rejected\".\n"
+"    auto-downgrades the record to verdict=\"rejected\". A posting that\n" +
+"    states a location but no work mode is judged as on-site; one that\n" +
+"    states neither is deferred.\n"
 '
 
 # Job profiles: the run's search criteria. The agent has no built-in policy:

@@ -103,6 +103,9 @@ case "$NONE_OUT" in *'Location rules: none (any location and work mode)'*) ;; *)
 case "$NONE_OUT" in *'Accepted role types: not configured'*'Rejected role types: not configured'*) ;; *) echo "FAIL: empty role types not rendered as not configured: $NONE_OUT"; exit 1 ;; esac
 UNSET_OUT="$(render_profile '{"profiles":[{"name":"P","enabled":true}]}')"
 case "$UNSET_OUT" in *'Location rules: none (any location and work mode)'*) ;; *) echo "FAIL: absent locationRules not rendered as no rules: $UNSET_OUT"; exit 1 ;; esac
+for want in 'states a location but no work mode is judged as' 'states neither is deferred'; do
+  case "$(tr '\n' ' ' <<<"$RULES_OUT" | tr -s ' ')" in *"$want"*) ;; *) echo "FAIL: unstated-mode rule '$want' missing: $RULES_OUT"; exit 1 ;; esac
+done
 echo "PASS: PROFILE_CRITERIA_JQ renders shared rules and role types per profile, anywhere and no-rules cases"
 
 echo ""

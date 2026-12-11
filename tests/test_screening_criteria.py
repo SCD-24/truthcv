@@ -93,6 +93,14 @@ class TestCheckLocationRules:
     def test_unstated_arrangement_passes(self, arrangement):
         assert check_location_rules([GERMANY_REMOTE], arrangement, "") == ""
 
+    @pytest.mark.parametrize("arrangement", ["", "unstated"])
+    def test_unstated_arrangement_with_location_judged_as_on_site(self, arrangement):
+        rules = [GERMANY_REMOTE, KARLSRUHE_ANY]
+        assert check_location_rules(rules, arrangement, "Berlin") == LOCATION_CRITERION
+        assert check_location_rules(rules, arrangement, "Karlsruhe") == ""
+        remote_only = [GERMANY_REMOTE]
+        assert check_location_rules(remote_only, arrangement, "Berlin") == REMOTE_MODEL_CRITERION
+
     def test_remote_allowed_passes_without_area_check(self):
         assert check_location_rules([GERMANY_REMOTE], "remote", "Paris") == ""
 
@@ -437,6 +445,10 @@ class TestHoldsForReview:
     )
     def test_other_criteria_not_held(self, criterion):
         assert holds_for_review("rejected", criterion, "unstated") is False
+
+    def test_unstated_arrangement_with_location_not_held(self):
+        assert holds_for_review("rejected", "remote_model", "unstated", "Berlin") is False
+        assert holds_for_review("rejected", "remote_model", "unstated", "unstated") is True
 
     @pytest.mark.parametrize("verdict", ["passed", "deferred", ""])
     def test_non_rejected_not_held(self, verdict):

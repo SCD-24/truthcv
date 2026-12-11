@@ -340,9 +340,11 @@ def record_screening(
     ``location_stated`` is the location the posting itself states (e.g. "Berlin,
     Germany"). The location rules (areas plus allowed work modes), shared by all
     profiles, are checked against it by casefolded substring: a hybrid or on-site posting
-    outside every allowed area is rejected with ``failing_criterion='location'``,
-    while one that states no location is held for review (deferred), not
-    rejected.
+    outside every allowed area is rejected with ``failing_criterion='location'``.
+    A posting that states a location but no work mode is judged as on-site, so one
+    outside every allowed area is rejected the same way. A remote posting is not
+    area-checked. A posting that states neither a work mode nor a location is held
+    for review (deferred), not rejected.
 
     Every field above is named explicitly rather than left to ``**fields``,
     because the MCP inputSchema is derived from this signature: a field absent

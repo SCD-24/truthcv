@@ -144,7 +144,7 @@ export const screenPostingTool: ToolDefinition = {
     "through every hard filter yourself, in this conversation. Returns a compact verdict, " +
     "using record_screening's own argument names so it can be passed straight through: " +
     "'verdict' (passed/rejected/deferred, or '' with a screening_blocker), 'failing_criterion' " +
-    "(one of remote_model, working_language, salary_floor, employment_country, rejected_role_types, " +
+    "(one of remote_model, location, working_language, salary_floor, employment_country, rejected_role_types, " +
     "eor_allowed, role_fit, posting_age, cooldown, other, or '' — specifics go in reason), " +
     "'reason', 'remote_arrangement', 'language_requirement', 'salary_stated', " +
     "'employment_country_stated', 'role_type_stated', 'location_stated' (the location text the posting itself states, verbatim, or '' if none) and 'eor_stated' (the posting's OWN " +
@@ -190,7 +190,7 @@ const SCREENING_SYSTEM_PROMPT =
   'no prose, no markdown fences — with these keys: "verdict" (one of "passed", "rejected", ' +
   '"deferred", or "" if the posting could not be evaluated), "screeningBlocker" (one of "", ' +
   '"login_required", "unreadable", "not_found", "expired" — non-empty only when verdict is ' +
-  'empty), "failingCriterion" (when rejected, exactly one of: remote_model, working_language, ' +
+  'empty), "failingCriterion" (when rejected, exactly one of: remote_model, location, working_language, ' +
   'salary_floor, employment_country, rejected_role_types, eor_allowed, role_fit, posting_age, ' +
   'cooldown, other — or "" when not rejected; put specifics in reason, not here), "reason" (one line explaining ' +
   'the verdict, including any specifics), "remoteArrangement" (the POSTING\'S OWN stated remote arrangement: "remote", ' +
@@ -208,8 +208,11 @@ const SCREENING_SYSTEM_PROMPT =
   'report a stated value the posting does not itself state, and never copy it from the ' +
   'profile — judge and report only what the posting says. ' +
   'A posting that does not state its remote arrangement (remoteArrangement "unstated") does NOT ' +
-  'fail a remote-model requirement: if nothing else fails, use verdict "deferred" so the operator ' +
-  'decides; never "rejected" on remote model alone when it is unstated.';
+  'fail a remote-model requirement on that ground alone. If it states a location, judge it against ' +
+  'the shared location rules as an on-site posting: a stated location outside every area of a rule ' +
+  'that allows on_site is "rejected" with failingCriterion "location". If it states neither a ' +
+  'remote arrangement nor a location and nothing else fails, use verdict "deferred" so the ' +
+  'operator decides. Remote postings are not checked against areas.';
 
 /** Build the isolated conversation's one user turn from the tool arguments. */
 function buildScreeningPrompt(args: ScreenPostingArgs): string {
