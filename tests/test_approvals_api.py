@@ -246,6 +246,50 @@ def test_bulk_approve_approves_a_draftless_item(client):
     assert store.get(b.id).approval == "approved"
 
 
+def test_bulk_patch_writes_the_store_once(client, monkeypatch):
+    """A batch is one locked load and one write, not one write per id."""
+    ids = [_deferred(c).id for c in ("Contoso Labs", "Aperture", "Soylent")]
+    real_write = store._write_all
+    writes = []
+
+    def spy(screenings):
+        writes.append(len(screenings))
+        real_write(screenings)
+
+    monkeypatch.setattr(store, "_write_all", spy)
+    body = client.patch(
+        "/api/screenings/approvals", json={"ids": ids, "approval": "approved"}
+    ).json()
+    assert [r["ok"] for r in body["results"]] == [True, True, True]
+    assert len(writes) == 1
+
+
+def test_bulk_patch_intra_batch_conflict_is_per_id(client):
+    """Two ids for one posting: the first takes the approval and the second is
+    reported ok=False, as sequential single-id approvals would be. The second
+    starts rejected, since a pending record already holds the posting."""
+    a, b = _deferred("Contoso Labs"), _deferred("Aperture")
+    for s in (a, b):
+        store.update(s.id, {"url": "https://contoso.example/jobs/1"})
+    store.set_approval(b.id, "rejected")
+    body = client.patch(
+        "/api/screenings/approvals", json={"ids": [a.id, b.id], "approval": "approved"}
+    ).json()
+    assert body["results"] == [{"id": a.id, "ok": True}, {"id": b.id, "ok": False}]
+    assert store.get(a.id).approval == "approved"
+    assert store.get(b.id).approval == "rejected"
+
+
+def test_bulk_patch_bad_value_422_and_writes_nothing(client, monkeypatch):
+    s = _deferred()
+    writes = []
+    monkeypatch.setattr(store, "_write_all", lambda screenings: writes.append(screenings))
+    r = client.patch("/api/screenings/approvals", json={"ids": [s.id], "approval": "sure"})
+    assert r.status_code == 422, r.text
+    assert writes == []
+    assert store.get(s.id).approval == "pending"
+
+
 # ---------------------------------------------------------------------------
 # POST /api/screenings/{id}/applied — the operator applied by hand
 # ---------------------------------------------------------------------------

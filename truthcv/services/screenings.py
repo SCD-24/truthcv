@@ -643,16 +643,10 @@ def bulk_set_approval(ids: list[str], approval: str) -> list[dict]:
     stored, or none. An invalid approval value raises ``Refused`` (422).
     """
     try:
-        results = []
-        for sid in ids:
-            try:
-                ok = screening_store.set_approval(sid, approval) is not None
-            except screening_store.ApprovalConflict:
-                ok = False
-            results.append({"id": sid, "ok": ok})
+        outcomes = screening_store.set_approval_many([(sid, approval) for sid in ids])
     except ValueError as e:
         raise Refused(str(e)) from e
-    return results
+    return [{"id": sid, "ok": isinstance(outcome, Screening)} for sid, outcome in outcomes]
 
 
 def _refuse_apply_claim(result: ApplyClaimResult) -> None:
