@@ -76,6 +76,104 @@ def test_set_approval_rejects_bad_value(data_dir):
         store.set_approval(s.id, "yes-please")
 
 
+def _deferred(company: str):
+    return store.create({"company": company, "verdict": "deferred"})
+
+
+def _same_posting_pair(url: str):
+    """Two records for one posting: a rejected verdict (no approval yet) per profile."""
+    base = {"company": "Contoso", "role": "Staff", "url": url, "verdict": "rejected"}
+    return tuple(store.create_or_get({**base, "profile": p})[0] for p in ("P1", "P2"))
+
+
+def test_set_approval_many_matches_sequential(data_dir, monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    url = "https://example.com/jobs/1"
+    a, b = _same_posting_pair(url)
+    c = _deferred("C")
+    plan = [(a.id, "approved"), (b.id, "approved"), ("nope", "approved"), (c.id, "rejected")]
+    batch = store.set_approval_many(plan)
+
+    seq = []
+    for sid, approval in plan:
+        try:
+            seq.append((sid, store.set_approval(sid, approval)))
+        except store.ApprovalConflict as exc:
+            seq.append((sid, exc))
+    # Replaying sequentially on the settled state yields the same outcome kinds.
+    assert [sid for sid, _ in batch] == [sid for sid, _ in plan]
+    assert [type(o) for _, o in batch] == [Screening, store.ApprovalConflict, type(None), Screening]
+    assert [type(o) for _, o in seq] == [type(o) for _, o in batch]
+
+
+def test_set_approval_many_equals_sequential_on_identical_fixtures(data_dir, monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    a, c = _deferred("A"), _deferred("C")
+    plan = [(a.id, "approved"), (c.id, "rejected")]
+    batch = store.set_approval_many(plan)
+    after_batch = [(s.id, s.approval, bool(s.cooldown_expires)) for s in store.load_all()]
+    for sid, _ in plan:
+        store.set_approval(sid, "pending")
+    for sid, approval in plan:
+        store.set_approval(sid, approval)
+    after_seq = [(s.id, s.approval, bool(s.cooldown_expires)) for s in store.load_all()]
+    assert after_batch == after_seq
+    assert [o.approval for _, o in batch] == ["approved", "rejected"]
+
+
+def test_set_approval_many_writes_once(data_dir, monkeypatch):
+    ids = [_deferred(n).id for n in "ABC"]
+    calls = []
+    real = store._write_all
+    monkeypatch.setattr(store, "_write_all", lambda s: (calls.append(1), real(s))[1])
+    store.set_approval_many([(i, "approved") for i in ids])
+    assert len(calls) == 1
+
+
+def test_set_approval_many_intra_batch_conflict(data_dir):
+    url = "https://example.com/jobs/2"
+    a, b = _same_posting_pair(url)
+    (_, first), (_, second) = store.set_approval_many([(a.id, "approved"), (b.id, "approved")])
+    assert first.approval == "approved"
+    assert isinstance(second, store.ApprovalConflict)
+    assert store.get(a.id).approval == "approved"
+    assert store.get(b.id).approval == ""
+
+
+def test_set_approval_many_unknown_id_does_not_fail_others(data_dir):
+    a = _deferred("A")
+    results = store.set_approval_many([("nope", "approved"), (a.id, "approved")])
+    assert results[0] == ("nope", None)
+    assert results[1][1].approval == "approved"
+    assert store.get(a.id).approval == "approved"
+
+
+def test_set_approval_many_bad_value_writes_nothing(data_dir, monkeypatch):
+    a = _deferred("A")
+    before = store.screenings_path().read_text(encoding="utf-8")
+
+    def boom(_):
+        raise AssertionError("must not write")
+
+    monkeypatch.setattr(store, "_write_all", boom)
+    with pytest.raises(ValueError):
+        store.set_approval_many([(a.id, "approved"), (a.id, "yes-please")])
+    assert store.screenings_path().read_text(encoding="utf-8") == before
+
+
+def test_set_approval_many_no_change_does_not_write(data_dir, monkeypatch):
+    monkeypatch.setattr(store, "_write_all", lambda _: pytest.fail("wrote"))
+    assert store.set_approval_many([("nope", "approved")]) == [("nope", None)]
+
+
+def test_set_approval_many_reject_stamps_cooldown(data_dir, monkeypatch):
+    _same_role_days(monkeypatch, 30)
+    s = store.create({"company": "Contoso", "role": "Staff", "verdict": "deferred"})
+    [(_, rejected)] = store.set_approval_many([(s.id, "rejected")])
+    assert datetime.fromisoformat(rejected.cooldown_expires) > datetime.now(timezone.utc)
+    assert store.get(s.id).cooldown_expires == rejected.cooldown_expires
+
+
 def test_record_apply_failure_increments_and_keeps_approval(data_dir):
     s = store.create({"company": "Contoso", "verdict": "deferred"})
     store.set_approval(s.id, "approved")
