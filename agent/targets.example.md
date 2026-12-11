@@ -28,7 +28,7 @@ A single wide table, one row per candidate posting. Columns, left to right:
 - **Remote model** — what the posting actually says about remote/hybrid, not
   what the job board tagged it as.
 - **Salary** — the stated band, or `not stated`.
-- **Language** — the posting's stated working-language requirement.
+- **Language** — every language the posting requires (nice-to-haves excluded).
 - **Stack / fit note** — why this one is worth a look.
 - **URL / Source** — the posting link and where you found it (company ATS,
   aggregator, LinkedIn, etc.).

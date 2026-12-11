@@ -82,8 +82,10 @@ export interface ScreeningVerdict {
   /** The posting's OWN stated remote arrangement — one of
    * `REMOTE_ARRANGEMENT_VALUES` — never the profile's. */
   remoteArrangement: string;
-  /** A working language the posting explicitly requires, free text, or ''
-   * when it states none. */
+  /** EVERY language the job REQUIRES (not nice-to-haves), comma-separated,
+   * lower-case English names, no levels (e.g. 'german, english'). Includes the
+   * posting's own language when it is not the working language and the posting
+   * does not say the job is done in the working language. '' when none. */
   languageRequirement: string;
   /** The posting's OWN stated salary, free text (e.g. "$120k-140k"), or ''
    * when it states none. */
@@ -146,7 +148,7 @@ export const screenPostingTool: ToolDefinition = {
     "'verdict' (passed/rejected/deferred, or '' with a screening_blocker), 'failing_criterion' " +
     "(one of remote_model, location, working_language, salary_floor, employment_country, rejected_role_types, " +
     "eor_allowed, role_fit, posting_age, cooldown, other, or '' — specifics go in reason), " +
-    "'reason', 'remote_arrangement', 'language_requirement', 'salary_stated', " +
+    "'reason', 'remote_arrangement', 'language_requirement' (every language the job requires, comma-separated, e.g. 'german, english'), 'salary_stated', " +
     "'employment_country_stated', 'role_type_stated', 'location_stated' (the location text the posting itself states, verbatim, or '' if none) and 'eor_stated' (the posting's OWN " +
     "stated values, never the profile's — eor_stated is ''/'yes'/'no'/'unstated', reflecting " +
     "whether the posting states hiring is through an EOR / employer-of-record arrangement: " +
@@ -195,7 +197,11 @@ const SCREENING_SYSTEM_PROMPT =
   'cooldown, other — or "" when not rejected; put specifics in reason, not here), "reason" (one line explaining ' +
   'the verdict, including any specifics), "remoteArrangement" (the POSTING\'S OWN stated remote arrangement: "remote", ' +
   '"hybrid", "on_site", "unstated" if it does not say, or "" if not applicable), and ' +
-  '"languageRequirement" (a language the posting explicitly requires, or ""), "salaryStated" ' +
+  '"languageRequirement" (EVERY language the job REQUIRES, comma-separated, English names, lower-case, ' +
+  'no levels, e.g. "german, english", or "" if none; a language described as a plus, nice to have, ' +
+  'advantage, "von Vorteil" or "wünschenswert" is NOT listed; if the posting is written in a language ' +
+  'other than the profile\'s working language and does not itself say the job is done in the working ' +
+  'language (e.g. "our company language is English"), list the posting\'s own language as required), "salaryStated" ' +
   '(the POSTING\'S OWN stated salary, or "" if it states none), "employmentCountryStated" ' +
   '(the POSTING\'S OWN stated employment country, or "" if it states none), "roleTypeStated" ' +
   '(the POSTING\'S OWN stated role type, e.g. "contract" or "full-time", or "" if it states ' +
@@ -207,6 +213,9 @@ const SCREENING_SYSTEM_PROMPT =
   'guess a verdict for a posting you could not read — use screeningBlocker instead. Never ' +
   'report a stated value the posting does not itself state, and never copy it from the ' +
   'profile — judge and report only what the posting says. ' +
+  'A posting whose languageRequirement list contains any language other than the profile\'s working ' +
+  'language is "rejected" with failingCriterion "working_language". Report languageRequirement only from ' +
+  'what the posting says or is written in, never from the profile. ' +
   'A posting that does not state its remote arrangement (remoteArrangement "unstated") does NOT ' +
   'fail a remote-model requirement on that ground alone. If it states a location, judge it against ' +
   'the shared location rules as an on-site posting: a stated location outside every area of a rule ' +
