@@ -319,7 +319,13 @@ def record_screening(
     ``employment_country_stated``, ``role_type_stated``, ``eor_stated`` and
     ``location_stated`` are NOT required — each is the posting's OWN stated value for that piece of
     evidence, and "" legitimately means the posting stated nothing on that
-    point. All are normalised by ``screening.criteria``'s validators, then
+    point. ``language_requirement`` lists every language the posting requires
+    for the job, comma-separated; nice-to-have languages are not listed. When
+    the posting is written in a language other than the profile's working
+    language and does not say the job is done in the working language, that
+    language is listed too. The server rejects the posting unless every listed
+    language is one of the profile's working languages (level qualifiers are
+    ignored). All are normalised by ``screening.criteria``'s validators, then
     checked — together with ``remote_arrangement`` — against the named
     profile's six hard requirements: location rules, working language, salary
     floor, employment country, rejected role types, and EOR/PEO allowance
