@@ -303,6 +303,27 @@ def test_get_application_returns_lengths_not_text(data_dir):
     assert "CV-" not in json.dumps(payload)
 
 
+def test_get_application_attachments_expose_basename_not_path(data_dir):
+    import truthcv.domain.applications.store as apps_store
+
+    app = _seed_application()
+    apps_store.save_attachments(
+        app.id,
+        [
+            {"kind": "cv", "path": "/app/data/secret-dir/cv.pdf"},
+            {"kind": "other", "path": ""},
+        ],
+    )
+
+    payload = _call("get_application", application_id=app.id)
+
+    assert payload["attachments"] == [
+        {"kind": "cv", "name": "cv.pdf"},
+        {"kind": "other", "name": ""},
+    ]
+    assert "/app/data" not in json.dumps(payload)
+
+
 def test_get_application_unknown_id_is_empty(data_dir):
     assert _call("get_application", application_id="nope") == {}
     assert _call("get_application_text", application_id="nope", kind="posting") == {}

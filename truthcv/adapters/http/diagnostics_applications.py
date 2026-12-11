@@ -7,6 +7,8 @@ get_application_text pages the posting, CV or cover-letter text. None write.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 import truthcv.domain.applications.store as _applications_store
 import truthcv.services.applications as _applications_service
 from truthcv.adapters.http.diagnostics_paging import _clamp_limit
@@ -59,12 +61,19 @@ def _document_text(a, kind: str) -> str:
     return (doc.source if doc else "") or ""
 
 
+def _attachment_view(attachment: dict) -> dict:
+    """An attachment as {kind, name}; the agent-supplied path never leaves."""
+    path = (attachment.get("path") or "").replace("\\", "/")
+    return {"kind": attachment.get("kind"), "name": PurePosixPath(path).name}
+
+
 def get_application(application_id: str) -> dict:
     """One application with posting and document sources as lengths only.
 
     Returns {} for an unknown id. `posting` becomes `posting_length`, and each
     present document's `source` becomes `source_length`; use
-    `get_application_text` to read the text itself.
+    `get_application_text` to read the text itself. Each attachment's `path`
+    is replaced by its basename under `name`; no absolute path is returned.
     """
     a = _applications_store.get(application_id)
     if a is None:
@@ -75,6 +84,7 @@ def get_application(application_id: str) -> dict:
         doc = record.get(attr)
         if doc is not None:
             doc["source_length"] = len(doc.pop("source", "") or "")
+    record["attachments"] = [_attachment_view(x) for x in record.get("attachments", [])]
     return record
 
 
