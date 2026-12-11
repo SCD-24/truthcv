@@ -170,10 +170,26 @@ def location_failure(
     return (criterion, _location_reason(criterion, rules, arrangement, location_stated))
 
 
-# Splits a free-text ``working_language`` value into its individual
-# languages: commas, slashes, and the words "or"/"and" all separate
-# alternatives ("English or German", "English/German", "English, German").
-_LANGUAGE_SPLIT_RE = re.compile(r"[,/]|\bor\b|\band\b", flags=re.IGNORECASE)
+# Splits a free-text language value into its individual languages: commas,
+# slashes, semicolons, ampersands, plus signs, and the words "or"/"and" all
+# separate languages ("English or German", "English/German", "English, German").
+_LANGUAGE_SPLIT_RE = re.compile(r"[,/;&+]|\bor\b|\band\b", flags=re.IGNORECASE)
+
+# Level words dropped from a posting's language requirement, alongside
+# parenthesised text and CEFR levels (a1..c2): "fluent English" and "English
+# (C1)" both require English.
+_LANGUAGE_QUALIFIERS = (
+    "fluent", "native", "business", "professional", "proficient", "proficiency",
+    "advanced", "basic", "good", "very good", "working", "written", "spoken",
+    "verbal", "skills", "level", "required", "mandatory", "minimum", "language",
+)
+_PARENTHESISED_RE = re.compile(r"\([^)]*\)")
+_QUALIFIER_RE = re.compile(
+    r"\b(?:"
+    + "|".join(re.escape(word) for word in sorted(_LANGUAGE_QUALIFIERS, key=len, reverse=True))
+    + r"|[abc][12])\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _split_languages(working_language: str) -> list[str]:
@@ -190,17 +206,24 @@ def _split_languages(working_language: str) -> list[str]:
     ]
 
 
+def _required_languages(requirement: str) -> list[str]:
+    """The languages a posting's ``requirement`` names, level qualifiers removed."""
+    unqualified = _QUALIFIER_RE.sub(" ", _PARENTHESISED_RE.sub(" ", requirement))
+    return _split_languages(unqualified)
+
+
 def language_compatible(working_language: str | None, requirement: str) -> bool:
     """Whether a posting's stated language ``requirement`` fits the profile.
 
     True when the profile has no working language, the posting states no
-    requirement, or the requirement matches one of the profile's acceptable
-    languages (case/whitespace-insensitively, via the same normalisation as
-    ``validate_language_requirement``). The profile's ``working_language`` is
-    a plain free-text field and may name more than one acceptable language
-    ("English or German", "English/German", "English, German" all split into
-    a set of alternatives); compatible when the requirement matches ANY of
-    them. No fuzzy matching: "German" and "Deutsch" are not considered the
+    requirement, or EVERY language the requirement names is one of the
+    profile's working languages (case/whitespace-insensitively, via the same
+    normalisation as ``validate_language_requirement``). Both sides are split
+    into languages by the same separators ("English or German",
+    "English/German", "English, German", "English & German"); the requirement
+    side also drops parenthesised text, CEFR levels and the level words in
+    ``_LANGUAGE_QUALIFIERS`` ("English (fluent)", "german c1" name English and
+    German). No fuzzy matching: "German" and "Deutsch" are not considered the
     same.
     """
     if not working_language:
@@ -211,7 +234,8 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
     normalised_requirement = validate_language_requirement(requirement)
     if not normalised_requirement:
         return True
-    return normalised_requirement in _split_languages(working_language)
+    working = _split_languages(working_language)
+    return all(language in working for language in _required_languages(requirement))
 
 
 def holds_for_review(
