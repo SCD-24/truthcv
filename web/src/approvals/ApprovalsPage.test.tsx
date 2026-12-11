@@ -222,10 +222,31 @@ describe("ApprovalsPage", () => {
     expect(screen.getByText(/Language required: German/)).toBeTruthy();
   });
 
-  it("renders no evidence line when profile/remote/language are all empty", async () => {
+  it("shows the stated location, capitalised, between Profile and Remote", async () => {
+    await renderPage([
+      makeRecord({
+        profile: "Backend Contractor",
+        locationStated: "karlsruhe, Germany",
+        remoteArrangement: "hybrid",
+      }),
+    ]);
+    const line = await screen.findByText(/Profile: Backend Contractor/);
+    expect(line.textContent).toBe(
+      "Profile: Backend Contractor · Location: Karlsruhe, Germany · Remote: Hybrid",
+    );
+  });
+
+  it("renders no Location item when the posting states no location", async () => {
+    await renderPage([makeRecord({ profile: "Backend Contractor", locationStated: "" })]);
+    expect(await screen.findByText(/Profile: Backend Contractor/)).toBeTruthy();
+    expect(screen.queryByText(/Location:/)).toBeNull();
+  });
+
+  it("renders no evidence line when profile/location/remote/language are all empty", async () => {
     await renderPage([makeRecord()]);
     expect(await screen.findByText("Contoso Labs")).toBeTruthy();
     expect(screen.queryByText(/Profile:/)).toBeNull();
+    expect(screen.queryByText(/Location:/)).toBeNull();
     expect(screen.queryByText(/Remote:/)).toBeNull();
     expect(screen.queryByText(/Language required:/)).toBeNull();
   });
