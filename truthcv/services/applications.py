@@ -278,7 +278,7 @@ def gather_approvable_screenings() -> list[dict]:
             blocked_reason = "already_applied"
         elif contradictions:
             blocked_reason = "contradictory_research"
-        elif status.blocked:
+        elif status.in_cooldown:
             blocked_reason = "cooldown"
         elif s.apply_blocker == "login_required":
             blocked_reason = "login_required"

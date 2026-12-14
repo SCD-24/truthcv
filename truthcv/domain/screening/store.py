@@ -566,7 +566,7 @@ def _approval_applier(approval: str):
         screening.approval = approval
         if approval == "rejected":
             screening.cooldown_expires = same_role_cooldown_expiry()
-        elif approval == "pending":
+        elif approval in ("pending", "approved"):
             screening.cooldown_expires = ""
         if approval != "rejected":
             screening.rejection_cleared = False
