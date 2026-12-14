@@ -304,6 +304,8 @@ if JOB_CONFIG="$(node "${AGENT_CONFIG_JS:-/app/agent/agent-config.js}" job_confi
   if [[ "$ENABLED_PROFILES" -eq 0 ]]; then
     abort "No enabled job profiles configured — set your search criteria on the Agents page before the agent can run (config fetch succeeded; it contained zero enabled profiles)"
   fi
+else
+  abort "Could not fetch job_config from the app — verify TRUTHCV_MCP_URL and AGENT_API_TOKEN and that the app service is reachable"
 fi
 
 # Per-run application cap: the Agents page's maxApplicationsPerRun (fetched
@@ -485,9 +487,10 @@ local extra=()
 [[ -n "${AGENT_SCREENING_MODEL:-}" ]] && extra+=(--screening-model "$AGENT_SCREENING_MODEL")
 [[ -n "${AGENT_SCREENING_PROVIDER:-}" ]] && extra+=(--screening-provider "$AGENT_SCREENING_PROVIDER")
 [[ -n "${AGENT_SCREENING_WIRE:-}" ]] && extra+=(--screening-wire "$AGENT_SCREENING_WIRE")
-[[ -n "${AGENT_SCREENING_API_KEY:-}" ]] && extra+=(--screening-token "$AGENT_SCREENING_API_KEY")
 [[ -n "${AGENT_SCREENING_BASE_URL:-}" ]] && extra+=(--screening-base-url "$AGENT_SCREENING_BASE_URL")
 [[ -n "${AGENT_SCREENING_AUTH_TYPE:-}" ]] && extra+=(--screening-auth-type "$AGENT_SCREENING_AUTH_TYPE")
+AGENT_LLM_API_KEY="$AGENT_LLM_API_KEY" \
+AGENT_SCREENING_API_KEY="${AGENT_SCREENING_API_KEY:-}" \
 node "$HARNESS_CLI" \
   "${extra[@]}" \
   --prompt-file "$prompt_file" \
@@ -495,7 +498,6 @@ node "$HARNESS_CLI" \
   --provider "$AGENT_LLM_PROVIDER" \
   --wire "$AGENT_LLM_WIRE" \
   --auth-type "$AGENT_LLM_AUTH_TYPE" \
-  --token "$AGENT_LLM_API_KEY" \
   --base-url "$AGENT_LLM_BASE_URL" \
   --mcp-config "$MCP_CONFIG" \
   --max-turns "${AGENT_MAX_TURNS:-400}" \

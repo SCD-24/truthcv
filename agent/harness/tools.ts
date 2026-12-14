@@ -66,8 +66,21 @@ const TRUTHCV_ALLOWED_TOOL_NAMES = [
 /** The MCP server key of the truthcv tool surface the named grants apply to. */
 const TRUTHCV_SERVER_NAME = 'truthcv';
 
-/** Run-lifecycle tools the launcher owns; an apply session must neither see nor call them. */
-export const APPLY_SESSION_DENIED_TOOLS: readonly string[] = ['start_run', 'finish_run', 'finish_phase'];
+/** Run-lifecycle and discovery/screening tools the pipeline owns; an apply session must neither see nor call them. */
+export const APPLY_SESSION_DENIED_TOOLS: readonly string[] = [
+  'start_run',
+  'finish_run',
+  'finish_phase',
+  'harvest_postings',
+  'screen_posting',
+  'screen_and_record_posting',
+  'record_screening',
+  'filter_unscreened_urls',
+  'record_postings_seen',
+  'record_discovery_coverage',
+  'record_source_funnel',
+  'check_gmail_responses',
+];
 
 /** Finish tool that marks a single-posting apply session. */
 const APPLY_FINISH_TOOL = 'finish_application';
@@ -355,7 +368,9 @@ export function buildToolRegistry(
   // MCP-derived tools. Both are appended AFTER the allow-list filter (which
   // would deny their synthetic server) and before the sort, so the advertised
   // block stays byte-stable.
-  return [...mcp, READ_RUNBOOK_SECTION_TOOL, SCREEN_POSTING_TOOL, SCREEN_AND_RECORD_POSTING_TOOL, HARVEST_POSTINGS_TOOL].sort((a, b) =>
+  const builtins = [READ_RUNBOOK_SECTION_TOOL, SCREEN_POSTING_TOOL, SCREEN_AND_RECORD_POSTING_TOOL, HARVEST_POSTINGS_TOOL]
+    .filter((tool) => !deniedTools.includes(tool.toolName));
+  return [...mcp, ...builtins].sort((a, b) =>
     a.namespacedName.localeCompare(b.namespacedName),
   );
 }

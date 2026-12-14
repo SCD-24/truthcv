@@ -142,11 +142,14 @@ export const EMPTY_TURN_STOP_DETAIL = 'model repeatedly returned no content and 
  * `finish_run` because that call is what tells this deployment an outcome was
  * reported at all (see {@link LoopResult.finishRunExecuted}).
  */
-const EMPTY_TURN_MESSAGE =
-  'Your last turn returned no content and no tool calls, so nothing happened. That is never a ' +
-  'valid way to end. If you are finished, call finish_run now with an honest stopped_reason ' +
-  'describing what you did and what you left undone. Otherwise, carry on: state the next step ' +
-  'of your task and make the tool call it needs.';
+function emptyTurnMessage(finishToolName: string): string {
+  return (
+    'Your last turn returned no content and no tool calls, so nothing happened. That is never a ' +
+    `valid way to end. If you are finished, call ${finishToolName} now with an honest stopped_reason ` +
+    'describing what you did and what you left undone. Otherwise, carry on: state the next step ' +
+    'of your task and make the tool call it needs.'
+  );
+}
 
 /**
  * Default cap on CONSECUTIVE turns that produced content but still ended the
@@ -170,14 +173,22 @@ export const DEFAULT_FINISH_TOOL_NAME = 'finish_run';
  */
 export const UNFINISHED_STOP_DETAIL = 'model ended the run without calling finish_run, even after being reminded';
 
+function unfinishedStopDetail(finishToolName: string): string {
+  if (finishToolName === DEFAULT_FINISH_TOOL_NAME) return UNFINISHED_STOP_DETAIL;
+  return `model ended the run without calling ${finishToolName}, even after being reminded`;
+}
+
 /**
- * What the model is told after an "end" turn that left `finish_run`
- * uncalled, while the run still has a `finish_run` tool available.
+ * What the model is told after an "end" turn that left the session's finish
+ * tool uncalled, while the run still has that tool available.
  */
-const UNFINISHED_TURN_MESSAGE =
-  'Your last turn ended the run without calling finish_run. If work remains, make the next tool ' +
-  'call. If you are finished, or unable to continue, call finish_run now with an honest ' +
-  'stopped_reason describing what you did and what you left undone.';
+function unfinishedTurnMessage(finishToolName: string): string {
+  return (
+    `Your last turn ended the run without calling ${finishToolName}. If work remains, make the next tool ` +
+    `call. If you are finished, or unable to continue, call ${finishToolName} now with an honest ` +
+    'stopped_reason describing what you did and what you left undone.'
+  );
+}
 
 /**
  * Loop tuning. `maxTurns` is REQUIRED and is the hard cap: there is deliberately
@@ -916,9 +927,9 @@ function handleEnd(done: DoneEvent, state: LoopState, ctx: LoopContext): LoopRes
     state.unfinishedNudges += 1;
     const maxUnfinished = ctx.config.maxUnfinishedNudges ?? DEFAULT_MAX_UNFINISHED_NUDGES;
     if (state.unfinishedNudges > maxUnfinished) {
-      return finish('end', state, ctx, UNFINISHED_STOP_DETAIL);
+      return finish('end', state, ctx, unfinishedStopDetail(finishToolName));
     }
-    state.messages.push({ role: 'user', content: UNFINISHED_TURN_MESSAGE });
+    state.messages.push({ role: 'user', content: unfinishedTurnMessage(finishToolName) });
     ctx.onEvent?.(
       loopEvent('unfinishedTurn', state.turns, `unfinished turn ${state.unfinishedNudges} of ${maxUnfinished} — nudged the model`),
     );
@@ -933,7 +944,7 @@ function handleEnd(done: DoneEvent, state: LoopState, ctx: LoopContext): LoopRes
   if (state.emptyTurns > max) {
     return finish('end', state, ctx, EMPTY_TURN_STOP_DETAIL);
   }
-  state.messages.push({ role: 'user', content: EMPTY_TURN_MESSAGE });
+  state.messages.push({ role: 'user', content: emptyTurnMessage(finishToolName) });
   ctx.onEvent?.(loopEvent('emptyTurn', state.turns, `empty turn ${state.emptyTurns} of ${max} — nudged the model`));
   // Through capOrContinue like every other continuation: a nudged turn still
   // costs a provider request, so it must be held to `maxTurns` and must report
@@ -959,6 +970,7 @@ async function continueWithTools(done: DoneEvent, state: LoopState, ctx: LoopCon
     ctx.screeningAdapter,
     ctx.diagnostic,
     state.turns,
+    ctx.config.deniedTools,
   );
   state.messages.push(toolResultsMessage(results));
   // Latch the run's outcome-reporting call here, at the only place a tool is
@@ -1095,13 +1107,14 @@ async function executeTurnToolCalls(
   screeningAdapter?: ProviderAdapter,
   diagnostic?: DiagnosticTimer,
   turn?: number,
+  deniedTools?: readonly string[],
 ): Promise<ToolResult[]> {
   const results: ToolResult[] = new Array(calls.length);
   const { browser, other } = partitionByServer(calls, registry);
   const compound = other.filter((i) => calls[i].name === 'screen_and_record_posting');
   const remaining = other.filter((i) => calls[i].name !== 'screen_and_record_posting');
   const runOne = (i: number): Promise<void> =>
-    runToolCall(pool, calls, registry, maxContentChars, results, i, screeningAdapter, diagnostic, turn);
+    runToolCall(pool, calls, registry, maxContentChars, results, i, screeningAdapter, diagnostic, turn, deniedTools);
   // A saved feed screening must not wait behind a later browser harvest in the
   // same model turn. Errors remain per-call results; they cannot erase saves.
   await runPool(compound, concurrency, runOne);
@@ -1125,12 +1138,13 @@ async function runToolCall(
   screeningAdapter?: ProviderAdapter,
   diagnostic?: DiagnosticTimer,
   turn?: number,
+  deniedTools?: readonly string[],
 ): Promise<void> {
   const registered = registry.find((tool) => tool.namespacedName === calls[i].name);
   const toolName = registered?.namespacedName ?? 'unknown';
   await diagnostic!.time('tool', async () => {
     try {
-      results[i] = await executeToolCall(pool, calls[i], registry, maxContentChars, undefined, screeningAdapter);
+      results[i] = await executeToolCall(pool, calls[i], registry, maxContentChars, undefined, screeningAdapter, deniedTools);
     } catch (err) {
       results[i] = { toolCallId: calls[i].id, content: err instanceof Error ? err.message : String(err), isError: true };
     }
