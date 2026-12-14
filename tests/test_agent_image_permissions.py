@@ -28,21 +28,24 @@ def line_of(pattern: str) -> int:
 
 
 def test_build_outputs_are_chowned_to_node_after_the_npm_build():
+    """Runtime node_modules/ and dist/ must be owned by node before USER node."""
     build = line_of(r"^RUN npm run build")
-    chown = next(
-        (
-            n
-            for n, line in enumerate(DOCKERFILE.splitlines(), 1)
-            if n >= build and "chown -R node:node" in line
-        ),
-        None,
+    user_line = line_of(r"^USER node")
+    lines = DOCKERFILE.splitlines()
+    after_build = lines[build - 1 : user_line - 1]
+    has_chown_run = any("chown -R node:node" in line for line in after_build)
+    has_chown_copies = all(
+        any(
+            re.search(rf"^COPY\s+--from=\S+\s+--chown=node:node\s+\S+/{artifact}\b", line)
+            for line in after_build
+        )
+        for artifact in ("node_modules", "dist", "package.json")
     )
-    assert chown is not None, (
-        "nothing chowns the root-created node_modules/ and dist/ to node after "
-        "the npm build — USER node cannot read them on a builder that strips "
-        "'other' permissions"
+    assert has_chown_run or has_chown_copies, (
+        "nothing ensures build outputs (node_modules/, dist/, package.json) are "
+        "owned by node before USER node — USER node cannot read them on a "
+        "builder that strips 'other' permissions"
     )
-    assert chown < line_of(r"^USER node")
 
 
 def test_npm_npx_and_corepack_are_removed_after_the_prune():

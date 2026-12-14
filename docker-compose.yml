@@ -62,6 +62,12 @@ services:
       # Host storage location (DATA_DIR from .env) mounted at the fixed
       # in-container /app/data. Set DATA_DIR in .env to relocate host data.
       - ${DATA_DIR:-./data}:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/mcp/tools', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   # Optional local model runtime: `docker compose --profile ollama up`
   ollama:
@@ -151,12 +157,13 @@ services:
     build:
       context: .
       dockerfile: agent/Dockerfile
+    init: true
     depends_on:
       app:
-        # `app` serves the TruthCV MCP tools; it has no healthcheck of its own,
-        # so this is start-ordering only. daily-apply.sh's TRUTHCV_MCP_URL
-        # precondition is what actually catches an app that is up but not ready.
-        condition: service_started
+        # Wait for the app HTTP/MCP server to actually answer /mcp/tools before
+        # starting the supervisor so initial schedule refreshes do not race
+        # container boot.
+        condition: service_healthy
       browser:
         # Wait for the browser to actually be serving MCP, not merely started:
         # the agent aborts a run outright when it cannot reach the browser, and

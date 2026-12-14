@@ -32,6 +32,22 @@
 # NOTHING that renders a page is installed below — do not "fix" the absence of
 # a browser in this image by adding one back.
 
+# --- Stage 1: compile TypeScript harness and prune devDependencies ---
+FROM node:22.23.4-bookworm-slim AS builder
+
+WORKDIR /build
+
+# Build the harness (agent/harness/) as our own dependency, pinned exactly by
+# the lockfile — a rebuild today vs. next month must not silently change
+# behavior out from under an unattended run. Copy manifest + lockfile first so
+# this layer only rebuilds when dependencies change.
+COPY agent/package.json agent/package-lock.json ./
+RUN npm ci --include=dev
+COPY agent/tsconfig.json ./
+COPY agent/harness ./harness
+RUN npm run build && npm prune --omit=dev
+
+# --- Stage 2: minimal runtime image (no TypeScript/devDependencies/npm) ---
 FROM node:22.23.4-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -47,6 +63,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates tzdata jq \
  && rm -rf /var/lib/apt/lists/*
 
+# npm, npx and corepack are build tooling. Nothing at runtime calls them: the
+# entrypoint, daily-apply.sh and supervisor run `node` directly. Their bundled
+# packages carry fixable HIGH/CRITICAL CVEs, so remove them from the runtime
+# image altogether.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 # node:22-bookworm-slim already ships a `node` user at UID 1000 — reuse it
 # rather than create a second UID-1000 account, which fails (same reasoning
 # as the Jobs project's docker/Dockerfile).
@@ -59,34 +82,12 @@ RUN mkdir -p /app/agent /app/runs \
 
 WORKDIR /app/agent
 
-# Build the harness (agent/harness/) as our own dependency, pinned exactly by
-# the lockfile — the same reproducibility rationale that once applied to the
-# earlier CLI-based agent (historical, no longer used here): a rebuild today
-# vs. next month must not silently change behavior out from under an unattended
-# run. Copy the manifest + lockfile first so this layer only rebuilds when
-# dependencies actually change.
-COPY --chown=node:node agent/package.json agent/package-lock.json ./
-RUN npm ci --include=dev
-COPY --chown=node:node agent/tsconfig.json ./
-COPY --chown=node:node agent/harness ./harness
-# The chown is load-bearing, not tidiness. Both steps above run as root (USER
-# node is set at the end of this file), so node_modules/ and dist/ are
-# root-owned, and the chown at the top of this file cannot help — it runs
-# before npm creates either. Whether USER node can then read its own harness
-# is left to whatever "other" permission bits the BUILDER happened to give
-# root's files: buildkit's docker-container driver creates them 0770/0660,
-# with nothing for "other", and the run aborts at daily-apply.sh's
-# `agent harness not found: .../dist/harness/cli.js` — a permissions failure
-# reported as a missing file. Owning them makes the image independent of that.
-RUN npm run build && npm prune --omit=dev \
- && chown -R node:node /app/agent
-
-# npm, npx and corepack are build tooling. Nothing at runtime calls them: the
-# entrypoint, daily-apply.sh and supervisor run `node` directly. Their bundled
-# packages carry fixable HIGH/CRITICAL CVEs, so they go once the prune above
-# has finished with npm.
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
- && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+# Copy compiled harness + pruned production node_modules owned by `node` so
+# USER node can read them regardless of builder umask, without keeping
+# devDependencies or TypeScript sources in any runtime layer.
+COPY --from=builder --chown=node:node /build/package.json ./package.json
+COPY --from=builder --chown=node:node /build/node_modules ./node_modules
+COPY --from=builder --chown=node:node /build/dist ./dist
 
 # The agent's own files — its operating spec, its prompt, its MCP config, the
 # per-run script and the scheduling loop that invokes it (task t-3 of plan

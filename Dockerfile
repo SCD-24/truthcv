@@ -1,9 +1,9 @@
 # --- Stage 1: build the React/Vite frontend ---
 FROM node:22.23.4-slim AS web
 WORKDIR /web
-COPY web/package.json web/package-lock.json* ./
 RUN npm install -g npm@11.21.1
-RUN npm install
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
 # Copy only the build inputs. Copying the whole web/ directory would drag in
 # node_modules — which in a git worktree is a symlink to another checkout — on
 # top of the real node_modules npm just installed, and BuildKit refuses to
@@ -14,7 +14,7 @@ COPY web/src/ ./src/
 RUN npm run build
 
 # --- Stage 2: python runtime serving truthcv/ + the built bundle ---
-FROM python:3.11-slim AS app
+FROM python:3.12-slim AS app
 WORKDIR /app
 
 # System deps: WeasyPrint (cairo/pango/gdk-pixbuf) + pandoc for DOCX.
@@ -25,8 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libffi-dev fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt ./
 RUN pip install --no-cache-dir setuptools==84.2.1 wheel==0.48.0
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY truthcv/ ./truthcv/
