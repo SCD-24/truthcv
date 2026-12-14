@@ -47,12 +47,51 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm ci
+      - name: Lint
+        working-directory: web
+        run: npm run lint
+      - name: Typecheck
+        working-directory: web
+        run: npm run typecheck
       - name: Run tests
         working-directory: web
         run: npm test
       - name: Build
         working-directory: web
         run: npm run build
+
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: agent/package-lock.json
+      - name: Install dependencies
+        working-directory: agent
+        run: npm ci
+      - name: Typecheck
+        working-directory: agent
+        run: npm run typecheck
+      - name: Run tests
+        working-directory: agent
+        run: npm test
+      - name: Prompt render tests
+        run: bash agent/test-prompt-render.sh
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run browser interlock tests
+        run: node --test browser/session-server.test.js
 
   # agent/smoke-test.sh is the only gate that can catch the class of defect
   # `node --check` structurally cannot see — an ESM `require()` inside an

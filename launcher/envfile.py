@@ -18,11 +18,36 @@ import base64
 import os
 import secrets
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 MANAGED_HEADER = "# --- added by the TruthCV launcher ---"
+
+
+def _chmod_private(path: Path) -> None:
+    """Restrict a secrets file to owner read/write (0600) on POSIX hosts."""
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Atomically write ``text`` to ``path`` with 0600 permissions on POSIX."""
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+        _chmod_private(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def parse(text: str) -> dict[str, str]:
@@ -75,6 +100,7 @@ def backup(path: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     destination = path.with_name(f"{path.name}.backup-{stamp}")
     shutil.copy2(path, destination)
+    _chmod_private(destination)
     return destination
 
 
@@ -100,7 +126,7 @@ def ensure(env_path: Path, example_path: Path, required: dict[str, str]) -> Ensu
         lines = example_path.read_text(encoding="utf-8").splitlines()
         filled, appended = _apply(lines, required)
         text = "\n".join(lines) + "\n"
-        env_path.write_text(text, encoding="utf-8")
+        _write_private(env_path, text)
         return EnsureResult(created=True, filled=filled, appended=appended, values=parse(text))
 
     original = env_path.read_text(encoding="utf-8")
@@ -114,7 +140,7 @@ def ensure(env_path: Path, example_path: Path, required: dict[str, str]) -> Ensu
     lines = original.splitlines()
     filled, appended = _apply(lines, missing)
     text = "\n".join(lines) + "\n"
-    env_path.write_text(text, encoding="utf-8")
+    _write_private(env_path, text)
     return EnsureResult(
         filled=filled, appended=appended, backup_path=backup_path, values=parse(text)
     )
@@ -139,7 +165,7 @@ def set_value(env_path: Path, key: str, value: str) -> Path:
             break
     else:
         lines.append(f"{key}={value}")
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_private(env_path, "\n".join(lines) + "\n")
     return backup_path
 
 

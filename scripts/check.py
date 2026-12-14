@@ -83,6 +83,15 @@ def find_pytest(main_root: Path) -> list[str]:
     return [sys.executable, "-m", "pytest"]
 
 
+def find_lint_imports(main_root: Path) -> list[str]:
+    """The main checkout's venv lint-imports, else lint-imports on PATH."""
+    name = "Scripts/lint-imports.exe" if os.name == "nt" else "bin/lint-imports"
+    bin_path = main_root / ".venv" / name
+    if bin_path.is_file() and os.access(bin_path, os.X_OK):
+        return [str(bin_path)]
+    return ["lint-imports"]
+
+
 def find_npm() -> str:
     """npm on PATH, or exit 1 — there is no bundled fallback."""
     npm = shutil.which("npm")
@@ -94,9 +103,16 @@ def find_npm() -> str:
 
 def main(argv: list[str]) -> int:
     subcommand = argv[0] if argv else ""
-    if subcommand not in {"lint", "test", "test-python", "test-web", "test-agent"}:
+    if subcommand not in {
+        "lint",
+        "test",
+        "test-python",
+        "test-web",
+        "test-agent",
+        "test-browser",
+    }:
         print(
-            "usage: scripts/check.py {lint|test|test-python|test-web|test-agent}",
+            "usage: scripts/check.py {lint|test|test-python|test-web|test-agent|test-browser}",
             file=sys.stderr,
         )
         return 2
@@ -111,11 +127,15 @@ def main(argv: list[str]) -> int:
     link_node_modules(repo_root, main_root, "agent")
 
     pytest_cmd = find_pytest(main_root) + ["-q"]
+    lint_imports_cmd = find_lint_imports(main_root)
     npm = find_npm()
+    node = shutil.which("node") or "node"
 
     commands: list[list[str]]
     if subcommand == "lint":
         commands = [
+            lint_imports_cmd,
+            [npm, "--prefix", "web", "run", "lint"],
             [npm, "--prefix", "web", "run", "typecheck"],
             [npm, "--prefix", "agent", "run", "typecheck"],
         ]
@@ -124,11 +144,14 @@ def main(argv: list[str]) -> int:
             pytest_cmd,
             [npm, "--prefix", "web", "run", "test"],
             [npm, "--prefix", "agent", "run", "test"],
+            [node, "--test", "browser/session-server.test.js"],
         ]
     elif subcommand == "test-python":
         commands = [pytest_cmd]
     elif subcommand == "test-web":
         commands = [[npm, "--prefix", "web", "run", "test"]]
+    elif subcommand == "test-browser":
+        commands = [[node, "--test", "browser/session-server.test.js"]]
     else:
         commands = [[npm, "--prefix", "agent", "run", "test"]]
 
