@@ -287,8 +287,12 @@ def cooldown(
     resolved_cfg = agent_config_load() if cfg is None else cfg
     if agent_config_is_blocked(resolved_cfg, company):
         return CooldownStatus(in_cooldown=True, expires=None, blocked=True)
-    same_role_days = _same_role_days_from_cfg(resolved_cfg)
-    company_days = _company_days_from_cfg(resolved_cfg)
+    if cfg is None:
+        same_role_days = same_role_cooldown_days()
+        company_days = application_cooldown_days()
+    else:
+        same_role_days = _same_role_days_from_cfg(resolved_cfg)
+        company_days = _company_days_from_cfg(resolved_cfg)
     expiries = _screening_expiries(
         company, role, screenings=screenings, same_role_days=same_role_days
     ) + _application_expiries(
