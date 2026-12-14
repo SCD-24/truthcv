@@ -102,6 +102,26 @@ describe('searchDorks', () => {
     expect(saved.length).toBeGreaterThan(0);
     expect(errors).toContain('nope');
   });
+
+  it('stamps lastSearchAt inside the lock after the search executes, not before waiting for the lock', async () => {
+    let clock = NOW;
+    const sleeps: number[] = [];
+    const lock: Lock = async (fn) => {
+      // Simulate waiting 25s for another browser user to release the lock
+      clock += 25_000;
+      const result = await fn();
+      clock += 2_000;
+      return result;
+    };
+    await searchDorks(reqs(2), deps({
+      now: () => clock,
+      lock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    }));
+    // Second dork must wait ~15s after the first search actually ran (2s elapsed after lock exit -> 13s sleep),
+    // not 0ms because 25s were spent waiting for the lock before the first search!
+    expect(sleeps).toEqual([13_000]);
+  });
 });
 
 describe('discover pending-first ordering', () => {

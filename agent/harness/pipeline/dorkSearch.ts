@@ -101,6 +101,7 @@ async function searchOne(req: HarvestBoardRequest, d: DorkSearchDeps, ctx: { con
       ctx.consentTried = true;
       if (await tryPassGoogleConsent(d.call, r.url)) r = await harvestOne(req, d.call, d.errors);
     }
+    d.state.lastSearchAt = d.now();
     return r;
   });
 }
@@ -163,7 +164,6 @@ export async function searchDorks(dorks: HarvestBoardRequest[], d: DorkSearchDep
       outcome = { deferredReason: deferReason(d.state, kind) };
     } else {
       await pace(d);
-      d.state.lastSearchAt = d.now();
       const r = await searchOne(dorks[i], d, ctx);
       kind = trackBlock(d.state, r, d.now()) ? blockKind(r) : undefined;
       if (!isGoogleBlock(r)) pending.delete(i);
