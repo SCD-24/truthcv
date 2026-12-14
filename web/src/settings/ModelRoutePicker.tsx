@@ -4,8 +4,9 @@ import Button from "@mui/material/Button";
 import Alert from "@mui/material/Alert";
 import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
-import { listConnectionModels, testConnectionProvider } from "../api/client";
+import { testConnectionProvider } from "../api/client";
 import { ButtonSpinner } from "../components/ButtonSpinner";
+import { useConnectionModelsLoader } from "./ConnectionModelsContext";
 import { SettingsSection } from "./SettingsModal";
 import { ModelSelect } from "./ModelSelect";
 import { useSettingsAutosave } from "./SettingsAutosave";
@@ -96,6 +97,7 @@ export function ModelRoutePicker({
   const [effort, setEffort] = useState(restored?.effort ?? route?.effort ?? "");
   const requestId = useRef(0);
   const draftModel = useRef(restored?.model ?? route?.model ?? "");
+  const fetchConnectionModels = useConnectionModelsLoader();
 
   const reauthMessage = reauthWarning(connectedConnections.find((c) => c.provider === connection));
 
@@ -128,7 +130,7 @@ export function ModelRoutePicker({
     setModelsLoading(true);
     setModelsError(null);
     try {
-      const list = (await listConnectionModels(conn)) ?? [];
+      const list = await fetchConnectionModels(conn);
       if (id === requestId.current) setModels(list);
       return list;
     } catch (e) {

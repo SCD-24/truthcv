@@ -116,9 +116,17 @@ export function ApplicationsPage({
 
   /** Save an edited job posting onto its application from the posting modal. */
   async function savePosting(id: string, text: string) {
-    const updated = await updateApplication(id, { posting: text });
-    applyAttached(updated);
-    setPosting(null);
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await updateApplication(id, { posting: text });
+      applyAttached(updated);
+      setPosting(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save posting text.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   // The search box is debounced: the typed text lands in `debouncedQuery`
@@ -268,7 +276,7 @@ export function ApplicationsPage({
       >
         <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
           <Typography variant="body2" color="text.secondary">
-            {loading ? "Loading…" : query !== "" ? `${total} matching` : `${apps.length} tracked`}
+            {loading ? "Loading…" : query !== "" ? `${total} matching` : `${total} tracked`}
           </Typography>
           <TextField
             size="small"
