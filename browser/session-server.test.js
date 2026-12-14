@@ -10,7 +10,7 @@ const http = require("node:http");
 // below that drives createServer() over a real HTTP request.
 process.env.AGENT_API_TOKEN = "test-token-for-handler-tests";
 
-const { createSessionManager, hasLiveChrome, createServer } = require("./session-server.js");
+const { createSessionManager, hasLiveChrome, createServer, supervisorIdle } = require("./session-server.js");
 
 // A launch() double that behaves like a real ChildProcess: an EventEmitter
 // with pid/kill/killed, so tests can exercise the 'error'/'exit' handling
@@ -454,4 +454,28 @@ test("a launch that resolves with no process refuses instead of leaving an unclo
   // Also confirm close()/evict() are not left refusing a phantom reservation.
   assert.deepStrictEqual(m.close(), { closed: false });
   assert.deepStrictEqual(m.evict(), { evicting: false });
+});
+
+test("supervisorIdle fails closed on 403/500 JSON responses and malformed payloads", async () => {
+  let reply = { status: 403, body: { detail: "Forbidden" } };
+  const stub = http.createServer((_req, res) => {
+    res.writeHead(reply.status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${stub.address().port}/status`;
+
+  try {
+    await assert.rejects(() => supervisorIdle(url), /HTTP 403/);
+    reply = { status: 500, body: { detail: "error" } };
+    await assert.rejects(() => supervisorIdle(url), /HTTP 500/);
+    reply = { status: 200, body: { status: "ok" } };
+    await assert.rejects(() => supervisorIdle(url), /boolean 'running'/);
+    reply = { status: 200, body: { running: true } };
+    assert.strictEqual(await supervisorIdle(url), false);
+    reply = { status: 200, body: { running: false } };
+    assert.strictEqual(await supervisorIdle(url), true);
+  } finally {
+    await new Promise((resolve) => stub.close(resolve));
+  }
 });

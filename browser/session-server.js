@@ -408,18 +408,26 @@ function createSessionManager(deps) {
 // ---------------------------------------------------------------------------
 // Real side effects
 // ---------------------------------------------------------------------------
-function supervisorIdle() {
+function supervisorIdle(statusUrl = `http://agent:${AGENT_CONTROL_PORT}/status`) {
   return new Promise((resolve, reject) => {
     const req = http.get(
-      `http://agent:${AGENT_CONTROL_PORT}/status`,
+      statusUrl,
       { timeout: 5000, headers: { "X-Agent-Token": TOKEN } },
       (res) => {
         let body = "";
         res.on("data", (c) => (body += c));
         res.on("end", () => {
+          if (res.statusCode !== 200) {
+            reject(new Error(`supervisor status returned HTTP ${res.statusCode}`));
+            return;
+          }
           try {
             const parsed = JSON.parse(body);
-            resolve(parsed.running !== true);
+            if (!parsed || typeof parsed.running !== "boolean") {
+              reject(new Error("supervisor status missing boolean 'running' field"));
+              return;
+            }
+            resolve(!parsed.running);
           } catch (err) {
             reject(err);
           }
@@ -593,7 +601,7 @@ function createServer(manager) {
   });
 }
 
-module.exports = { createSessionManager, createServer, tokenOk, hasLiveChrome };
+module.exports = { createSessionManager, createServer, tokenOk, hasLiveChrome, supervisorIdle };
 
 if (require.main === module) {
   const manager = createSessionManager({
