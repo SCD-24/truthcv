@@ -43,6 +43,9 @@ const DIALOG_ROLES = ['dialog', 'alertdialog'];
 /** Roles of clickable consent controls. */
 const CONSENT_CONTROL_ROLES = ['button', 'link'];
 
+/** Trailing-recommendation headings whose section and everything below are unrelated job cards. */
+const TRAILING_NOISE_HEADING_RE = /^(?:similar jobs|ähnliche jobs|related jobs|verwandte jobs|more jobs like this|weitere (?:ähnliche )?jobs|people also viewed|nutzer haben sich auch angesehen)\b/i;
+
 /** Consent-banner names. */
 const CONSENT_NAME_RE = /cookie|consent|gdpr|privacy (?:preferences|settings|choices)/i;
 
@@ -125,6 +128,7 @@ export function pruneSnapshot(snapshot: string): string {
     if (skipBelow >= 0 && indent > skipBelow) continue;
     skipBelow = -1;
     const node = parseNode(line.trim());
+    if (node && node.role === 'heading' && TRAILING_NOISE_HEADING_RE.test(node.name.trim())) break;
     if (node && isDropped(node)) { skipBelow = indent; continue; }
     if (node && isConsent(node, lines, i)) { i = subtreeEnd(lines, i) - 1; continue; }
     const text = node ? flatten(node, line) : line.trim();

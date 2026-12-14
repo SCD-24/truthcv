@@ -96,4 +96,20 @@ describe('pruneSnapshot', () => {
     expect(pruneSnapshot(FIXTURE)).toBe(out);
     expect(pruneSnapshot('- paragraph: a\n- paragraph: a')).toBe('a');
   });
+  it.each(['Similar jobs', 'Ähnliche Jobs', 'Related jobs', 'Verwandte Jobs'])(
+    'strips trailing %s recommendation sections',
+    (heading) => {
+      const snap = [
+        '- heading "Staff Engineer" [level=1]',
+        '- paragraph: Real posting content stays.',
+        `- heading "${heading}" [level=2]`,
+        '- heading "Unrelated Role at OtherCo" [level=3]',
+        '- paragraph: €90,000 German required',
+      ].join('\n');
+      const pruned = pruneSnapshot(snap);
+      expect(pruned).toContain('Real posting content stays.');
+      expect(pruned).not.toContain('Unrelated Role');
+      expect(pruned).not.toContain('€90,000');
+    },
+  );
 });

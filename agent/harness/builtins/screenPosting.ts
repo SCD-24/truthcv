@@ -226,15 +226,24 @@ const SCREENING_SYSTEM_PROMPT =
   'remote arrangement nor a location and nothing else fails, use verdict "deferred" so the ' +
   'operator decides. Remote postings are not checked against areas.';
 
-/** Build the isolated conversation's one user turn from the tool arguments. */
+/** Max characters of posting text included in the screening prompt.
+ * Full args.postingText is still handed untouched to persistEvidence. */
+const MAX_SCREENING_POSTING_CHARS = 16_000;
+
+/** Build the isolated conversation's one user turn from the tool arguments.
+ * Posting text comes before Profile/Criteria so screening the same posting
+ * against multiple profiles shares a maximal cacheable prefix. */
 function buildScreeningPrompt(args: ScreenPostingArgs): string {
+  const body = args.postingText.length > MAX_SCREENING_POSTING_CHARS
+    ? `${args.postingText.slice(0, MAX_SCREENING_POSTING_CHARS)}\n[posting text truncated]`
+    : args.postingText;
   return (
-    `Profile: ${args.profile}\n\n` +
-    `Criteria:\n${args.criteria}\n\n` +
     `Posting company: ${args.company}\n` +
     `Posting role: ${args.role}\n` +
     `Posting URL: ${args.url}\n\n` +
-    `Posting text:\n${args.postingText}`
+    `Posting text:\n${body}\n\n` +
+    `Profile: ${args.profile}\n\n` +
+    `Criteria:\n${args.criteria}`
   );
 }
 
