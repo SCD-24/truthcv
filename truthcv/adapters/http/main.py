@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -371,13 +372,23 @@ async def mcp_diagnostics_json_rpc_endpoint(request: Request):
     return StreamingResponse(iter([body]), status_code=status_code, headers=headers)
 
 
+# Only rendered/uploaded CV and cover-letter documents may be fetched via
+# /api/download/{name}; secrets.enc, YAML/JSON stores, and scratch text files
+# sit flat in data_dir() and must never be served.
+_DOWNLOADABLE_FILE_RE = re.compile(
+    r"^(?:cv|cover_letter|canonical_cv|jobs_[0-9a-f]+|profile)(?:_[A-Za-z0-9._-]+)?\.(?:pdf|docx)$"
+)
+
+
 @app.get("/api/download/{name}")
 def download(name: str) -> FileResponse:
     """Serve a generated file from the data volume (rendered CVs)."""
     if "/" in name or "\\" in name or ".." in name:
         raise HTTPException(status_code=400, detail="Invalid file name.")
+    if not _DOWNLOADABLE_FILE_RE.match(name):
+        raise HTTPException(status_code=404, detail="File not found.")
     path = data_dir() / name
-    if not path.exists():
+    if not path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
     return FileResponse(str(path), filename=name)
 
