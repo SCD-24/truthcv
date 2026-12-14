@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from urllib.parse import urlparse
+
+from truthcv.domain.truth.emailalias import ALIAS_PREFIX, company_slug
+from truthcv.infra.identity.company import company_identity_key
 
 
 @dataclass
@@ -70,6 +73,7 @@ def _company_token(company: str) -> str:
     return ""
 
 
+SCORE_TRACKING_ALIAS = 10
 SCORE_SENDER_DOMAIN = 6
 SCORE_ATS_PLATFORM = 4
 SCORE_COMPANY = 2
@@ -179,26 +183,60 @@ def _confidence(score: int, both_matched: bool) -> str:
     return "low"
 
 
-def _score_app(app, domain: str, family: str, text: str) -> tuple[int, MatchResult] | None:
+def _tcv_alias_slug(to: str) -> str:
+    """Extract the bare `<slug>` from a `+tcv_<slug>@...` recipient in `To`, or ''."""
+    if not to:
+        return ""
+    for _name, addr in getaddresses([to]):
+        local, _, _domain = addr.strip().lower().partition("@")
+        if "+" not in local:
+            continue
+        _, _, tag = local.partition("+")
+        if tag.startswith(ALIAS_PREFIX):
+            slug = tag[len(ALIAS_PREFIX) :].strip("_")
+            if slug:
+                return slug
+    return ""
+
+
+def _score_alias(app, alias_slug: str) -> tuple[int, list[str]]:
+    """Score a `+tcv_<slug>` recipient match against an application's company."""
+    if not alias_slug:
+        return 0, []
+    company = getattr(app, "company", "") or ""
+    candidates = {company_slug(company), company_slug(company_identity_key(company))}
+    candidates.discard("")
+    if alias_slug in candidates:
+        return SCORE_TRACKING_ALIAS, [f"tracking alias matched +{ALIAS_PREFIX}{alias_slug}"]
+    return 0, []
+
+
+def _score_app(
+    app, domain: str, family: str, text: str, alias_slug: str = ""
+) -> tuple[int, MatchResult] | None:
     """Score one application against a message; None when nothing matched."""
+    alias_score, alias_evidence = _score_alias(app, alias_slug)
     score, evidence = _score_domain(app, domain, family)
     text_score, text_evidence, hits = _score_text(app, text)
-    score += text_score
+    score += alias_score + text_score
     if score <= 0:
         return None
     label = getattr(app, "company", "") or "Application"
     if getattr(app, "role", ""):
         label = f"{label} — {app.role}"
     confidence = _confidence(score, hits == 2)
-    return score, MatchResult(app.id, label, confidence, evidence + text_evidence)
+    return score, MatchResult(app.id, label, confidence, alias_evidence + evidence + text_evidence)
 
 
-def match_message(applications: list, *, sender: str, subject: str, snippet: str) -> MatchResult | None:
+def match_message(
+    applications: list, *, sender: str, subject: str, snippet: str, to: str = ""
+) -> MatchResult | None:
     """Best-matching application for a message, or None when none or a tie."""
     domain = sender_domain(sender)
     family = _ats_family(domain)
     text = _normalize(f"{subject} {snippet}")
-    results = (_score_app(app, domain, family, text) for app in applications)
+    alias_slug = _tcv_alias_slug(to)
+    results = (_score_app(app, domain, family, text, alias_slug) for app in applications)
     scored = [r for r in results if r is not None]
     if not scored:
         return None

@@ -85,12 +85,14 @@ class _AlwaysReturnsClient(FakeGmailClient):
         return [{"id": "m1"}]
 
 
-def _confirm_matching(keyword_by_statement: dict[str, str]):
-    """jev.confirm fake: confirms a statement when its keyword is in the state text."""
+def _confirm_many_matching(keyword_by_statement: dict[str, str]):
+    """jev.confirm_many fake: confirms each statement when its keyword is in the state text."""
 
-    def fake(statement, state):
-        keyword = keyword_by_statement.get(statement)
-        return bool(keyword) and keyword in state
+    def fake(statements, state):
+        return {
+            name: bool(keyword_by_statement.get(stmt)) and keyword_by_statement[stmt] in state
+            for name, stmt in statements.items()
+        }
 
     return fake
 
@@ -194,8 +196,8 @@ def test_matched_rejection_and_interview_auto_apply_with_evidence(monkeypatch, d
     monkeypatch.setattr(service, "build_gmail_client", lambda: client)
     monkeypatch.setattr(
         service.jev,
-        "confirm",
-        _confirm_matching(
+        "confirm_many",
+        _confirm_many_matching(
             {
                 service._CONFIRM_STATEMENTS["rejection"][0]: "Rejected update",
                 service._CONFIRM_STATEMENTS["interview"][0]: "Interview invite",
@@ -235,7 +237,7 @@ def test_jev_decline_leaves_status_and_suggestion_pending(monkeypatch, data_dir)
     meta = _metadata("m1", "Recruiter <no-reply@acme.example>", "Update", "Mon, 1 Jan 2024 00:00:00 +0000", "regret")
     client = FakeGmailClient(messages_by_query={query: [{"id": "m1"}]}, metadata_by_id={"m1": meta})
     monkeypatch.setattr(service, "build_gmail_client", lambda: client)
-    monkeypatch.setattr(service.jev, "confirm", lambda statement, state: False)
+    monkeypatch.setattr(service.jev, "confirm_many", lambda statements, state: {k: False for k in statements})
 
     service.run_sync(force=True)
 
@@ -270,8 +272,8 @@ def test_low_confidence_match_does_not_auto_apply(monkeypatch, data_dir):
     monkeypatch.setattr(service, "build_gmail_client", lambda: client)
     monkeypatch.setattr(
         service.jev,
-        "confirm",
-        _confirm_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "Acme Corp rejected your application"}),
+        "confirm_many",
+        _confirm_many_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "Acme Corp rejected your application"}),
     )
 
     service.run_sync(force=True)
@@ -377,8 +379,8 @@ def test_draft_with_non_draft_sibling_company_is_not_a_candidate(monkeypatch, da
     monkeypatch.setattr(service, "build_gmail_client", lambda: client)
     monkeypatch.setattr(
         service.jev,
-        "confirm",
-        _confirm_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "Rejected update"}),
+        "confirm_many",
+        _confirm_many_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "Rejected update"}),
     )
 
     service.run_sync(force=True)
@@ -614,8 +616,8 @@ def test_metadata_prefetch_still_processes_messages_in_application_order(monkeyp
     monkeypatch.setattr(service, "build_gmail_client", lambda: client)
     monkeypatch.setattr(
         service.jev,
-        "confirm",
-        _confirm_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "regret"}),
+        "confirm_many",
+        _confirm_many_matching({service._CONFIRM_STATEMENTS["rejection"][0]: "regret"}),
     )
 
     result = service.run_sync(force=True)
@@ -823,3 +825,52 @@ def test_confirm_fail_open_on_bad_response_shape(data_dir, monkeypatch):
 
     _install_fake_urlopen(monkeypatch, handler)
     assert jev.confirm("This is a rejection.", "body text") is False
+
+
+def test_confirm_many_batches_classification_into_single_request(data_dir, monkeypatch):
+    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.data)
+        calls.append(body)
+        return {
+            "answers": {
+                "rejection": {"noul": 0.1},
+                "interview": {"noul": 0.9},
+            }
+        }
+
+    _install_fake_urlopen(monkeypatch, handler)
+    classification, status = service._classify_message("Interview invite", "Let's meet Tuesday.")
+    assert (classification, status) == ("interview", "Interviewing")
+    assert len(calls) == 1
+    assert set(calls[0]["questions"]) == {"rejection", "interview"}
+
+
+def test_match_message_uses_tcv_tracking_alias_on_to_header(data_dir):
+    from truthcv.domain.gmailsync.matcher import match_message
+
+    app = _make_app(company="RobCo GmbH", website="", application_url="")
+    matched = match_message(
+        [app],
+        sender="No Reply <noreply@generic-ats.example>",
+        subject="Your application",
+        snippet="Thanks for applying",
+        to="Glenn <glenn+tcv_robco_gmbh@example.com>",
+    )
+    assert matched is not None
+    assert matched.application_id == app.id
+    assert matched.confidence == "high"
+    assert any("tcv_robco_gmbh" in ev for ev in matched.evidence)
+
+
+def test_run_sync_deduplicates_identical_queries(monkeypatch, data_dir):
+    save_answers(Answers(email="me@example.com"))
+    _make_app(company="Acme Corp", role="Role A", website="https://acme.example", status="Applied")
+    _make_app(company="Acme Corp", role="Role B", website="https://acme.example", status="Applied")
+    client = FakeGmailClient()
+    monkeypatch.setattr(service, "build_gmail_client", lambda: client)
+
+    service.run_sync(force=True)
+    assert len(client.queries) == 1
