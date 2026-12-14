@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { Alert, Box, Button, Paper, Stack, TextField, Typography } from "@mui/material";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
 import { updateAgentConfig } from "../api/client";
 import type { AgentConfig, LocationRule } from "../api/types";
 import { ButtonSpinner } from "../components/ButtonSpinner";

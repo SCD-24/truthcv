@@ -47,36 +47,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb x11vnc novnc websockify openbox procps libbrotli1 \
  && rm -rf /var/lib/apt/lists/*
 
-# Install @playwright/mcp globally — the Playwright image ships node,
-# so `npm install -g` works immediately.
+# Install @playwright/mcp globally and the Chromium build that THIS package's
+# bundled playwright-core expects in a single RUN layer so /root/.npm is never
+# persisted in an intermediate layer.
 #
 # Pinned (not @latest): this package's CLI is the sandbox that decides which
 # filesystem paths browser_file_upload may resolve (see entrypoint.sh), and an
 # unpinned upgrade can silently change that surface under us — which is
 # exactly what broke the /app/data/canonical_cv.pdf upload this pin fixes.
-# Bump deliberately; re-check `npx @playwright/mcp@<version> --help` for the
-# file-access options (currently --output-dir and
-# --allow-unrestricted-file-access; there is no explicit allow-roots flag) and
-# re-verify browser_file_upload against /app/data before rolling the pin.
-RUN npm install -g @playwright/mcp@0.0.79
-
-# Then install the Chromium build that THIS @playwright/mcp expects.
+# Bump deliberately; re-check `playwright-mcp --help` for the file-access
+# options (currently --output-dir and --allow-unrestricted-file-access; there
+# is no explicit allow-roots flag) and re-verify browser_file_upload against
+# /app/data before rolling the pin.
 #
-# The base image ships the browsers matching its own tag (v1.64.1 ->
-# its own pinned chromium build), but the pinned @playwright/mcp bundles its own
-# playwright-core, independent of the base image's version, and looks for the
-# Chromium build that copy expects (chromium-1237 at the time of writing). The two drift apart silently: the MCP server starts and answers
-# its healthcheck, so the container reports healthy, and only an actual
-# browser_navigate fails — "expected executable at
-# /ms-playwright/chromium-1237/chrome-linux64/chrome". A whole unattended run
-# reaches zero applications that way.
-#
-# Installing through the MCP package's own playwright-core is what keeps the
-# two in step: it resolves the version the server will actually ask for, so
-# this stays correct when the package updates. PLAYWRIGHT_BROWSERS_PATH puts it
-# beside the base image's copies rather than in root's home.
+# Installing through the MCP package's own playwright-core keeps Chromium in
+# step with what the server actually asks for, without downloading a second
+# copy via npx. PLAYWRIGHT_BROWSERS_PATH puts it beside the base image's copies
+# rather than in root's home.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN npx --yes playwright-core@$(node -p "require('/usr/lib/node_modules/@playwright/mcp/node_modules/playwright-core/package.json').version") install chromium \
+RUN npm install -g @playwright/mcp@0.0.79 \
+ && node /usr/lib/node_modules/@playwright/mcp/node_modules/playwright-core/cli.js install chromium \
  && rm -rf /root/.npm
 
 # Create mount points:

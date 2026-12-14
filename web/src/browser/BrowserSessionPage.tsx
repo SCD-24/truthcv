@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Alert, AppBar, Box, Button, Stack, Toolbar, Typography } from "@mui/material";
+import Alert from "@mui/material/Alert";
+import AppBar from "@mui/material/AppBar";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Stack from "@mui/material/Stack";
+import Toolbar from "@mui/material/Toolbar";
+import Typography from "@mui/material/Typography";
 import getRfb, { type RFB } from "./rfb";
 import { Countdown } from "./Countdown";
 
@@ -74,27 +80,33 @@ export function BrowserSessionPage() {
   // was in the way. `url` alone cannot do it: the retry is at the same URL.
   const [attempt, setAttempt] = useState(0);
   const [deadline, setDeadline] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const rfbRef = useRef<RFB | null>(null);
-  // Set just before a Reload-initiated disconnect, so the disconnect
-  // listener below can tell "operator hit Reload" apart from "the server
-  // actually closed the session" — only the latter should end the page.
-  const reloadingRef = useRef(false);
+  const mountedRef = useRef(true);
   // Set once a failure has put the page in "unavailable" state, so the
   // disconnect that noVNC fires right after doesn't clobber it back to
-  // "closed". Deliberately separate from `reloadingRef`: the disconnect
-  // handler CONSUMES that flag (resets it to false), while this one is only
-  // checked, so a Reload after a failed handshake still needs to clear it
-  // itself (done at the top of `connect()`).
+  // "closed". Cleared per connection in `connect()`.
   const failedRef = useRef(false);
   // Set when noVNC reports the RFB handshake actually completed, so an
   // unclean disconnect can say whether the viewport never connected at all
   // or connected and then dropped. Cleared per connection in `connect()`.
   const connectedRef = useRef(false);
 
-  // Open the session on mount, and again on every retry (`attempt`).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Open the session on mount, whenever `url` changes, and on every retry (`attempt`).
   useEffect(() => {
     let live = true;
+    setState("starting");
+    setMessage("");
+    setConflictUrl(null);
+    setDeadline(null);
     openBrowserSession(url)
       .then((s) => {
         if (!live) return;
@@ -162,15 +174,13 @@ export function BrowserSessionPage() {
     rfb.clipViewport = true;
     rfb.scaleViewport = true;
     rfb.addEventListener("connect", () => {
+      if (rfbRef.current !== rfb) return;
       connectedRef.current = true;
     });
     rfb.addEventListener("disconnect", (e: CustomEvent<{ clean?: boolean }>) => {
-      if (reloadingRef.current) {
-        // This disconnect was Reload tearing down the old socket on its way
-        // to a new one, not the session actually ending — swallow it.
-        reloadingRef.current = false;
-        return;
-      }
+      // Ignore disconnects from superseded or torn-down RFB instances (Reload,
+      // unmount, or URL switch clears `rfbRef.current` before calling disconnect()).
+      if (rfbRef.current !== rfb) return;
       if (failedRef.current) return;
       // noVNC sets `clean: false` for every failure, including the one the
       // relay produces: `truthcv/adapters/http/browser_stream.py` closes a socket it refuses
@@ -200,6 +210,7 @@ export function BrowserSessionPage() {
     // looked identical to a normal close — the operator saw "Closed" for a
     // session that never actually connected. Surface it distinctly.
     rfb.addEventListener("securityfailure", (e: CustomEvent<{ reason?: string }>) => {
+      if (rfbRef.current !== rfb) return;
       failedRef.current = true;
       setState("unavailable");
       setMessage(e.detail?.reason || "The viewport could not connect to the browser.");
@@ -212,16 +223,17 @@ export function BrowserSessionPage() {
     if (state !== "live" || rfbRef.current) return;
     connect();
     return () => {
-      rfbRef.current?.disconnect();
+      const prev = rfbRef.current;
       rfbRef.current = null;
+      prev?.disconnect();
     };
   }, [state]);
 
   function onReload() {
-    if (!rfbRef.current) return;
-    reloadingRef.current = true;
-    rfbRef.current.disconnect();
+    const prev = rfbRef.current;
+    if (!prev) return;
     rfbRef.current = null;
+    prev.disconnect();
     connect();
   }
 
@@ -263,13 +275,17 @@ export function BrowserSessionPage() {
   }, [state]);
 
   async function onDone() {
+    if (closing) return;
+    setClosing(true);
     try {
       await closeBrowserSession();
     } catch {
       // The session is going away either way; the operator does not need to
       // hear about a failure to close something they are finished with.
+    } finally {
+      if (mountedRef.current) setClosing(false);
     }
-    setState("closed");
+    if (mountedRef.current) setState("closed");
   }
 
   /** Close the session that is in the way, then open this one. The refusal
@@ -291,16 +307,16 @@ export function BrowserSessionPage() {
     // refusal. Bounded: a stuck session still lands back on a screen with a
     // working button rather than spinning forever.
     const until = Date.now() + CLOSE_WAIT_MS;
-    while (Date.now() < until) {
+    while (mountedRef.current && Date.now() < until) {
       try {
         const open = await getBrowserSession();
-        if (!open.open) break;
+        if (!open.open || !mountedRef.current) break;
       } catch {
         break; // The retry will surface whatever is wrong.
       }
       await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS));
     }
-    setAttempt((n) => n + 1);
+    if (mountedRef.current) setAttempt((n) => n + 1);
   }
 
   const back = (
@@ -379,7 +395,7 @@ export function BrowserSessionPage() {
           <Button size="small" onClick={onReload}>
             Reload
           </Button>
-          <Button size="small" variant="contained" onClick={onDone}>
+          <Button size="small" variant="contained" disabled={closing} onClick={onDone}>
             Done
           </Button>
         </Toolbar>

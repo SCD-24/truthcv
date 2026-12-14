@@ -6,6 +6,7 @@ import Typography from "@mui/material/Typography";
 import { getRouting, listConnections } from "../api/client";
 import type { ConnectionList, Routing } from "../api/types";
 import { AccountsSection } from "../settings/AccountsSection";
+import { ConnectionModelsProvider } from "../settings/ConnectionModelsContext";
 import { DefaultModelSection } from "../settings/DefaultModelSection";
 import { TaskModelsSection } from "../settings/TaskModelsSection";
 import { useModelRoutingReload, useModelRoutingReloadComplete } from "./ModelRoutingSession";
@@ -20,6 +21,7 @@ export function ModelRoutingPage() {
   const connectionRequest = useRef(0);
   const mounted = useRef(false);
   const [attempt, setAttempt] = useState(0);
+  const [modelsVersion, setModelsVersion] = useState(0);
   const [connections, setConnections] = useState<ConnectionList | null>(null);
   const [routing, setRouting] = useState<Routing | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function ModelRoutingPage() {
       if (!mounted.current || request !== connectionRequest.current) return;
       setConnections(list);
       setConnectionError(null);
+      setModelsVersion((v) => v + 1);
     }).catch((e: unknown) => {
       if (mounted.current && request === connectionRequest.current) {
         setConnectionError(e instanceof Error ? e.message : "Couldn't refresh accounts.");
@@ -72,9 +75,11 @@ export function ModelRoutingPage() {
     {connections && routing && <>
       {!connections.encryptionAvailable && <Alert severity="warning">Set <code>ENCRYPTION_KEY</code> in your <code>.env</code> to save keys securely. Until then TruthCV falls back to keys in the environment.</Alert>}
       <AccountsSection list={connections} onChanged={refreshConnections} />
-      <DefaultModelSection connections={connections.connections} routing={routing} onSaved={setRouting} autosave />
-      <TaskModelsSection connections={connections.connections} routing={routing} onSaved={setRouting} />
-      <AgentModelSection connections={connections.connections} routing={routing} onSaved={setRouting} />
+      <ConnectionModelsProvider key={`${reload}-${attempt}-${modelsVersion}`}>
+        <DefaultModelSection connections={connections.connections} routing={routing} onSaved={setRouting} autosave />
+        <TaskModelsSection connections={connections.connections} routing={routing} onSaved={setRouting} />
+        <AgentModelSection connections={connections.connections} routing={routing} onSaved={setRouting} />
+      </ConnectionModelsProvider>
     </>}
   </Stack>;
 }

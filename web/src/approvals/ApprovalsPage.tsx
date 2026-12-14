@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -72,13 +72,18 @@ import { categoryLabel, categoryOf } from "./rejectionCategories";
 function CoverLetterSection({
   record,
   letterStyle,
+  draftCache,
+  onPostingTextSaved,
 }: {
   record: ScreeningRecord;
   letterStyle: { length: string; presetId?: string };
+  draftCache: Map<string, CoverLetterDraft | null>;
+  onPostingTextSaved: (id: string, text: string) => void;
 }) {
-  const [draft, setDraft] = useState<CoverLetterDraft | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [text, setText] = useState("");
+  const cached = draftCache.has(record.id) ? (draftCache.get(record.id) ?? null) : undefined;
+  const [draft, setDraft] = useState<CoverLetterDraft | null>(cached ?? null);
+  const [loaded, setLoaded] = useState(cached !== undefined);
+  const [text, setText] = useState(cached?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showPosting, setShowPosting] = useState(false);
@@ -93,17 +98,35 @@ function CoverLetterSection({
   });
 
   useEffect(() => {
-    let live = true;
-    getScreeningLetter(record.id).then((d) => {
-      if (!live) return;
-      setDraft(d);
-      setText(d?.text ?? "");
+    setPostingText(record.postingText);
+  }, [record.postingText]);
+
+  useEffect(() => {
+    if (draftCache.has(record.id)) {
+      const hit = draftCache.get(record.id) ?? null;
+      setDraft(hit);
+      setText(hit?.text ?? "");
       setLoaded(true);
-    });
+      return;
+    }
+    let live = true;
+    getScreeningLetter(record.id)
+      .then((d) => {
+        draftCache.set(record.id, d);
+        if (!live) return;
+        setDraft(d);
+        setText(d?.text ?? "");
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (!live) return;
+        setError(String(e));
+        setLoaded(true);
+      });
     return () => {
       live = false;
     };
-  }, [record.id]);
+  }, [record.id, draftCache]);
 
   async function generate(opts?: {
     approvals?: CoverLetterApprovals;
@@ -118,6 +141,7 @@ function CoverLetterSection({
       : { length: letterStyle.length, presetId: letterStyle.presetId };
     try {
       const d = await generateScreeningLetter(record.id, { ...opts, ...style });
+      draftCache.set(record.id, d);
       setDraft(d);
       setText(d.text);
       setBlockedClaims([]);
@@ -156,6 +180,7 @@ function CoverLetterSection({
     setError("");
     try {
       const d = await saveScreeningLetter(record.id, text);
+      draftCache.set(record.id, d);
       setDraft(d);
       setText(d.text);
     } catch (e) {
@@ -171,6 +196,7 @@ function CoverLetterSection({
     try {
       const r = await setScreeningPostingText(record.id, postingTextDraft);
       setPostingText(r.postingText);
+      onPostingTextSaved(record.id, r.postingText);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -443,6 +469,8 @@ function PendingCard({
   onSaveUrl,
   onMarkApplied,
   letterStyle,
+  draftCache,
+  onPostingTextSaved,
 }: {
   letterStyle: { length: string; presetId?: string };
   record: ScreeningRecord;
@@ -453,6 +481,8 @@ function PendingCard({
   onDecide: (id: string, approval: "approved" | "rejected") => void;
   onSaveUrl: (id: string, url: string) => void;
   onMarkApplied: (id: string) => void;
+  draftCache: Map<string, CoverLetterDraft | null>;
+  onPostingTextSaved: (id: string, text: string) => void;
 }) {
   
   return (
@@ -490,7 +520,12 @@ function PendingCard({
               .
             </Alert>
           ) : null}
-          <CoverLetterSection record={record} letterStyle={letterStyle} />
+          <CoverLetterSection
+            record={record}
+            letterStyle={letterStyle}
+            draftCache={draftCache}
+            onPostingTextSaved={onPostingTextSaved}
+          />
         </Box>
         <Stack spacing={1}>
           <Button
@@ -1063,6 +1098,9 @@ export function ApprovalsPage() {
   // Companies with at least one open research contradiction: the agent will
   // not apply to these until it is resolved, so each affected card says so.
   const [contestedCompanies, setContestedCompanies] = useState<Set<string>>(new Set());
+  const draftCacheRef = useRef<Map<string, CoverLetterDraft | null>>(new Map());
+  const updatePostingText = (id: string, text: string) =>
+    setPending((rows) => rows.map((r) => (r.id === id ? { ...r, postingText: text } : r)));
 
   useEffect(() => {
     let live = true;
@@ -1375,6 +1413,8 @@ export function ApprovalsPage() {
                     onSaveUrl={saveUrl}
                     onMarkApplied={markApplied}
                     letterStyle={letterStyle}
+                    draftCache={draftCacheRef.current}
+                    onPostingTextSaved={updatePostingText}
                   />
                 ))}
               </Stack>

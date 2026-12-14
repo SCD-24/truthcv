@@ -10,7 +10,8 @@ import IconButton from "@mui/material/IconButton";
 import CloseIcon from "@mui/icons-material/Close";
 import Alert from "@mui/material/Alert";
 import Typography from "@mui/material/Typography";
-import { updateOnboarding } from "../api/client";
+import { getJevSettings, updateOnboarding } from "../api/client";
+import type { JevSettings } from "../api/types";
 import { JobSearchPolicySection } from "./JobSearchPolicySection";
 import { SettingsAutosaveProvider, useSettingsAutosaveCoordinator } from "./SettingsAutosave";
 import { JevSection } from "./JevSection";
@@ -69,7 +70,26 @@ function SettingsModalContent({ onClose, initialSection, onNavigate }: ModalProp
   const autosave = useSettingsAutosaveCoordinator();
   const [closeBlocked, setCloseBlocked] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [jev, setJev] = useState<JevSettings | null>(null);
+  const [jevLoadError, setJevLoadError] = useState<string | null>(null);
   const closing = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    getJevSettings()
+      .then((s) => {
+        if (!alive) return;
+        setJev(s);
+        setJevLoadError(null);
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setJevLoadError(e instanceof Error ? e.message : "Couldn't load Jev settings.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   async function requestClose(afterFlush?: () => Promise<void>) {
     if (closing.current) return;
@@ -116,9 +136,12 @@ function SettingsModalContent({ onClose, initialSection, onNavigate }: ModalProp
         <Stack spacing={3}>
             <JobSearchPolicySection />
 
-            <JevSection />
+            <JevSection jev={jev} jevLoadError={jevLoadError} onJevChange={setJev} />
 
             <GmailSection
+              jev={jev}
+              jevLoadError={jevLoadError}
+              onJevChange={setJev}
               onOpenEmailResponses={
                 onNavigate
                   ? () => {

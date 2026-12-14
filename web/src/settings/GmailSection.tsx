@@ -56,11 +56,23 @@ function RefreshExpiryWarning({
  * the Email responses page; `onOpenEmailResponses` links there. */
 export function GmailSection({
   onOpenEmailResponses,
+  jev: controlledJev,
+  jevLoadError,
+  onJevChange,
 }: {
   /** Opens the Email responses page; the link shows only while tracking is on. */
   onOpenEmailResponses?: () => void;
+  jev?: JevSettings | null;
+  jevLoadError?: string | null;
+  onJevChange?: (next: JevSettings) => void;
 }) {
-  const [jev, setJev] = useState<JevSettings | null>(null);
+  const isControlled = controlledJev !== undefined;
+  const [uncontrolledJev, setUncontrolledJev] = useState<JevSettings | null>(null);
+  const jev = isControlled ? controlledJev : uncontrolledJev;
+  const setJev = (next: JevSettings) => {
+    if (isControlled) onJevChange?.(next);
+    else setUncontrolledJev(next);
+  };
   const [gmail, setGmail] = useState<GmailStatus | null>(null);
   const [toggling, setToggling] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -73,19 +85,24 @@ export function GmailSection({
 
   useEffect(() => {
     let alive = true;
-    Promise.all([getJevSettings(), getGmailStatus()])
-      .then(([j, g]) => {
-        if (!alive) return;
-        setJev(j);
-        setGmail(g);
-      })
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "Couldn't load Gmail settings."),
-      );
+    const req = isControlled
+      ? getGmailStatus().then((g) => {
+          if (!alive) return;
+          setGmail(g);
+        })
+      : Promise.all([getJevSettings(), getGmailStatus()]).then(([j, g]) => {
+          if (!alive) return;
+          setUncontrolledJev(j);
+          setGmail(g);
+        });
+    req.catch((e: unknown) => {
+      if (!alive) return;
+      setError(e instanceof Error ? e.message : "Couldn't load Gmail settings.");
+    });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [isControlled]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -150,14 +167,16 @@ export function GmailSection({
     }
   }
 
+  const loadError = error ?? (isControlled ? jevLoadError ?? null : null);
+
   if (!jev || !gmail) {
     return (
       <SettingsSection
         title="Gmail"
         description="Track replies to submitted applications by reading Gmail."
       >
-        {error ? (
-          <Alert severity="error">{error}</Alert>
+        {loadError ? (
+          <Alert severity="error">{loadError}</Alert>
         ) : (
           <Typography color="text.secondary">Loading…</Typography>
         )}

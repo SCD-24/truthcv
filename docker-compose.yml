@@ -62,6 +62,12 @@ services:
       # Host storage location (DATA_DIR from .env) mounted at the fixed
       # in-container /app/data. Set DATA_DIR in .env to relocate host data.
       - ${DATA_DIR:-./data}:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/mcp/tools', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   # Optional local model runtime: `docker compose --profile ollama up`
   ollama:
@@ -121,20 +127,21 @@ services:
       # this setting. Raise both together or neither.
       - SESSION_GRACE_MS=${SESSION_GRACE_MS:-180000}
     healthcheck:
-      # Probe the MCP HTTP port with a simple GET. The base image ships node,
-      # so this is a cheap, safe check.
+      # Probe both the MCP HTTP port (8931) and the attended session server
+      # (8932) with simple GETs. The base image ships node, so this is a cheap,
+      # safe check.
       #
       # ANY HTTP response counts as healthy and the status code is deliberately
       # NOT interpreted. MCP's streamable-HTTP transport answers a bare GET -
       # no session id, no `Accept: text/event-stream` - with a 4xx by design
-      # (400/405/406 depending on version), so a healthy @playwright/mcp never
-      # returns 200 here. Asserting 200 would leave this container permanently
-      # unhealthy and hang the `agent` service's service_healthy gate below,
-      # forever, against a browser that is working perfectly. Only a connection
-      # error or a timeout means the server is not listening. agent/smoke-test.sh
-      # and agent/daily-apply.sh's probe_browser() use the same rule; keep all
-      # three in step.
-      test: ["CMD", "node", "-e", "const r=require('http').get('http://localhost:8931/mcp',{timeout:5000},()=>process.exit(0));r.on('timeout',()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1))"]
+      # (400/405/406 depending on version), and `/session` answers unauthenticated
+      # GETs with 403, so neither returns 200 here. Asserting 200 would leave
+      # this container permanently unhealthy and hang the `agent` service's
+      # service_healthy gate below, forever, against a browser that is working
+      # perfectly. Only a connection error or a timeout means a server is not
+      # listening. agent/smoke-test.sh and agent/daily-apply.sh's probe_browser()
+      # use the same rule for MCP; keep them in step.
+      test: ["CMD", "node", "-e", "const http=require('http');const p=u=>new Promise((ok,no)=>{const r=http.get(u,{timeout:4000},res=>{res.resume();ok()});r.on('timeout',()=>{r.destroy();no()});r.on('error',no)});Promise.all([p('http://localhost:'+(process.env.BROWSER_MCP_PORT||8931)+'/mcp'),p('http://localhost:'+(process.env.SESSION_SERVER_PORT||8932)+'/session')]).then(()=>process.exit(0),()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -150,12 +157,13 @@ services:
     build:
       context: .
       dockerfile: agent/Dockerfile
+    init: true
     depends_on:
       app:
-        # `app` serves the TruthCV MCP tools; it has no healthcheck of its own,
-        # so this is start-ordering only. daily-apply.sh's TRUTHCV_MCP_URL
-        # precondition is what actually catches an app that is up but not ready.
-        condition: service_started
+        # Wait for the app HTTP/MCP server to actually answer /mcp/tools before
+        # starting the supervisor so initial schedule refreshes do not race
+        # container boot.
+        condition: service_healthy
       browser:
         # Wait for the browser to actually be serving MCP, not merely started:
         # the agent aborts a run outright when it cannot reach the browser, and

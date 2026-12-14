@@ -217,13 +217,13 @@ def test_app_stage_pins_pip_tooling_before_requirements():
 
 
 def test_web_stage_pins_exact_npm_before_install():
-    """The web build stage must upgrade npm to an exact 11.x.y pin before its npm install."""
+    """The web build stage must upgrade npm to an exact 11.x.y pin before its npm ci."""
     stage = _web_stage_text()
     match = re.search(r"^RUN npm install -g npm@(\S+)\s*$", stage, flags=re.MULTILINE)
     assert match, "web stage has no 'RUN npm install -g npm@<version>' line"
     assert re.fullmatch(r"11\.\d+\.\d+", match.group(1)), (
         f"web stage npm pin {match.group(1)!r} is not an exact 11.x.y version"
     )
-    npm_install = re.search(r"^RUN npm install\s*$", stage, flags=re.MULTILINE)
-    assert npm_install, "web stage has no 'RUN npm install' line"
-    assert match.start() < npm_install.start(), "npm pin must run before 'RUN npm install'"
+    npm_install = re.search(r"^RUN npm ci\s*$", stage, flags=re.MULTILINE)
+    assert npm_install, "web stage has no 'RUN npm ci' line"
+    assert match.start() < npm_install.start(), "npm pin must run before 'RUN npm ci'"

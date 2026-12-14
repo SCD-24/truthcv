@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -10,22 +10,6 @@ import { useWizard } from "./wizard/store";
 import { SideNav } from "./nav/SideNav";
 import { SettingsModal } from "./settings/SettingsModal";
 import { ModelRoutingSession } from "./modelRouting/ModelRoutingSession";
-import { ModelRoutingPage } from "./modelRouting/ModelRoutingPage";
-import { ApplicationsPage } from "./applications/ApplicationsPage";
-import { FilledFormPage } from "./applications/FilledFormPage";
-import { AnalyticsPage } from "./analytics/AnalyticsPage";
-import { AgentsPage } from "./agents/AgentsPage";
-import { JobBoardsPage } from "./jobboards/JobBoardsPage";
-import { ScreeningsPage } from "./screenings/ScreeningsPage";
-import { CompanyResearchPage } from "./companyresearch/CompanyResearchPage";
-import { ApprovalsPage } from "./approvals/ApprovalsPage";
-import { UploadCvPage } from "./cv/UploadCvPage";
-import { TruthFilePage } from "./truth/TruthFilePage";
-import { ManualPage } from "./manual/ManualPage";
-import { WritingStylePage } from "./writingStyle/WritingStylePage";
-import { DocumentEditPage } from "./documents/DocumentEditPage";
-import { EmailResponsesPage } from "./emailResponses/EmailResponsesPage";
-import { OnboardingPage } from "./onboarding/OnboardingPage";
 import { Tour } from "./tour/Tour";
 import {
   getOnboarding,
@@ -35,17 +19,64 @@ import {
 } from "./api/client";
 import { ROUTES } from "./routes";
 
-// Lazy: pulls in @novnc/novnc's RFB client, which uses top-level await and
-// is otherwise the only reason the whole bundle needs an es2022 build
-// target (see vite.config.ts). Splitting it into its own chunk keeps that
-// requirement — and the ~1MB noVNC payload — off every other route, and
-// keeps it out of tests that render <App/> without visiting this route.
+// Route-level code splitting keeps the initial shell chunk well under 500 kB
+// and isolates heavy dependencies (e.g. @novnc/novnc) to their own route.
+const ModelRoutingPage = lazy(() =>
+  import("./modelRouting/ModelRoutingPage").then((m) => ({ default: m.ModelRoutingPage })),
+);
+const ApplicationsPage = lazy(() =>
+  import("./applications/ApplicationsPage").then((m) => ({ default: m.ApplicationsPage })),
+);
+const FilledFormPage = lazy(() =>
+  import("./applications/FilledFormPage").then((m) => ({ default: m.FilledFormPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import("./analytics/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
+);
+const AgentsPage = lazy(() =>
+  import("./agents/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const JobBoardsPage = lazy(() =>
+  import("./jobboards/JobBoardsPage").then((m) => ({ default: m.JobBoardsPage })),
+);
+const ScreeningsPage = lazy(() =>
+  import("./screenings/ScreeningsPage").then((m) => ({ default: m.ScreeningsPage })),
+);
+const CompanyResearchPage = lazy(() =>
+  import("./companyresearch/CompanyResearchPage").then((m) => ({
+    default: m.CompanyResearchPage,
+  })),
+);
+const ApprovalsPage = lazy(() =>
+  import("./approvals/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })),
+);
+const UploadCvPage = lazy(() =>
+  import("./cv/UploadCvPage").then((m) => ({ default: m.UploadCvPage })),
+);
+const TruthFilePage = lazy(() =>
+  import("./truth/TruthFilePage").then((m) => ({ default: m.TruthFilePage })),
+);
+const ManualPage = lazy(() =>
+  import("./manual/ManualPage").then((m) => ({ default: m.ManualPage })),
+);
+const WritingStylePage = lazy(() =>
+  import("./writingStyle/WritingStylePage").then((m) => ({ default: m.WritingStylePage })),
+);
+const DocumentEditPage = lazy(() =>
+  import("./documents/DocumentEditPage").then((m) => ({ default: m.DocumentEditPage })),
+);
+const EmailResponsesPage = lazy(() =>
+  import("./emailResponses/EmailResponsesPage").then((m) => ({ default: m.EmailResponsesPage })),
+);
+const OnboardingPage = lazy(() =>
+  import("./onboarding/OnboardingPage").then((m) => ({ default: m.OnboardingPage })),
+);
 const BrowserSessionPage = lazy(() =>
   import("./browser/BrowserSessionPage").then((m) => ({ default: m.BrowserSessionPage })),
 );
 
-/** Fallback shown while the lazy-loaded BrowserSessionPage chunk downloads. */
-function BrowserSessionLoading() {
+/** Fallback shown while a lazy-loaded route chunk downloads. */
+function RouteLoading() {
   return (
     <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
       <CircularProgress size={24} sx={{ color: "var(--attest)" }} />
@@ -105,48 +136,75 @@ function BootError({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** Hook: pending-approvals badge count, refreshed on every navigation. A
- * sequence ref guards against a slow request landing after (and clobbering
- * the count set by) a faster one issued from a later navigation. */
-function usePendingApprovalsBadge(pathname: string): number {
+const BADGE_MIN_INTERVAL_MS = 15_000;
+
+/** Hook: pending-approvals badge count, refreshed on navigation once the app is
+ * ready (throttled across rapid navigations unless leaving /approvals). */
+function usePendingApprovalsBadge(pathname: string, enabled: boolean): number {
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const seqRef = useRef(0);
+  const prevPathRef = useRef<string | null>(null);
+  const lastFetchedAtRef = useRef(0);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
+    if (!enabled) return;
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = pathname;
+    const now = Date.now();
+    const leavingSource = prevPath === ROUTES.approvals || pathname === ROUTES.approvals;
+    if (lastFetchedAtRef.current > 0 && !leavingSource && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
+      return;
+    }
+    let alive = true;
     const seq = ++seqRef.current;
     listPendingApprovals()
       .then((rows) => {
-        if (seq === seqRef.current) setPendingApprovals(rows.length);
+        if (!alive || seq !== seqRef.current) return;
+        lastFetchedAtRef.current = Date.now();
+        setPendingApprovals(rows.length);
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh, pathname]);
+    return () => {
+      alive = false;
+    };
+  }, [pathname, enabled]);
 
   return pendingApprovals;
 }
 
-/** Hook: sign-in-queue badge count, refreshed on every navigation. Same
- * shape as the pending-approvals badge above; the count is sites the agent
- * could not get past a sign-in wall on. */
-function useSigninQueueBadge(pathname: string): number {
+/** Hook: sign-in-queue badge count, refreshed on navigation once the app is
+ * ready (throttled across rapid navigations unless leaving sign-in pages). */
+function useSigninQueueBadge(pathname: string, enabled: boolean): number {
   const [signinSites, setSigninSites] = useState(0);
   const seqRef = useRef(0);
+  const prevPathRef = useRef<string | null>(null);
+  const lastFetchedAtRef = useRef(0);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
+    if (!enabled) return;
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = pathname;
+    const now = Date.now();
+    const relevantRoute =
+      prevPath === ROUTES.jobBoards ||
+      prevPath === ROUTES.browserSession ||
+      pathname === ROUTES.jobBoards;
+    if (lastFetchedAtRef.current > 0 && !relevantRoute && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
+      return;
+    }
+    let alive = true;
     const seq = ++seqRef.current;
     getSigninQueue()
       .then((queue) => {
-        if (seq === seqRef.current) setSigninSites(queue.sites.length);
+        if (!alive || seq !== seqRef.current) return;
+        lastFetchedAtRef.current = Date.now();
+        setSigninSites(queue.sites.length);
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh, pathname]);
+    return () => {
+      alive = false;
+    };
+  }, [pathname, enabled]);
 
   return signinSites;
 }
@@ -183,52 +241,50 @@ function TopLevelRoutes({
     navigate(ROUTES.documentEdit, { state: { editRequest: req } });
 
   return (
-    <Routes>
-      <Route path="/" element={<Navigate to={ROUTES.analytics} replace />} />
-      <Route
-        path={ROUTES.onboarding}
-        element={<OnboardingPage onComplete={onOnboardingComplete} />}
-      />
-      <Route path={ROUTES.analytics} element={<AnalyticsPage />} />
-      <Route
-        path={ROUTES.applications}
-        element={<ApplicationsPage onEditDocument={onEditDocument} />}
-      />
-      <Route
-        path={ROUTES.filledForm}
-        element={<FilledFormPage />}
-      />
-      <Route path={ROUTES.agents} element={<AgentsPage />} />
-      <Route path={ROUTES.modelRouting} element={<ModelRoutingPage />} />
-      <Route path={ROUTES.jobBoards} element={<JobBoardsPage />} />
-      <Route path={ROUTES.screenings} element={<ScreeningsPage />} />
-      <Route
-        path={ROUTES.companyResearch}
-        element={<CompanyResearchPage />}
-      />
-      <Route path={ROUTES.approvals} element={<ApprovalsPage />} />
-      <Route
-        path={ROUTES.uploadCv}
-        element={<UploadCvPage onDone={() => navigate(ROUTES.analytics)} />}
-      />
-      <Route path={ROUTES.truthFile} element={<TruthFilePage />} />
-      <Route path={ROUTES.documentEdit} element={<DocumentEditPage />} />
-      <Route path={ROUTES.manual} element={<ManualPage />} />
-      <Route path={ROUTES.writingStyle} element={<WritingStylePage />} />
-      <Route
-        path={ROUTES.emailResponses}
-        element={<EmailResponsesPage onOpenSettings={onOpenSettings} />}
-      />
-      <Route
-        path={ROUTES.browserSession}
-        element={
-          <Suspense fallback={<BrowserSessionLoading />}>
-            <BrowserSessionPage />
-          </Suspense>
-        }
-      />
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+    <Suspense fallback={<RouteLoading />}>
+      <Routes>
+        <Route path="/" element={<Navigate to={ROUTES.analytics} replace />} />
+        <Route
+          path={ROUTES.onboarding}
+          element={<OnboardingPage onComplete={onOnboardingComplete} />}
+        />
+        <Route path={ROUTES.analytics} element={<AnalyticsPage />} />
+        <Route
+          path={ROUTES.applications}
+          element={<ApplicationsPage onEditDocument={onEditDocument} />}
+        />
+        <Route
+          path={ROUTES.filledForm}
+          element={<FilledFormPage />}
+        />
+        <Route path={ROUTES.agents} element={<AgentsPage />} />
+        <Route path={ROUTES.modelRouting} element={<ModelRoutingPage />} />
+        <Route path={ROUTES.jobBoards} element={<JobBoardsPage />} />
+        <Route path={ROUTES.screenings} element={<ScreeningsPage />} />
+        <Route
+          path={ROUTES.companyResearch}
+          element={<CompanyResearchPage />}
+        />
+        <Route path={ROUTES.approvals} element={<ApprovalsPage />} />
+        <Route
+          path={ROUTES.uploadCv}
+          element={<UploadCvPage onDone={() => navigate(ROUTES.analytics)} />}
+        />
+        <Route path={ROUTES.truthFile} element={<TruthFilePage />} />
+        <Route path={ROUTES.documentEdit} element={<DocumentEditPage />} />
+        <Route path={ROUTES.manual} element={<ManualPage />} />
+        <Route path={ROUTES.writingStyle} element={<WritingStylePage />} />
+        <Route
+          path={ROUTES.emailResponses}
+          element={<EmailResponsesPage onOpenSettings={onOpenSettings} />}
+        />
+        <Route
+          path={ROUTES.browserSession}
+          element={<BrowserSessionPage />}
+        />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
   );
 }
 
@@ -241,14 +297,15 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const pendingApprovals = usePendingApprovalsBadge(location.pathname);
-  const signinSites = useSigninQueueBadge(location.pathname);
+  const onboardingIncomplete = onboarding !== null && !onboarding.complete;
+  const badgesEnabled = bootstrap === "ready" && !onboardingIncomplete;
+  const pendingApprovals = usePendingApprovalsBadge(location.pathname, badgesEnabled);
+  const signinSites = useSigninQueueBadge(location.pathname, badgesEnabled);
 
   if (bootstrap === "pending") return <BootSplash />;
   if (bootstrap === "error") return <BootError onRetry={retryBootstrap} />;
 
   // Gate every route but Onboarding itself until onboarding is complete.
-  const onboardingIncomplete = onboarding !== null && !onboarding.complete;
   const showOnboardingGate =
     onboardingIncomplete && location.pathname !== ROUTES.onboarding;
 

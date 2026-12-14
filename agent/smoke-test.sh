@@ -22,6 +22,35 @@ pass=0; fail=0
 ok()  { echo "  PASS  $*"; pass=$((pass+1)); }
 bad() { echo "  FAIL  $*"; fail=$((fail+1)); }
 
+_SMOKE_TMP="$(mktemp -d /tmp/truthcv-smoke-XXXXXX)"
+_SMOKE_PIDS=()
+_smoke_cleanup() {
+  if [[ ${#_SMOKE_PIDS[@]} -gt 0 ]]; then
+    kill "${_SMOKE_PIDS[@]}" 2>/dev/null || true
+    wait "${_SMOKE_PIDS[@]}" 2>/dev/null || true
+  fi
+  rm -rf "$_SMOKE_TMP"
+}
+trap _smoke_cleanup EXIT
+
+wait_for_port() {
+  local port="$1"
+  node -e '
+    const net = require("net");
+    const port = Number(process.argv[1]);
+    const deadline = Date.now() + 5000;
+    function probe() {
+      const s = net.connect({ host: "127.0.0.1", port }, () => { s.destroy(); process.exit(0); });
+      s.on("error", () => {
+        s.destroy();
+        if (Date.now() >= deadline) process.exit(1);
+        setTimeout(probe, 50);
+      });
+    }
+    probe();
+  ' "$port" 2>/dev/null
+}
+
 AGENT_DIR="${AGENT_DIR:-/app/agent}"
 RUN_LOG_DIR="${RUN_LOG_DIR:-/app/runs}"
 BROWSER_MCP_URL="${BROWSER_MCP_URL:-http://browser:8931/mcp}"
@@ -125,15 +154,16 @@ fi
 # then shut it down.  We use a tiny inline node harness so no nc/curl needed.
 _SUPER_PORT=19099
 _SUPER_TOKEN="smoke-test-token-$$"
+_SUPER_LOG="$_SMOKE_TMP/supervisor-smoke.log"
 AGENT_API_TOKEN="$_SUPER_TOKEN" \
 AGENT_CONTROL_PORT="$_SUPER_PORT" \
 RUN_ONCE="" \
 DAILY_APPLY="/bin/true" \
-  node "$AGENT_DIR/supervisor.js" >/tmp/supervisor-smoke.log 2>&1 &
+  node "$AGENT_DIR/supervisor.js" >"$_SUPER_LOG" 2>&1 &
 _SUPER_PID=$!
+_SMOKE_PIDS+=("$_SUPER_PID")
 
-# Give the server a moment to start
-sleep 1
+wait_for_port "$_SUPER_PORT" || true
 
 if SUPER_TOKEN="$_SUPER_TOKEN" node -e '
   const http = require("http");
@@ -162,7 +192,7 @@ if SUPER_TOKEN="$_SUPER_TOKEN" node -e '
 ' 2>/dev/null; then
   ok "supervisor: unauthenticated -> 403, authenticated GET /status -> JSON with 'running'"
 else
-  bad "supervisor auth or GET /status check failed (see /tmp/supervisor-smoke.log)"
+  bad "supervisor auth or GET /status check failed (log: $(tr '\n' ' ' <"$_SUPER_LOG" | head -c 200))"
 fi
 
 kill "$_SUPER_PID" 2>/dev/null
@@ -180,9 +210,9 @@ wait "$_SUPER_PID" 2>/dev/null
 # network egress and no curl/nc.
 _CFG_PORT=19098
 _CFG_TOKEN="smoke-config-token-$$"
-_CFG_STUB="/tmp/agent-config-stub-$$.mjs"
-_CFG_OUT="/tmp/agent-config-smoke-$$.out"
-_CFG_ERR="/tmp/agent-config-smoke-$$.err"
+_CFG_STUB="$_SMOKE_TMP/agent-config-stub.mjs"
+_CFG_OUT="$_SMOKE_TMP/agent-config-smoke.out"
+_CFG_ERR="$_SMOKE_TMP/agent-config-smoke.err"
 _CFG_BASE="http://127.0.0.1:$_CFG_PORT/mcp"
 
 # .mjs, not .js: /tmp has no package.json, so a .js file there would be loaded
@@ -214,11 +244,11 @@ http.createServer((req, res) => {
 STUB
 
 STUB_TOKEN="$_CFG_TOKEN" STUB_PORT="$_CFG_PORT" \
-  node "$_CFG_STUB" >/tmp/agent-config-stub-$$.log 2>&1 &
+  node "$_CFG_STUB" >"$_SMOKE_TMP/agent-config-stub.log" 2>&1 &
 _CFG_PID=$!
+_SMOKE_PIDS+=("$_CFG_PID")
 
-# Give the stub a moment to start
-sleep 1
+wait_for_port "$_CFG_PORT" || true
 
 # The `config` endpoint path.  Note FAKE_AGENT_CONFIG is deliberately NOT set:
 # it short-circuits before the HTTP branch and would make this check vacuous.
@@ -279,8 +309,6 @@ else
   bad "agent-config.js unreachable app: expected silent exit 1, got exit $_CFG_RC, stdout '$(cat "$_CFG_OUT")', stderr '$(tr '\n' ' ' <"$_CFG_ERR")'"
 fi
 
-rm -f "$_CFG_STUB" "$_CFG_OUT" "$_CFG_ERR" "/tmp/agent-config-stub-$$.log"
-
 # --- Scheduler honours the enabled toggle -------------------------------------
 
 # The agent-level `enabled` flag lives on the Agents page and is fetched by
@@ -293,10 +321,14 @@ rm -f "$_CFG_STUB" "$_CFG_OUT" "$_CFG_ERR" "/tmp/agent-config-stub-$$.log"
 # insists they disagree. A pass needs both halves: the true side proves the
 # slot really came round, without which the false side's silence means nothing.
 _GATE_OK=1
-_GATE_STUB="/tmp/agent-gate-stub-$$.mjs"
+_GATE_STUB="$_SMOKE_TMP/agent-gate-stub.mjs"
 
-# Slot = the minute containing now+70s, so the wait below is 18-78s.
-_GATE_TS=$(( $(date +%s) + 70 ))
+# Pick the earliest upcoming minute boundary that is at least 10s away, so the
+# wait is 10-69s rather than always skipping an extra minute.
+_GATE_NOW=$(date +%s)
+_GATE_SEC=$(( _GATE_NOW % 60 ))
+_GATE_OFFSET=$(( _GATE_SEC <= 50 ? 60 - _GATE_SEC : 120 - _GATE_SEC ))
+_GATE_TS=$(( _GATE_NOW + _GATE_OFFSET ))
 # Resolved in UTC, and the stub below serves runTimezone:"UTC", so the slot the
 # supervisor computes is the slot this test waits for whatever the host's TZ or
 # RUN_TIMEZONE happens to be.
@@ -329,16 +361,16 @@ GATESTUB
 start_gate_side() {
   local want="$1" cfg_port="$2" sup_port="$3"
   STUB_ENABLED="$want" STUB_PORT="$cfg_port" STUB_RUN_AT="$_GATE_HHMM" \
-    node "$_GATE_STUB" >"/tmp/agent-gate-stub-$want-$$.log" 2>&1 &
+    node "$_GATE_STUB" >"$_SMOKE_TMP/agent-gate-stub-$want.log" 2>&1 &
   local stub_pid=$!
-  sleep 1
+  wait_for_port "$cfg_port" || true
   AGENT_API_TOKEN="gate-token-$$" \
   AGENT_CONTROL_PORT="$sup_port" \
   AGENT_CONFIG_JS="$AGENT_DIR/agent-config.js" \
   TRUTHCV_MCP_URL="http://127.0.0.1:$cfg_port/mcp" \
   RUN_ONCE="" \
   DAILY_APPLY="/bin/true" \
-    node "$AGENT_DIR/supervisor.js" >"/tmp/agent-gate-super-$want-$$.log" 2>&1 &
+    node "$AGENT_DIR/supervisor.js" >"$_SMOKE_TMP/agent-gate-super-$want.log" 2>&1 &
   echo "$stub_pid $!"
 }
 
@@ -366,14 +398,24 @@ gate_started() {
 
 read -r _GATE_OFF_STUB _GATE_OFF_SUP <<<"$(start_gate_side false 19096 19094)"
 read -r _GATE_ON_STUB  _GATE_ON_SUP  <<<"$(start_gate_side true  19097 19095)"
+_SMOKE_PIDS+=("$_GATE_OFF_STUB" "$_GATE_OFF_SUP" "$_GATE_ON_STUB" "$_GATE_ON_SUP")
 
-# +8s past the slot: the scheduler arms a setTimeout for it, so the run starts
-# within milliseconds of the slot, not on the next poll.
-_GATE_WAIT=$(( _GATE_SLOT + 8 - $(date +%s) ))
+# Sleep until the slot boundary, then poll up to 8s for enabled:true to fire
+# instead of always burning a full 8s post-slot sleep.
+_GATE_WAIT=$(( _GATE_SLOT - $(date +%s) ))
 [[ $_GATE_WAIT -gt 0 ]] && sleep "$_GATE_WAIT"
 
+_GATE_ON_RAN="false"
+_GATE_DEADLINE=$(( _GATE_SLOT + 8 ))
+while [[ $(date +%s) -le $_GATE_DEADLINE ]]; do
+  _GATE_ON_RAN=$(gate_started 19095)
+  if [[ "$_GATE_ON_RAN" == "true" ]]; then
+    sleep 1
+    break
+  fi
+  sleep 0.5
+done
 _GATE_OFF_RAN=$(gate_started 19094)
-_GATE_ON_RAN=$(gate_started 19095)
 
 kill "$_GATE_OFF_SUP" "$_GATE_ON_SUP" "$_GATE_OFF_STUB" "$_GATE_ON_STUB" 2>/dev/null
 wait "$_GATE_OFF_SUP" "$_GATE_ON_SUP" "$_GATE_OFF_STUB" "$_GATE_ON_STUB" 2>/dev/null
@@ -381,7 +423,7 @@ wait "$_GATE_OFF_SUP" "$_GATE_ON_SUP" "$_GATE_OFF_STUB" "$_GATE_ON_STUB" 2>/dev/
 if [[ "$_GATE_ON_RAN" == "true" ]]; then
   ok "scheduler fires the $_GATE_HHMM slot when the agent config says enabled:true"
 else
-  bad "scheduler did NOT fire the $_GATE_HHMM slot with enabled:true (got '$_GATE_ON_RAN') - the enabled:false result below proves nothing; see /tmp/agent-gate-super-true-$$.log"
+  bad "scheduler did NOT fire the $_GATE_HHMM slot with enabled:true (got '$_GATE_ON_RAN') - the enabled:false result below proves nothing (log: $(tr '\n' ' ' <"$_SMOKE_TMP/agent-gate-super-true.log" | head -c 200))"
   _GATE_OK=0
 fi
 
@@ -390,10 +432,8 @@ if [[ "$_GATE_OFF_RAN" == "false" ]]; then
     && ok "scheduler holds the same slot when the agent config says enabled:false" \
     || bad "enabled:false did not run, but the enabled:true control did not run either - result is not evidence"
 else
-  bad "scheduler ran with enabled:false (got '$_GATE_OFF_RAN') - the Agents page toggle does not stop unattended runs; see /tmp/agent-gate-super-false-$$.log"
+  bad "scheduler ran with enabled:false (got '$_GATE_OFF_RAN') - the Agents page toggle does not stop unattended runs (log: $(tr '\n' ' ' <"$_SMOKE_TMP/agent-gate-super-false.log" | head -c 200))"
 fi
-
-rm -f "$_GATE_STUB" "/tmp/agent-gate-stub-true-$$.log" "/tmp/agent-gate-stub-false-$$.log"
 
 # --- Reachability ------------------------------------------------------------
 

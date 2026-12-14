@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Table, TableHead, TableBody, TableRow, TableCell, Tooltip, Collapse, Alert, Box } from "@mui/material";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Collapse from "@mui/material/Collapse";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import Tooltip from "@mui/material/Tooltip";
 import type { BoardBreakdown, RunRecord } from "../api/types";
 import { FUNNEL_COLUMNS, formatCount, funnelTotals, mismatchMessage, sourceLabel } from "./runFunnel";
 import { RunSourceUrls } from "./RunSourceUrls";

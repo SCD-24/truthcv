@@ -215,8 +215,10 @@ BROWSER_UPLOAD_ROOT_DIR="${BROWSER_UPLOAD_ROOT_DIR:-/app}"
 log "playwright/mcp upload/output root: $BROWSER_UPLOAD_ROOT_DIR (covers /app/data)"
 
 log "starting @playwright/mcp on port $BROWSER_MCP_PORT..."
+# Invoke the globally installed playwright-mcp binary directly instead of `npx`
+# so container startup never hits the npm registry or fails offline.
 exec env DISPLAY="$DISPLAY" \
-  npx @playwright/mcp@0.0.79 \
+  playwright-mcp \
     --browser chromium \
     --port "$BROWSER_MCP_PORT" \
     --host "$BROWSER_MCP_HOST" \

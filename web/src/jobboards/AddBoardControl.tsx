@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { Button, MenuItem, Select, Stack, TextField } from "@mui/material";
+import Button from "@mui/material/Button";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
 
 import type { JobBoard } from "../api/types";
 import { BOARD_LABELS } from "./boardLabels";
