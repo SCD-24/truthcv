@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -105,48 +105,75 @@ function BootError({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** Hook: pending-approvals badge count, refreshed on every navigation. A
- * sequence ref guards against a slow request landing after (and clobbering
- * the count set by) a faster one issued from a later navigation. */
-function usePendingApprovalsBadge(pathname: string): number {
+const BADGE_MIN_INTERVAL_MS = 15_000;
+
+/** Hook: pending-approvals badge count, refreshed on navigation once the app is
+ * ready (throttled across rapid navigations unless leaving /approvals). */
+function usePendingApprovalsBadge(pathname: string, enabled: boolean): number {
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const seqRef = useRef(0);
+  const prevPathRef = useRef<string | null>(null);
+  const lastFetchedAtRef = useRef(0);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
+    if (!enabled) return;
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = pathname;
+    const now = Date.now();
+    const leavingSource = prevPath === ROUTES.approvals || pathname === ROUTES.approvals;
+    if (lastFetchedAtRef.current > 0 && !leavingSource && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
+      return;
+    }
+    let alive = true;
     const seq = ++seqRef.current;
     listPendingApprovals()
       .then((rows) => {
-        if (seq === seqRef.current) setPendingApprovals(rows.length);
+        if (!alive || seq !== seqRef.current) return;
+        lastFetchedAtRef.current = Date.now();
+        setPendingApprovals(rows.length);
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh, pathname]);
+    return () => {
+      alive = false;
+    };
+  }, [pathname, enabled]);
 
   return pendingApprovals;
 }
 
-/** Hook: sign-in-queue badge count, refreshed on every navigation. Same
- * shape as the pending-approvals badge above; the count is sites the agent
- * could not get past a sign-in wall on. */
-function useSigninQueueBadge(pathname: string): number {
+/** Hook: sign-in-queue badge count, refreshed on navigation once the app is
+ * ready (throttled across rapid navigations unless leaving sign-in pages). */
+function useSigninQueueBadge(pathname: string, enabled: boolean): number {
   const [signinSites, setSigninSites] = useState(0);
   const seqRef = useRef(0);
+  const prevPathRef = useRef<string | null>(null);
+  const lastFetchedAtRef = useRef(0);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
+    if (!enabled) return;
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = pathname;
+    const now = Date.now();
+    const relevantRoute =
+      prevPath === ROUTES.jobBoards ||
+      prevPath === ROUTES.browserSession ||
+      pathname === ROUTES.jobBoards;
+    if (lastFetchedAtRef.current > 0 && !relevantRoute && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
+      return;
+    }
+    let alive = true;
     const seq = ++seqRef.current;
     getSigninQueue()
       .then((queue) => {
-        if (seq === seqRef.current) setSigninSites(queue.sites.length);
+        if (!alive || seq !== seqRef.current) return;
+        lastFetchedAtRef.current = Date.now();
+        setSigninSites(queue.sites.length);
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh, pathname]);
+    return () => {
+      alive = false;
+    };
+  }, [pathname, enabled]);
 
   return signinSites;
 }
@@ -241,14 +268,15 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const pendingApprovals = usePendingApprovalsBadge(location.pathname);
-  const signinSites = useSigninQueueBadge(location.pathname);
+  const onboardingIncomplete = onboarding !== null && !onboarding.complete;
+  const badgesEnabled = bootstrap === "ready" && !onboardingIncomplete;
+  const pendingApprovals = usePendingApprovalsBadge(location.pathname, badgesEnabled);
+  const signinSites = useSigninQueueBadge(location.pathname, badgesEnabled);
 
   if (bootstrap === "pending") return <BootSplash />;
   if (bootstrap === "error") return <BootError onRetry={retryBootstrap} />;
 
   // Gate every route but Onboarding itself until onboarding is complete.
-  const onboardingIncomplete = onboarding !== null && !onboarding.complete;
   const showOnboardingGate =
     onboardingIncomplete && location.pathname !== ROUTES.onboarding;
 
