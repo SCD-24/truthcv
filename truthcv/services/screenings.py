@@ -424,12 +424,12 @@ def _gate_queueing_verdict(
         validated_verdict = override["verdict"]
         failing_criterion = override["failing_criterion"]
         reason = override["reason"]
-    else:
-        override = _evaluate_jev_criteria(profile, posting_text, reason)
-        if override:
-            validated_verdict = override["verdict"]
-            failing_criterion = override["failing_criterion"]
-            reason = override["reason"]
+    if validated_verdict != "rejected":
+        jev_override = _evaluate_jev_criteria(profile, posting_text, reason)
+        if jev_override:
+            validated_verdict = jev_override["verdict"]
+            failing_criterion = jev_override["failing_criterion"]
+            reason = jev_override["reason"]
     return {
         "posting_text": posting_text,
         "verdict": validated_verdict,
