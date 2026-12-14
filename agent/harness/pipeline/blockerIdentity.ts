@@ -46,6 +46,26 @@ export function roleForBlocker(title: string): string {
   return bad ? BLOCKER_ROLE_FALLBACK : t;
 }
 
+/** Normalize and validate an extracted/harvested role title, truncating long
+ * legitimate titles to MAX_ROLE_CHARS so record_screening accepts them.
+ * Returns '' when the input is blank, a URL, has no letters, or is board noise. */
+export function cleanRoleTitle(raw: string): string {
+  const normalized = normalizeText(raw);
+  if (!normalized || normalized.includes('://') || normalized.startsWith('www.')
+    || !/[A-Za-z]/.test(normalized) || ROLE_BOARD_NOISE.has(normalized.toLowerCase())) {
+    return '';
+  }
+  if (normalized.length <= MAX_ROLE_CHARS) return normalized;
+  const clipped = normalizeText(normalized.slice(0, MAX_ROLE_CHARS));
+  return clipped && /[A-Za-z]/.test(clipped) && !ROLE_BOARD_NOISE.has(clipped.toLowerCase()) ? clipped : '';
+}
+
+/** True when `raw` is a non-placeholder company name that record_screening accepts. */
+export function isUsableCompanyName(raw: string): boolean {
+  const name = normalizeText(raw);
+  return Boolean(name && /[A-Za-z]/.test(name) && name.length <= MAX_ROLE_CHARS && !COMPANY_PLACEHOLDERS.has(name.toLowerCase()));
+}
+
 /** A tenant slug as a company name, or undefined when unusable. */
 function usableCompany(raw: string | undefined): string | undefined {
   const name = normalizeText(decodeURIComponent(raw ?? '').replace(/[-_]+/g, ' '));

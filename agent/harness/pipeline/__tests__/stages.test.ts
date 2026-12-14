@@ -43,9 +43,39 @@ describe('extractMeta', () => {
     expect(r).toMatchObject({ ok: false, screening_blocker: 'unreadable' });
   });
 
-  it('blocks as unreadable when the reply is not JSON', async () => {
-    const r = await extractMeta(textAdapter('no idea'), 'text', 't');
-    expect(r).toMatchObject({ ok: false, screening_blocker: 'unreadable' });
+  it('retries non-JSON replies once and returns failed (not unreadable) if still non-JSON', async () => {
+    const sendMessage = vi.fn(async function* (): AsyncGenerator<HarnessEvent, void, unknown> {
+      yield { type: 'text', delta: 'no idea' };
+      yield { type: 'done', stopReason: 'end', message: { role: 'assistant', content: 'no idea' } };
+    });
+    const r = await extractMeta({ sendMessage } as ProviderAdapter, 'text', 't');
+    expect(r).toMatchObject({ ok: false, failed: true, provider: false });
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('sanitizes long/noise roles and blocks placeholder company names', async () => {
+    const longRole = 'Senior Principal Cloud Data Architect ' + 'Platform '.repeat(15);
+    const okRes = await extractMeta(
+      textAdapter(JSON.stringify({ role: longRole, company: 'Acme', posted_date: '' })),
+      'text',
+      'Fallback',
+    );
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) expect(okRes.meta.role.length).toBeLessThanOrEqual(120);
+
+    const noiseRole = await extractMeta(
+      textAdapter(JSON.stringify({ role: 'Apply now', company: 'Acme', posted_date: '' })),
+      'text',
+      'Staff Engineer',
+    );
+    expect(noiseRole).toEqual({ ok: true, meta: { role: 'Staff Engineer', company: 'Acme', posted_date: '' } });
+
+    const placeholderCo = await extractMeta(
+      textAdapter(JSON.stringify({ role: 'Engineer', company: 'Unknown', posted_date: '' })),
+      'text',
+      'Engineer',
+    );
+    expect(placeholderCo).toMatchObject({ ok: false, screening_blocker: 'unreadable' });
   });
 
   it('returns failed (not a blocker) when the provider errors on both attempts', async () => {
@@ -85,15 +115,18 @@ describe('extractMeta', () => {
     expect(sleeps).toEqual([777]);
   });
 
-  it('fails (not unreadable) when the reply is cut off at the token limit', async () => {
+  it('fails (not unreadable) when the reply is cut off at the token limit after bumping maxTokens', async () => {
+    const seenMaxTokens: Array<number | undefined> = [];
     const adapter: ProviderAdapter = {
-      async *sendMessage(): AsyncGenerator<HarnessEvent, void, unknown> {
+      async *sendMessage(req): AsyncGenerator<HarnessEvent, void, unknown> {
+        seenMaxTokens.push(req.maxTokens);
         yield { type: 'text', delta: '{"role":"R","comp' };
         yield { type: 'done', stopReason: 'length', message: { role: 'assistant', content: '' } };
       },
     };
     const r = await extractMeta(adapter, 'text', 't', { sleep: async () => undefined });
-    expect(r).toEqual({ ok: false, failed: true, provider: false, reason: 'extract reply was cut off at the 1024-token limit' });
+    expect(seenMaxTokens).toEqual([1024, 2048]);
+    expect(r).toEqual({ ok: false, failed: true, provider: false, reason: 'extract reply was cut off at the 2048-token limit' });
   });
 
   it('retries once: error then a good reply is ok', async () => {
