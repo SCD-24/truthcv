@@ -44,7 +44,7 @@ def _router(system, messages, schema):
         }
     # Keyword extraction.
     if "keywords" in props:
-        return {"keywords": ["Python"]}
+        return {"keywords": ["Python", "Kubernetes"]}
     # Select & rephrase: unknown ids -> select falls back to verbatim truth.
     if "experiences" in props and "skills" in props:
         return {"experiences": [], "skills": []}
@@ -113,7 +113,7 @@ def test_full_happy_path(client):
     r = client.post("/api/tailor", json={"posting": "Python and Kubernetes role"})
     assert r.status_code == 200
     body = r.json()
-    assert body["keywords"] == ["Python"]
+    assert body["keywords"] == ["Python", "Kubernetes"]
     assert body["inferences"][0]["claim"] == "Experience with Kubernetes"
     assert set(body["inferences"][0].keys()) == {
         "id",

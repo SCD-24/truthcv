@@ -13,6 +13,7 @@ dropped. See ``datafile`` for what each half of that guarantee buys.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -75,22 +76,42 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_CACHE_LOCK = threading.Lock()
+_LOAD_CACHE: tuple[tuple[str, int, int, int], list[dict]] | None = None
+
+
 def load_all() -> list[Screening]:
     """Every screening record; empty list if the file is missing or invalid.
 
     Fails safe on a malformed file (returns []) so a hand-edited or partially
-    written JSON never crashes the app on startup.
+    written JSON never crashes the app on startup. Caches parsed dicts keyed on
+    ``(path, mtime_ns, size, ino)`` and always returns fresh ``Screening``
+    instances so callers mutating a record cannot corrupt the cache.
     """
+    global _LOAD_CACHE
     p = screenings_path()
-    if not p.exists():
-        return []
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        st = p.stat()
+    except OSError:
         return []
-    if not isinstance(raw, list):
-        return []
-    return [Screening.from_dict(item) for item in raw if isinstance(item, dict)]
+    key = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    with _CACHE_LOCK:
+        cached = _LOAD_CACHE
+        if cached is not None and cached[0] == key:
+            rows = cached[1]
+        else:
+            rows = None
+    if rows is None:
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        rows = [item for item in raw if isinstance(item, dict)]
+        with _CACHE_LOCK:
+            _LOAD_CACHE = (key, rows)
+    return [Screening.from_dict(item) for item in rows]
 
 
 def _rejection_category(screening: Screening) -> str:
@@ -176,10 +197,21 @@ def _write_all(screenings: list[Screening]) -> None:
     list it is given and does no reconciliation, so an unguarded caller
     overwrites whatever another writer stored since it loaded.
     """
+    global _LOAD_CACHE
+    p = screenings_path()
+    rows = [s.to_dict() for s in screenings]
     atomic_write_text(
-        screenings_path(),
-        json.dumps([s.to_dict() for s in screenings], indent=2, ensure_ascii=False),
+        p,
+        json.dumps(rows, ensure_ascii=False, separators=(",", ":")),
     )
+    try:
+        st = p.stat()
+        key = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+        with _CACHE_LOCK:
+            _LOAD_CACHE = (key, rows)
+    except OSError:
+        with _CACHE_LOCK:
+            _LOAD_CACHE = None
 
 
 def get(screening_id: str) -> Screening | None:
@@ -721,6 +753,24 @@ def clear_apply_failure(screening_id: str) -> Screening | None:
         s.signin_url = ""
 
     return _mutate(screening_id, _clear)
+
+
+def clear_apply_failures_where(predicate: Callable[[Screening], bool]) -> int:
+    """Clear apply failure fields for every matching screening in one locked write."""
+    with locked(screenings_path()):
+        screenings = load_all()
+        now = _now()
+        count = 0
+        for s in screenings:
+            if predicate(s):
+                s.apply_error = ""
+                s.apply_blocker = ""
+                s.signin_url = ""
+                s.updated_at = now
+                count += 1
+        if count:
+            _write_all(screenings)
+        return count
 
 
 COMPANY_BLOCKED = "company_blocked"

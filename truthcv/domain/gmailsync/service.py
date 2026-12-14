@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parseaddr
@@ -37,6 +38,10 @@ SYNC_LOOKBACK_S = 24 * 60 * 60
 GMAIL_FETCH_MAX_WORKERS = 4
 
 
+#: Serializes concurrent run_sync() callers without touching store._SUGGESTIONS_LOCK.
+_SYNC_LOCK = threading.Lock()
+
+
 def build_gmail_client() -> GmailClient:
     try:
         return GmailClient(get_valid_access_token())
@@ -59,10 +64,14 @@ def _classify_message(subject: str, body: str) -> tuple[str, str]:
     """
     state = f"{subject}\n\n{body[:12000]}"
     rejection_statement, rejection_status = _CONFIRM_STATEMENTS["rejection"]
-    if jev.confirm(rejection_statement, state):
-        return "rejection", rejection_status
     interview_statement, interview_status = _CONFIRM_STATEMENTS["interview"]
-    if jev.confirm(interview_statement, state):
+    confirmed = jev.confirm_many(
+        {"rejection": rejection_statement, "interview": interview_statement},
+        state,
+    )
+    if confirmed.get("rejection"):
+        return "rejection", rejection_status
+    if confirmed.get("interview"):
         return "interview", interview_status
     return "other", ""
 
@@ -214,9 +223,11 @@ def _collect_message_ids(client: GmailClient, pending_apps: list, sync_state: Gm
     more than one query — stays identical to a plain serial run.
     """
     queries: list[str] = []
+    seen_queries: set[str] = set()
     for app in pending_apps:
         query = _application_query(app, sync_state.last_synced_at)
-        if query:
+        if query and query not in seen_queries:
+            seen_queries.add(query)
             queries.append(query)
     if not queries:
         return []
@@ -293,10 +304,11 @@ def _process_message(client: GmailClient, message_id: str, metadata: dict, pendi
     classification is left pending and no application is touched.
     """
     sender = _header(metadata, "From")
+    to = _header(metadata, "To")
     subject = _header(metadata, "Subject")
     date = _header(metadata, "Date")
     snippet = str(metadata.get("snippet", ""))
-    match = match_message(pending_apps, sender=sender, subject=subject, snippet=snippet)
+    match = match_message(pending_apps, sender=sender, subject=subject, snippet=snippet, to=to)
     if match is None:
         return
     full = client.get_full(message_id)
@@ -329,48 +341,54 @@ def _process_message(client: GmailClient, message_id: str, metadata: dict, pendi
 
 
 def run_sync(*, force: bool = False) -> dict:
-    sync_state = load_sync_state()
-    now = time.time()
-    if not force and sync_state.last_synced_at and now - sync_state.last_synced_at < SYNC_THROTTLE_S:
-        return {
-            "skipped": True,
-            "last_synced_at": sync_state.last_synced_at,
-            "processed": 0,
-            "suggestions": len(_sorted_pending(load_suggestions())),
-        }
-    client = build_gmail_client()
-    existing = load_suggestions()
-    by_id = {item.id: item for item in existing}
-    existing_ids = set(by_id)
-    processed_ids = set(sync_state.processed_message_ids)
-    pending_apps = _pending_candidates()
-    new_processed = _collect_message_ids(client, pending_apps, sync_state, processed_ids)
-    if new_processed:
-        # Prefetch get_metadata for every new message id concurrently,
-        # bounded by GMAIL_FETCH_MAX_WORKERS. Each future is resolved inside
-        # the with-block in application order and its message is processed
-        # IMMEDIATELY — so, exactly like a serial run, every message before a
-        # failing fetch has already been classified and applied when the
-        # exception surfaces. On the first exception,
-        # executor.shutdown(cancel_futures=True) cancels every fetch still
-        # queued behind the workers (an in-flight fetch still finishes)
-        # before it is re-raised unchanged.
-        logger.info("gmail sync: prefetching metadata for %d messages (max_workers=%d)", len(new_processed), GMAIL_FETCH_MAX_WORKERS)
-        with ThreadPoolExecutor(max_workers=GMAIL_FETCH_MAX_WORKERS) as executor:
-            metadata_futures = [(message_id, executor.submit(client.get_metadata, message_id)) for message_id in new_processed]
-            try:
-                for message_id, future in metadata_futures:
-                    _process_message(client, message_id, future.result(), pending_apps, by_id)
-            except BaseException:
-                executor.shutdown(cancel_futures=True)
-                raise
-    sync_state.last_synced_at = now
-    sync_state.processed_message_ids = sorted(processed_ids.union(new_processed))
-    merged = merge_new_suggestions([s for i, s in by_id.items() if i not in existing_ids], now=now)
-    save_sync_state(sync_state)
-    return {
-        "skipped": False,
-        "last_synced_at": sync_state.last_synced_at,
-        "processed": len(new_processed),
-        "suggestions": len(_sorted_pending(merged)),
-    }
+    with _SYNC_LOCK:
+        sync_state = load_sync_state()
+        now = time.time()
+        if not force and sync_state.last_synced_at and now - sync_state.last_synced_at < SYNC_THROTTLE_S:
+            return {
+                "skipped": True,
+                "last_synced_at": sync_state.last_synced_at,
+                "processed": 0,
+                "suggestions": len(_sorted_pending(load_suggestions())),
+            }
+        client = build_gmail_client()
+        try:
+            existing = load_suggestions()
+            by_id = {item.id: item for item in existing}
+            existing_ids = set(by_id)
+            processed_ids = set(sync_state.processed_message_ids)
+            pending_apps = _pending_candidates()
+            new_processed = _collect_message_ids(client, pending_apps, sync_state, processed_ids)
+            if new_processed:
+                # Prefetch get_metadata for every new message id concurrently,
+                # bounded by GMAIL_FETCH_MAX_WORKERS. Each future is resolved inside
+                # the with-block in application order and its message is processed
+                # IMMEDIATELY — so, exactly like a serial run, every message before a
+                # failing fetch has already been classified and applied when the
+                # exception surfaces. On the first exception,
+                # executor.shutdown(cancel_futures=True) cancels every fetch still
+                # queued behind the workers (an in-flight fetch still finishes)
+                # before it is re-raised unchanged.
+                logger.info("gmail sync: prefetching metadata for %d messages (max_workers=%d)", len(new_processed), GMAIL_FETCH_MAX_WORKERS)
+                with ThreadPoolExecutor(max_workers=GMAIL_FETCH_MAX_WORKERS) as executor:
+                    metadata_futures = [(message_id, executor.submit(client.get_metadata, message_id)) for message_id in new_processed]
+                    try:
+                        for message_id, future in metadata_futures:
+                            _process_message(client, message_id, future.result(), pending_apps, by_id)
+                    except BaseException:
+                        executor.shutdown(cancel_futures=True)
+                        raise
+            sync_state.last_synced_at = now
+            sync_state.processed_message_ids = sorted(processed_ids.union(new_processed))
+            merged = merge_new_suggestions([s for i, s in by_id.items() if i not in existing_ids], now=now)
+            save_sync_state(sync_state)
+            return {
+                "skipped": False,
+                "last_synced_at": sync_state.last_synced_at,
+                "processed": len(new_processed),
+                "suggestions": len(_sorted_pending(merged)),
+            }
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()

@@ -140,7 +140,7 @@ def _parse(ts: str) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _derived_rejection_expiry(s) -> datetime | None:
+def _derived_rejection_expiry(s, same_role_days: int | None = None) -> datetime | None:
     """Expiry derived for an operator rejection recorded without a usable one.
 
     Rejections made before ``cooldown_expires`` was stamped have approval
@@ -149,14 +149,30 @@ def _derived_rejection_expiry(s) -> datetime | None:
     """
     if s.approval != "rejected":
         return None
-    days = same_role_cooldown_days()
+    days = same_role_cooldown_days() if same_role_days is None else same_role_days
     updated = _parse(s.updated_at)
     if days <= 0 or not updated:
         return None
     return updated + timedelta(days=days)
 
 
-def _screening_expiries(company: str, role: str | None) -> list[tuple[datetime, str]]:
+def _same_role_days_from_cfg(cfg) -> int:
+    days = _configured_days(cfg.cooldown_days_same_role, cfg.cooldown_days)
+    return days if days is not None else _window_from_env()
+
+
+def _company_days_from_cfg(cfg) -> int:
+    days = _configured_days(cfg.cooldown_days_same_company, cfg.cooldown_days)
+    return days if days is not None else _window_from_env()
+
+
+def _screening_expiries(
+    company: str,
+    role: str | None,
+    *,
+    screenings: list | None = None,
+    same_role_days: int | None = None,
+) -> list[tuple[datetime, str]]:
     """(expiry, window) pairs from screening records' own ``cooldown_expires``.
 
     A screening record carries an explicit expiry set when it was recorded, so
@@ -164,28 +180,62 @@ def _screening_expiries(company: str, role: str | None) -> list[tuple[datetime, 
     what matched, so a role-matched record reports the same-role window and
     any other match the same-company one.
     """
+    if not company.strip():
+        return []
+    target_company_key = company_identity_key(company)
+    target_role_key = role_match_key(role) if role else ""
+    if role and not target_role_key:
+        return []
+    window = "same_role" if role else "same_company"
+    resolved_same_role_days = (
+        same_role_cooldown_days() if same_role_days is None else same_role_days
+    )
+    records = load_screenings() if screenings is None else screenings
     expiries = []
-    for s in load_screenings():
-        if _matches(company, role, s.company, s.role):
-            dt = _parse(s.cooldown_expires) or _derived_rejection_expiry(s)
-            if dt:
-                window = "same_role" if role else "same_company"
-                expiries.append((dt, window))
+    for s in records:
+        if not isinstance(s.company, str):
+            continue
+        if company_identity_key(s.company) != target_company_key:
+            continue
+        if role:
+            if not isinstance(s.role, str) or role_match_key(s.role) != target_role_key:
+                continue
+        dt = _parse(s.cooldown_expires) or _derived_rejection_expiry(
+            s, resolved_same_role_days
+        )
+        if dt:
+            expiries.append((dt, window))
     return expiries
 
 
-def _application_expiries(company: str, role: str | None) -> list[tuple[datetime, str]]:
+def _application_expiries(
+    company: str,
+    role: str | None,
+    *,
+    applications: list | None = None,
+    same_role_days: int | None = None,
+    company_days: int | None = None,
+) -> list[tuple[datetime, str]]:
     """Derived (expiry, window) pairs for matching applications.
 
     The same-role window applies only when a role was supplied AND the
     record's role matches; every other match uses the same-company window.
     """
-    same_role_days = None
-    if role:
-        same_role_days = same_role_cooldown_days()
-    company_days = application_cooldown_days()
+    if not company.strip():
+        return []
+    target_company_key = company_identity_key(company)
+    target_role_key = role_match_key(role) if role else ""
+    resolved_same_role_days = (
+        (same_role_cooldown_days() if same_role_days is None else same_role_days)
+        if role
+        else None
+    )
+    resolved_company_days = (
+        application_cooldown_days() if company_days is None else company_days
+    )
+    records = load_applications() if applications is None else applications
     expiries = []
-    for a in load_applications():
+    for a in records:
         if not isinstance(a.company, str):
             continue
         if (
@@ -194,15 +244,14 @@ def _application_expiries(company: str, role: str | None) -> list[tuple[datetime
             and (a.status or "").strip().casefold() == "pending"
         ):
             continue
-        if not company.strip():
+        if company_identity_key(a.company) != target_company_key:
             continue
-        company_matched = company_identity_key(company) == company_identity_key(
-            a.company
+        role_matched = (
+            bool(target_role_key)
+            and isinstance(a.role, str)
+            and role_match_key(a.role) == target_role_key
         )
-        if not company_matched:
-            continue
-        role_matched = bool(role) and _matches(company, role, a.company, a.role)
-        days = same_role_days if role_matched else company_days
+        days = resolved_same_role_days if role_matched else resolved_company_days
         dt = _parse(a.application_date)
         if not dt:
             continue
@@ -211,11 +260,18 @@ def _application_expiries(company: str, role: str | None) -> list[tuple[datetime
         # window). Emit each window's expiry; the later one governs.
         expiries.append((dt + timedelta(days=days), "same_role" if role_matched else "same_company"))
         if role_matched:
-            expiries.append((dt + timedelta(days=company_days), "same_company"))
+            expiries.append((dt + timedelta(days=resolved_company_days), "same_company"))
     return expiries
 
 
-def cooldown(company: str, role: str | None = None) -> CooldownStatus:
+def cooldown(
+    company: str,
+    role: str | None = None,
+    *,
+    screenings: list | None = None,
+    applications: list | None = None,
+    cfg=None,
+) -> CooldownStatus:
     """Whether ``company`` (optionally narrowed by ``role``) is in cooldown.
 
     Considers both screening records' own ``cooldown_expires`` and a derived
@@ -228,15 +284,30 @@ def cooldown(company: str, role: str | None = None) -> CooldownStatus:
     """
     if not isinstance(company, str) or not company.strip():
         return CooldownStatus(in_cooldown=False, expires=None)
-    cfg = agent_config_load()
-    if agent_config_is_blocked(cfg, company):
+    resolved_cfg = agent_config_load() if cfg is None else cfg
+    if agent_config_is_blocked(resolved_cfg, company):
         return CooldownStatus(in_cooldown=True, expires=None, blocked=True)
-    expiries = _screening_expiries(company, role) + _application_expiries(company, role)
+    if cfg is None:
+        same_role_days = same_role_cooldown_days()
+        company_days = application_cooldown_days()
+    else:
+        same_role_days = _same_role_days_from_cfg(resolved_cfg)
+        company_days = _company_days_from_cfg(resolved_cfg)
+    expiries = _screening_expiries(
+        company, role, screenings=screenings, same_role_days=same_role_days
+    ) + _application_expiries(
+        company,
+        role,
+        applications=applications,
+        same_role_days=same_role_days,
+        company_days=company_days,
+    )
     if not expiries:
         return CooldownStatus(in_cooldown=False)
     latest_expiry, latest_window = max(expiries, key=lambda pair: pair[0])
+    active = latest_expiry > datetime.now(timezone.utc)
     return CooldownStatus(
-        in_cooldown=latest_expiry > datetime.now(timezone.utc),
+        in_cooldown=active,
         expires=latest_expiry.isoformat(),
-        window=None if not (latest_expiry > datetime.now(timezone.utc)) else latest_window,
+        window=latest_window if active else None,
     )

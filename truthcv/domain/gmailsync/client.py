@@ -27,15 +27,24 @@ class GmailClient:
 
     def __init__(self, access_token: str) -> None:
         self._headers = {"Authorization": f"Bearer {access_token}"}
+        self._http = httpx.Client(headers=self._headers, timeout=GMAIL_HTTP_TIMEOUT_S)
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> "GmailClient":
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        self.close()
+        return False
 
     def _get(self, path: str, **params):
         """GET a Gmail API path and return decoded JSON, mapping failures to GmailSyncError."""
         try:
-            resp = httpx.get(
+            resp = self._http.get(
                 f"https://gmail.googleapis.com/gmail/v1/users/me/{path}",
-                headers=self._headers,
                 params=params,
-                timeout=GMAIL_HTTP_TIMEOUT_S,
             )
         except httpx.HTTPError as exc:
             raise GmailSyncError("Gmail sync failed — could not reach Gmail.") from exc

@@ -775,3 +775,33 @@ def test_record_without_rejection_cleared_field_loads_as_not_cleared(data_dir):
     screenings_path().write_text(json.dumps(raw), encoding="utf-8")
     assert load_all()[0].rejection_cleared is False
     assert _ids(rejected_page(50, 0)[0]) == [rec.id]
+
+
+def test_load_all_cache_returns_fresh_instances_and_invalidates_on_write(data_dir):
+    from truthcv.domain.screening.store import update
+
+    rec = create({"company": "CacheCo", "role": "Engineer", "verdict": "passed"})
+    first = load_all()
+    first[0].company = "MUTATED"
+    second = load_all()
+    assert second[0].company == "CacheCo"
+    assert second[0] is not first[0]
+    update(rec.id, {"company": "UpdatedCo"})
+    assert load_all()[0].company == "UpdatedCo"
+
+
+def test_agent_rejected_screening_drops_posting_text(data_dir):
+    from truthcv.services.screenings import record_screening_verdict
+
+    s, created = record_screening_verdict(
+        url="https://acme.example/jobs/rejected-1",
+        role="Backend Engineer",
+        company="Acme Corp",
+        verdict="rejected",
+        failing_criterion="working_language",
+        reason="German required",
+        posting_text="A" * 5000,
+    )
+    assert created is True
+    assert s.posting_text == ""
+    assert next(x for x in load_all() if x.id == s.id).posting_text == ""

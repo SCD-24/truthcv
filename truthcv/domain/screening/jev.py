@@ -147,6 +147,39 @@ def _email_tracking_enabled() -> bool:
     return secretstore.get_connection("jev").get("useForEmailTracking") is True
 
 
+def confirm_many(statements: dict[str, str], state: str) -> dict[str, bool]:
+    """Ask Jev several yes/no Noul questions about ``state`` in ONE request.
+
+    Fails open to False for every key when email-tracking isn't enabled,
+    ``statements`` is empty, or on ANY transport/shape failure. Never logs
+    the key or ``state``.
+    """
+    defaults = {name: False for name in statements}
+    if not statements or not _email_tracking_enabled():
+        return defaults
+    result, _detail = _post(
+        _saved_key(),
+        state,
+        {name: {"type": "noul", "instructions": text} for name, text in statements.items()},
+    )
+    if result is None:
+        return defaults
+    answers = result.get("answers")
+    if not isinstance(answers, dict):
+        logger.warning("Jev returned an unexpected response shape.")
+        return defaults
+    out: dict[str, bool] = {}
+    for name in statements:
+        answer = answers.get(name)
+        score = answer.get("noul") if isinstance(answer, dict) else None
+        out[name] = (
+            isinstance(score, (int, float))
+            and not isinstance(score, bool)
+            and score >= JEV_REJECT_THRESHOLD
+        )
+    return out
+
+
 def confirm(statement: str, state: str) -> bool:
     """Ask Jev a single yes/no Noul question about ``state``.
 
@@ -157,22 +190,7 @@ def confirm(statement: str, state: str) -> bool:
     email-tracking isn't enabled, or on ANY transport/shape failure. Never
     logs the key or ``state``.
     """
-    if not _email_tracking_enabled():
-        return False
-    result, _detail = _post(
-        _saved_key(), state, {"decision": {"type": "noul", "instructions": statement}}
-    )
-    if result is None:
-        return False
-    answers = result.get("answers")
-    if not isinstance(answers, dict):
-        logger.warning("Jev returned an unexpected response shape.")
-        return False
-    answer = answers.get("decision")
-    score = answer.get("noul") if isinstance(answer, dict) else None
-    if not isinstance(score, (int, float)) or isinstance(score, bool):
-        return False
-    return score >= JEV_REJECT_THRESHOLD
+    return confirm_many({"decision": statement}, state)["decision"]
 
 
 MAX_POSTING_TEXT_CHARS = 12_000

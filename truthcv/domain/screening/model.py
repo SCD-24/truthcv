@@ -8,7 +8,7 @@ rejected posting be skipped on re-encounter until the cooldown lapses.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields as _dataclass_fields
 
 VERDICT_VALUES = ("rejected", "passed", "deferred")
 
@@ -196,12 +196,13 @@ class Screening:
 
     @classmethod
     def from_dict(cls, raw: dict) -> "Screening":
-        known = {f for f in cls.__dataclass_fields__}
-        values = {k: raw[k] for k in known if k in raw}
-        return cls(**values)
+        return cls(**{k: raw[k] for k in _SCREENING_FIELDS if k in raw})
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return dict(self.__dict__)
+
+
+_SCREENING_FIELDS = frozenset(f.name for f in _dataclass_fields(Screening))
 
 
 def new_id() -> str:

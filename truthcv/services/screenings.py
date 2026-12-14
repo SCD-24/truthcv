@@ -235,18 +235,15 @@ def clear_login_blockers_for_host(host: str) -> int:
     Return the count of items cleared.
     """
     target_host = host.casefold() if host else ""
-    count = 0
-    for s in screening_store.load_all():
+
+    def _matches(s: Screening) -> bool:
         if s.apply_blocker != "login_required":
-            continue
+            return False
         if s.approval not in ("pending", "approved"):
-            continue
-        # Use signin_url if available, otherwise fall back to the posting url
-        url_to_check = s.signin_url or s.url
-        if host_of(url_to_check) == target_host:
-            screening_store.clear_apply_failure(s.id)
-            count += 1
-    return count
+            return False
+        return host_of(s.signin_url or s.url) == target_host
+
+    return screening_store.clear_apply_failures_where(_matches)
 
 
 @dataclass
@@ -587,6 +584,10 @@ def record_screening_verdict(
         role_type_stated = gated["role_type_stated"]
         eor_stated = gated["eor_stated"]
         location_stated = gated["location_stated"]
+    if validated_verdict == "rejected" or validated_blocker in screening_store.UNREAD_BLOCKERS:
+        # Rejected and unread-placeholder screenings never reach cover-letter
+        # drafting; dropping their full posting_text keeps screenings.json small.
+        posting_text = ""
     if not screened_date:
         # The caller left it blank: stamp today's UTC date rather than leave
         # it empty, since that is what an operator scanning screening dates
@@ -773,17 +774,20 @@ def update_screening(
 ) -> Screening | None:
     """The operator's approval decision and/or role, URL or posting text.
 
-    Applies each supplied field as its own sequential write, in the route's
-    order (role, url, posting_text, approval), and returns the last written
-    record. The caller rejects a request supplying none of them.
+    Applies editable metadata fields (role, url, posting_text) in one write,
+    then applies approval separately so metadata changes persist even if the
+    approval transition raises Conflict.
     """
     screening = None
+    patch: dict[str, str] = {}
     if role is not None:
-        screening = _update_field(screening_id, {"role": role})
+        patch["role"] = role
     if url is not None:
-        screening = _update_field(screening_id, {"url": url})
+        patch["url"] = url
     if posting_text is not None:
-        screening = _update_field(screening_id, {"posting_text": posting_text})
+        patch["posting_text"] = posting_text
+    if patch:
+        screening = _update_field(screening_id, patch)
     if approval is not None:
         screening = _set_one_approval(screening_id, approval)
     return screening

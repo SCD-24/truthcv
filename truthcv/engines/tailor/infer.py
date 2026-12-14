@@ -105,7 +105,10 @@ def detect_inferences(
     exp_ids = {e.id for e in truth.experiences}
     default_exp = truth.experiences[0].id if truth.experiences else ""
 
-    user = _infer_user_message(_uncovered_keywords(keywords, existing, aliases), truth)
+    uncovered = _uncovered_keywords(keywords, existing, aliases)
+    if any(kw.strip() for kw in keywords) and not uncovered:
+        return []
+    user = _infer_user_message(uncovered, truth)
     result = provider.extract_json(
         prompts.infer_system(), [{"role": "user", "content": user}], _SCHEMA
     )
