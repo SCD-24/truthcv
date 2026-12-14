@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import logging
 import re
@@ -107,12 +109,16 @@ async def _handle_call_tool(ctx, params) -> types.CallToolResult:
 
     fn, _ = _TOOL_REGISTRY[params.name]
     try:
-        result = fn(**(params.arguments or {}))
+        kwargs = params.arguments or {}
+        if inspect.iscoroutinefunction(fn):
+            result = await fn(**kwargs)
+        else:
+            result = await asyncio.to_thread(fn, **kwargs)
         return types.CallToolResult(
             content=[
                 types.TextContent(
                     type="text",
-                    text=json.dumps(result, ensure_ascii=False),
+                    text=json.dumps(result, ensure_ascii=False, separators=(",", ":")),
                 )
             ]
         )

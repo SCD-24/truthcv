@@ -385,6 +385,7 @@ def record_screening(
         location_stated=location_stated,
     )
     result = screening.to_dict()
+    result["posting_text_length"] = len(result.pop("posting_text", "") or "")
     result["created"] = created
     return result
 

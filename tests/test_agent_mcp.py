@@ -1067,7 +1067,8 @@ def test_record_screening_rejected_verdict_needs_no_posting_text(data_dir):
         verdict="rejected",
     )
     assert s["verdict"] == "rejected"
-    assert s["posting_text"] == ""
+    assert "posting_text" not in s
+    assert s["posting_text_length"] == 0
 
 
 def test_record_screening_blocker_only_call_needs_no_posting_text_and_is_not_queued(data_dir):
@@ -1081,8 +1082,32 @@ def test_record_screening_blocker_only_call_needs_no_posting_text_and_is_not_que
         screening_blocker="not_found",
     )
     assert s["screening_blocker"] == "not_found"
-    assert s["posting_text"] == ""
+    assert "posting_text" not in s
+    assert s["posting_text_length"] == 0
     assert s["approval"] != "pending"
+
+
+def test_record_screening_omits_posting_text_from_mcp_reply_but_persists_it(data_dir):
+    """Queueing screenings keep posting_text in storage for drafting while
+    omitting the multi-KB text from the MCP tool reply."""
+    from truthcv.domain.screening import store as screening_store
+
+    _enable_profile()
+    body = _long_posting_text("Staff Data Engineer", "ExampleCo")
+    s = tools_ledger.record_screening(
+        url="https://jobs.example.com/postings/keep-text",
+        role="Staff Data Engineer",
+        company="ExampleCo",
+        verdict="passed",
+        posting_text=body,
+        source="agent",
+        profile="default",
+        remote_arrangement="remote",
+    )
+    assert "posting_text" not in s
+    assert s["posting_text_length"] == len(body)
+    stored = screening_store.get(s["id"])
+    assert stored is not None and stored.posting_text == body
 
 
 def test_generate_cover_letter_refuses_blocked_company(data_dir):
