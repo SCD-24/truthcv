@@ -73,4 +73,16 @@ describe('parseSnapshotLinks nameless links', () => {
     ].join('\n');
     expect(parseSnapshotLinks(snapshot)).toEqual([]);
   });
+
+  it('(f) extracts YAML single-quoted link lines and escaped quotes in titles', () => {
+    const snapshot = [
+      `- 'link "Senior Engineer: Data Platform" [ref=e10] [cursor=pointer]':`,
+      `  - /url: https://boards.greenhouse.io/acme/jobs/1`,
+      `- link "Staff \\"AI\\" Architect" [ref=e11]: https://jobs.lever.co/acme/2`,
+    ].join('\n');
+    expect(parseSnapshotLinks(snapshot)).toEqual([
+      { title: 'Senior Engineer: Data Platform', href: 'https://boards.greenhouse.io/acme/jobs/1' },
+      { title: 'Staff "AI" Architect', href: 'https://jobs.lever.co/acme/2' },
+    ]);
+  });
 });

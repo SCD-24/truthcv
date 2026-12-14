@@ -90,12 +90,26 @@ function matchesTarget(url: URL, target: DorkTarget): boolean {
   return target.pathPrefix === '' || path.startsWith(`${target.pathPrefix}/`);
 }
 
+/** Trailing `/apply` or `/application` path segment on ATS apply-form URLs. */
+const TRAILING_APPLY_RE = /\/(?:apply|application)\/?$/i;
+
+/** Strip a trailing `/apply` or `/application` segment so Google hits pointing
+ * straight at an empty ATS application form resolve to the job posting itself. */
+function normalizeDorkUrl(href: URL): URL {
+  if (!TRAILING_APPLY_RE.test(href.pathname)) return href;
+  const stripped = href.pathname.replace(TRAILING_APPLY_RE, '');
+  if (!stripped || stripped === '/') return href;
+  const normalized = new URL(href.href);
+  normalized.pathname = stripped;
+  return normalized;
+}
+
 /** Extract links pointing at the dork's `site:` target, deduped. */
 export function extractDorkPostings(links: ResolvedLink[], target: DorkTarget): HarvestedPosting[] {
   const seen = new Set<string>();
   const postings: HarvestedPosting[] = [];
   for (const link of links) {
-    const url = unwrapGoogleRedirect(link.url);
+    const url = normalizeDorkUrl(unwrapGoogleRedirect(link.url));
     if (!matchesTarget(url, target)) continue;
     const key = stripHash(url.href);
     if (seen.has(key)) continue;

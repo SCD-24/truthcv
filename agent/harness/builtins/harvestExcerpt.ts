@@ -6,8 +6,8 @@
 
 import type { HarvestBoardResult } from './harvestTypes.js';
 
-/** Matches a link line (`- link "..."`). */
-const LINK_TAG_RE = /^(\s*)-\s*link\s+"([^"]+)"/;
+/** Matches a link line (`- link "..."` or YAML single-quoted `- 'link "..." ...'`). */
+const LINK_TAG_RE = /^(\s*)-\s*'?link\s+"((?:[^"\\]|\\.)+)"/;
 
 /** Matches a Playwright child `- /url: <href>` line. */
 const CHILD_URL_RE = /^\s*-\s*\/url:\s*(\S+)/;
