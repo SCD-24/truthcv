@@ -490,6 +490,26 @@ function pipeChromeLogs(proc) {
   proc.on("error", (err) => log(`chrome failed to spawn: ${err.message}`));
 }
 
+// Wraps a detached ChildProcess's kill() so signals reach the entire Chromium
+// process group (-pid), preventing orphaned renderer/GPU helpers from holding
+// /browser-profile after SIGTERM/SIGKILL. Falls back to the leader alone on
+// non-ESRCH errors (e.g. missing pid or EPERM).
+function attachProcessGroupKill(proc, killFn = process.kill) {
+  const origKill = proc.kill.bind(proc);
+  proc.kill = (signal = "SIGTERM") => {
+    if (proc.pid && proc.pid > 0) {
+      try {
+        killFn(-proc.pid, signal);
+        return true;
+      } catch (err) {
+        if (err && err.code === "ESRCH") return false;
+      }
+    }
+    return origKill(signal);
+  };
+  return proc;
+}
+
 function launchBrowser(url) {
   const proc = spawn(
     CHROME_BIN,
@@ -518,8 +538,15 @@ function launchBrowser(url) {
       "--window-size=1920,1080",
       url,
     ],
-    { env: { ...process.env, DISPLAY: process.env.DISPLAY || ":99" }, stdio: ["ignore", "pipe", "pipe"] }
+    {
+      env: { ...process.env, DISPLAY: process.env.DISPLAY || ":99" },
+      stdio: ["ignore", "pipe", "pipe"],
+      // Place Chromium in its own process group so attachProcessGroupKill can
+      // signal the browser and all of its helper children together.
+      detached: true,
+    }
   );
+  attachProcessGroupKill(proc);
   pipeChromeLogs(proc);
   return proc;
 }
@@ -601,7 +628,35 @@ function createServer(manager) {
   });
 }
 
-module.exports = { createSessionManager, createServer, tokenOk, hasLiveChrome, supervisorIdle };
+function createShutdown(server, manager, { exit = process.exit, forceExitMs = 5000 } = {}) {
+  let shuttingDown = false;
+  return function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log(`received ${signal}; shutting down session server`);
+    try {
+      manager.close();
+    } catch (err) {
+      log(`shutdown close failed: ${err.message}`);
+    }
+    const timer = setTimeout(() => exit(0), forceExitMs);
+    if (typeof timer.unref === "function") timer.unref();
+    server.close(() => {
+      clearTimeout(timer);
+      exit(0);
+    });
+  };
+}
+
+module.exports = {
+  createSessionManager,
+  createServer,
+  tokenOk,
+  hasLiveChrome,
+  supervisorIdle,
+  attachProcessGroupKill,
+  createShutdown,
+};
 
 if (require.main === module) {
   const manager = createSessionManager({
@@ -612,8 +667,18 @@ if (require.main === module) {
     graceMs: GRACE_MS,
     closeGraceMs: CLOSE_GRACE_MS,
   });
-  setInterval(() => manager.tick(), TICK_MS).unref();
+  const tickTimer = setInterval(() => manager.tick(), TICK_MS);
+  tickTimer.unref();
   const server = createServer(manager);
+  const shutdown = createShutdown(server, manager);
+  process.on("SIGTERM", () => {
+    clearInterval(tickTimer);
+    shutdown("SIGTERM");
+  });
+  process.on("SIGINT", () => {
+    clearInterval(tickTimer);
+    shutdown("SIGINT");
+  });
   server.listen(PORT, "0.0.0.0", () => log(`session server listening on port ${PORT}`));
   server.on("error", (err) => {
     log(`server error: ${err.message}`);

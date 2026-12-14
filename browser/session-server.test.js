@@ -10,7 +10,14 @@ const http = require("node:http");
 // below that drives createServer() over a real HTTP request.
 process.env.AGENT_API_TOKEN = "test-token-for-handler-tests";
 
-const { createSessionManager, hasLiveChrome, createServer, supervisorIdle } = require("./session-server.js");
+const {
+  createSessionManager,
+  hasLiveChrome,
+  createServer,
+  supervisorIdle,
+  attachProcessGroupKill,
+  createShutdown,
+} = require("./session-server.js");
 
 // A launch() double that behaves like a real ChildProcess: an EventEmitter
 // with pid/kill/killed, so tests can exercise the 'error'/'exit' handling
@@ -478,4 +485,87 @@ test("supervisorIdle fails closed on 403/500 JSON responses and malformed payloa
   } finally {
     await new Promise((resolve) => stub.close(resolve));
   }
+});
+
+test("attachProcessGroupKill signals the negative process group id and falls back on non-ESRCH error", () => {
+  const calls = [];
+  const origCalls = [];
+  const proc = {
+    pid: 4321,
+    kill(sig) {
+      origCalls.push(sig);
+      return true;
+    },
+  };
+  attachProcessGroupKill(proc, (pid, sig) => {
+    calls.push([pid, sig]);
+  });
+
+  assert.strictEqual(proc.kill("SIGTERM"), true);
+  assert.strictEqual(proc.kill("SIGKILL"), true);
+  assert.deepStrictEqual(calls, [
+    [-4321, "SIGTERM"],
+    [-4321, "SIGKILL"],
+  ]);
+  assert.deepStrictEqual(origCalls, []);
+
+  // ESRCH means the group already exited — do not fall back to origKill.
+  const esrchProc = {
+    pid: 5555,
+    kill(sig) {
+      origCalls.push(sig);
+      return true;
+    },
+  };
+  attachProcessGroupKill(esrchProc, () => {
+    const err = new Error("no such process");
+    err.code = "ESRCH";
+    throw err;
+  });
+  assert.strictEqual(esrchProc.kill("SIGTERM"), false);
+  assert.deepStrictEqual(origCalls, []);
+
+  // Other errors (e.g. EPERM) fall back to the leader's own kill().
+  const epermProc = {
+    pid: 6666,
+    kill(sig) {
+      origCalls.push(sig);
+      return true;
+    },
+  };
+  attachProcessGroupKill(epermProc, () => {
+    const err = new Error("operation not permitted");
+    err.code = "EPERM";
+    throw err;
+  });
+  assert.strictEqual(epermProc.kill("SIGTERM"), true);
+  assert.deepStrictEqual(origCalls, ["SIGTERM"]);
+});
+
+test("createShutdown closes active session and server once on SIGTERM", async () => {
+  let closeCalls = 0;
+  let serverCloseCalls = 0;
+  const exitCodes = [];
+  const fakeManager = {
+    close() {
+      closeCalls += 1;
+    },
+  };
+  const fakeServer = {
+    close(cb) {
+      serverCloseCalls += 1;
+      cb();
+    },
+  };
+
+  const shutdown = createShutdown(fakeServer, fakeManager, {
+    exit: (code) => exitCodes.push(code),
+    forceExitMs: 1000,
+  });
+  shutdown("SIGTERM");
+  shutdown("SIGTERM"); // idempotent
+
+  assert.strictEqual(closeCalls, 1);
+  assert.strictEqual(serverCloseCalls, 1);
+  assert.deepStrictEqual(exitCodes, [0]);
 });
