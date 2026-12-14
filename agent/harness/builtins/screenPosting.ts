@@ -212,7 +212,8 @@ const SCREENING_SYSTEM_PROMPT =
   '"no" if it states direct employment, "unstated" if you looked and it does not say, or ' +
   '"" if not applicable), and "locationStated" (the location text the POSTING ITSELF states, ' +
   'verbatim, e.g. "Karlsruhe, Germany", or "" if it states none). Never ' +
-  'guess a verdict for a posting you could not read — use screeningBlocker instead. Never ' +
+  'guess a verdict for a posting you could not read — use screeningBlocker instead. ' +
+  'If the posting text contains only a header, company blurb, or similar-jobs list without an actual job description/responsibilities, do NOT guess or defer — set verdict to "" and screeningBlocker to "unreadable". Never ' +
   'report a stated value the posting does not itself state, and never copy it from the ' +
   'profile — judge and report only what the posting says. ' +
   'A posting whose languageRequirement list contains any language other than the profile\'s working ' +

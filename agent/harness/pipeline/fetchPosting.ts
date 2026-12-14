@@ -20,7 +20,7 @@ import { findOnwardUrl } from './followOnward.js';
 export interface UnreadablePosting {
   unreadable: true;
   /** `record_screening` screening_blocker value. */
-  blocker: 'unreadable' | 'login_required';
+  blocker: 'unreadable' | 'login_required' | 'not_found' | 'expired';
   reason: string;
 }
 
@@ -98,11 +98,17 @@ export function postingBodyText(snapshot: string): string {
     .trim();
 }
 
-/** Line opening LinkedIn's job-details region. */
-const PRIMARY_CONTENT_RE = /^(\s*)-\s*region "Primary content"/;
+/** Line opening LinkedIn's job-details region (localized across common EU locales). */
+const PRIMARY_CONTENT_RE = /^(\s*)-\s*region "(?:Primary content|Hauptinhalt|Contenu principal|Contenido principal|Hoofdinhoud|Contenuto principale)"/i;
 
 /** Markers of LinkedIn's job description still loading. */
-const LINKEDIN_LOADING_RE = /loading (?:the )?job (?:description|details)/i;
+const LINKEDIN_LOADING_RE = /(?:loading (?:the )?job (?:description|details)|stellenbeschreibung wird geladen|jobdetails werden geladen)/i;
+
+/** Narrow phrases unambiguously indicating a closed or expired job posting. */
+const EXPIRED_POSTING_RE = /\b(?:no longer accepting applications|es werden keine bewerbungen mehr angenommen|this (?:job|position|role) (?:has expired|is no longer (?:available|open)|has been (?:closed|filled|removed))|position (?:has been filled|is no longer (?:available|open))|diese stelle ist (?:leider )?nicht mehr verfügbar|diese stellenanzeige ist (?:leider )?nicht mehr (?:aktuell|verfügbar)|bewerbungsfrist ist abgelaufen)\b/i;
+
+/** Narrow phrases unambiguously indicating a 404 / removed posting page. */
+const NOT_FOUND_POSTING_RE = /\b(?:404\s*(?:not found|error|page not found)|page not found|job (?:posting )?not found|seite nicht gefunden|we couldn't find (?:the|this) (?:page|job)|the job you(?:'re| are) looking for (?:doesn't exist|could not be found|was not found))\b/i;
 
 /** Reason recorded when a LinkedIn job never rendered. */
 const LINKEDIN_UNREADY_REASON = 'LinkedIn job details did not load';
@@ -201,6 +207,18 @@ function readableLength(pruned: string): number {
   return pruned.replace(/\s+/g, ' ').trim().length;
 }
 
+/** Detect compact, unambiguous 404 or expired posting pages so we stop waiting and record an accurate blocker. */
+function detectTerminalPosting(pruned: string): UnreadablePosting | null {
+  const length = readableLength(pruned);
+  if (length < MIN_READABLE_CHARS * 6 && EXPIRED_POSTING_RE.test(pruned)) {
+    return { unreadable: true, blocker: 'expired', reason: 'posting is closed or expired' };
+  }
+  if (length < MIN_READABLE_CHARS * 4 && NOT_FOUND_POSTING_RE.test(pruned)) {
+    return { unreadable: true, blocker: 'not_found', reason: 'posting page not found (404)' };
+  }
+  return null;
+}
+
 /** Whether `pruned` is an unambiguous sign-in wall that should stop waiting. */
 function isShortSignInWall(pruned: string, site: PostingSite): boolean {
   if (!LOGIN_WALL_RE.test(pruned)) return false;
@@ -224,7 +242,7 @@ async function settleIfThin(call: BrowserToolCall, snapshot: string, requestedUr
     const site = effectiveSite(text, requestedUrl);
     if (siteSignedOut(text, site)) return text;
     const pruned = pruneSnapshot(text);
-    if (isShortSignInWall(pruned, site) || isSettled(text, pruned, site)) break;
+    if (detectTerminalPosting(pruned) || isShortSignInWall(pruned, site) || isSettled(text, pruned, site)) break;
     try {
       await call('browser_wait_for', { time: THIN_SETTLE_SECONDS });
       const snap = await call('browser_snapshot', {});
@@ -244,6 +262,8 @@ function judgePosting(raw: string, requestedUrl: string): FetchedPosting {
   const site = effectiveSite(raw, requestedUrl);
   if (siteSignedOut(raw, site)) return signInWall;
   const text = pruneSnapshot(raw);
+  const terminal = detectTerminalPosting(text);
+  if (terminal) return terminal;
   const wall = LOGIN_WALL_RE.test(text);
   const length = readableLength(text);
   if (length < MIN_READABLE_CHARS && wall) return signInWall;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchPosting, linkedInSignedOut, postingBodyText, xingJobReady, xingSignedOut } from '../fetchPosting.js';
+import { fetchPosting, linkedInJobReady, linkedInSignedOut, postingBodyText, xingJobReady, xingSignedOut } from '../fetchPosting.js';
 import type { BrowserToolCall } from '../../builtins/harvestTypes.js';
 
 type Snap = { content: string; isError: boolean };
@@ -368,5 +368,31 @@ describe('xingSignedOut', () => {
     'https://www.xing.com/jobs/karlsruhe-senior-consultant-data-architecture-159712140',
   ])('does not flag %s', (u) => {
     expect(xingSignedOut(`- Page URL: ${u}\n- main`)).toBe(false);
+  });
+});
+
+describe('localized LinkedIn and 404/expired detection', () => {
+  it.each(['Hauptinhalt', 'Contenu principal', 'Contenido principal', 'Hoofdinhoud', 'Contenuto principale'])(
+    'accepts localized LinkedIn region %s',
+    (regionName) => {
+      const snap = `- Page URL: https://de.linkedin.com/jobs/view/123\n- region "${regionName}" [ref=e1]:\n  - paragraph: ${'Full job details here. '.repeat(15)}`;
+      expect(linkedInJobReady(snap)).toBe(true);
+    },
+  );
+
+  it('classifies compact 404 pages as not_found without waiting', async () => {
+    const snap = '- Page URL: https://jobs.lever.co/acme/missing\n- heading "404 Not Found" [level=1]\n- paragraph: The job you are looking for could not be found.';
+    const { call, names } = stub([ok(snap)]);
+    const r = await fetchPosting(call, 'https://jobs.lever.co/acme/missing');
+    expect(r).toEqual({ unreadable: true, blocker: 'not_found', reason: 'posting page not found (404)' });
+    expect(waits(names)).toBe(0);
+  });
+
+  it('classifies compact closed/expired postings as expired without waiting', async () => {
+    const snap = '- Page URL: https://de.linkedin.com/jobs/view/999\n- heading "Staff Engineer" [level=1]\n- paragraph: No longer accepting applications for this role.';
+    const { call, names } = stub([ok(snap)]);
+    const r = await fetchPosting(call, 'https://de.linkedin.com/jobs/view/999');
+    expect(r).toEqual({ unreadable: true, blocker: 'expired', reason: 'posting is closed or expired' });
+    expect(waits(names)).toBe(0);
   });
 });
