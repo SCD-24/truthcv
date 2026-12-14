@@ -23,14 +23,26 @@ web/node_modules
 # that has no business in an image. The volume is mounted at runtime instead.
 data/
 
+# Secrets and local environment files must never enter any Docker build context.
+.env
+.env.*
+
 # Repository and tooling state the image has no use for.
 .git
 .gitignore
 .aether/
+.agents/
+.claude/
+.forestree/
+.import_linter_cache/
+.superpowers/
 .venv/
 venv/
 *.egg-info/
 .pytest_cache/
+tests/
+docs/
+agent/dist/
 
 # The built frontend bundle. Stage 1 builds it fresh into /truthcv/adapters/http/static and
 # stage 2 copies it from there; letting the host's copy in through

@@ -48,10 +48,8 @@ case "${1:-}" in
     "$lint_imports_bin"
     ;;
   lint)
-    # There is no Python linter configured in this repo; the TypeScript
-    # projects' typecheck is the standing static check. import-linter is a
-    # boundary check, not a linter.
     "$lint_imports_bin"
+    npm --prefix web run lint
     npm --prefix web run typecheck
     npm --prefix agent run typecheck
     ;;
@@ -59,6 +57,8 @@ case "${1:-}" in
     "$pytest_bin" -q
     npm --prefix web run test
     npm --prefix agent run test
+    node --test browser/session-server.test.js
+    bash agent/test-prompt-render.sh
     ;;
   test-python)
     "$pytest_bin" -q
@@ -69,6 +69,9 @@ case "${1:-}" in
   test-agent)
     npm --prefix agent run test
     ;;
+  test-browser)
+    node --test browser/session-server.test.js
+    ;;
   run)
     shift
     if [ "$#" -eq 0 ]; then
@@ -78,7 +81,7 @@ case "${1:-}" in
     exec "$@"
     ;;
   *)
-    echo "usage: scripts/check.sh {lint|imports|test|test-python|test-web|test-agent|run}" >&2
+    echo "usage: scripts/check.sh {lint|imports|test|test-python|test-web|test-agent|test-browser|run}" >&2
     exit 2
     ;;
 esac

@@ -188,6 +188,12 @@ def _application_expiries(company: str, role: str | None) -> list[tuple[datetime
     for a in load_applications():
         if not isinstance(a.company, str):
             continue
+        if (
+            not a.submitted
+            and not a.confirmation.text.strip()
+            and (a.status or "").strip().casefold() == "pending"
+        ):
+            continue
         if not company.strip():
             continue
         company_matched = company_identity_key(company) == company_identity_key(

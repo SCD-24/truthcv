@@ -211,3 +211,24 @@ def test_parse_strips_an_inline_comment_preceded_by_whitespace():
 def test_parse_keeps_a_hash_with_no_preceding_whitespace():
     parsed = envfile.parse("PASSWORD=abc#def\n")
     assert parsed == {"PASSWORD": "abc#def"}
+
+
+def test_written_env_and_backup_have_owner_only_permissions(repo: Path):
+    import os
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX file mode check")
+
+    env = repo / ".env"
+    envfile.ensure(env, repo / ".env.example", {"ENCRYPTION_KEY": "k1"})
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+
+    res = envfile.ensure(env, repo / ".env.example", {"AGENT_API_TOKEN": "t1"})
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert res.backup_path is not None
+    assert stat.S_IMODE(res.backup_path.stat().st_mode) == 0o600
+
+    bkp = envfile.set_value(env, "APP_PORT", "8081")
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert stat.S_IMODE(bkp.stat().st_mode) == 0o600

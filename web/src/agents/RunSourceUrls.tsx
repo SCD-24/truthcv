@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Link, Typography } from "@mui/material";
 import type { BoardBreakdown, RunUrlEntry } from "../api/types";
 import { getRunUrls } from "../api/client";
+import { AppLink } from "../components/AppLink";
 import { ROUTES } from "../routes";
+import { safeHref } from "../utils/safeUrl";
 import { OUTCOME_SECTION_ORDER, type FunnelColumn } from "./runFunnel";
 
 const PAGE_SIZE = 50;
@@ -61,22 +63,31 @@ function EntryList({ entries, outcome }: { entries: RunUrlEntry[]; outcome: Funn
   const dest = destination(outcome);
   return (
     <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
-      {entries.map((e) => (
-        <Box component="li" key={e.url} sx={{ py: 0.25, wordBreak: "break-all" }}>
-          <Link href={e.url} target="_blank" rel="noopener noreferrer">
-            {e.url}
-          </Link>
-          {e.detail && (
-            <Typography component="span" variant="body2" color="text.secondary">
-              {" "}
-              — {e.detail}
-            </Typography>
-          )}
-        </Box>
-      ))}
+      {entries.map((e) => {
+        const safe = safeHref(e.url);
+        return (
+          <Box component="li" key={e.url} sx={{ py: 0.25, wordBreak: "break-all" }}>
+            {safe ? (
+              <Link href={safe} target="_blank" rel="noopener noreferrer">
+                {e.url}
+              </Link>
+            ) : (
+              <Typography component="span" variant="body2">
+                {e.url}
+              </Typography>
+            )}
+            {e.detail && (
+              <Typography component="span" variant="body2" color="text.secondary">
+                {" "}
+                — {e.detail}
+              </Typography>
+            )}
+          </Box>
+        );
+      })}
       {dest && (
         <Box component="li" sx={{ pt: 0.5 }}>
-          <Link href={dest}>{outcome === "for_review" ? "Open approvals" : "Open screenings"}</Link>
+          <Link component={AppLink} to={dest}>{outcome === "for_review" ? "Open approvals" : "Open screenings"}</Link>
         </Box>
       )}
     </Box>

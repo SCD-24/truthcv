@@ -175,6 +175,9 @@ def confirm(statement: str, state: str) -> bool:
     return score >= JEV_REJECT_THRESHOLD
 
 
+MAX_POSTING_TEXT_CHARS = 12_000
+
+
 def _hard_requirement_questions(
     profile: JobProfile, shared: SharedCriteria
 ) -> dict[str, str]:
@@ -206,6 +209,12 @@ def _hard_requirement_questions(
             f"The posting requires the employee to be employed outside {country}."
         )
 
+    working_language = (profile.working_language or "").strip()
+    if working_language:
+        questions["working_language"] = (
+            f"The posting requires fluency or working proficiency in a language other than {working_language}."
+        )
+
     if profile.eor_allowed is False:
         questions["eor_allowed"] = (
             "The employer hires through an EOR / employer-of-record arrangement."
@@ -214,7 +223,7 @@ def _hard_requirement_questions(
     rules = shared.location_rules
     if rules and all(rule.work_modes == [REMOTE] for rule in rules):
         questions["remote_model"] = (
-            "The posting requires the employee to work on-site rather than fully remote."
+            "The posting requires the employee to work on-site or hybrid rather than fully remote."
         )
 
     return questions
@@ -244,7 +253,7 @@ def evaluate_hard_requirements(
     key = _saved_key()
     result, _detail = _post(
         key,
-        posting_text,
+        posting_text[:MAX_POSTING_TEXT_CHARS],
         {name: {"type": "noul", "instructions": instructions} for name, instructions in questions.items()},
     )
     if result is None:
@@ -262,5 +271,10 @@ def evaluate_hard_requirements(
         if not isinstance(score, (int, float)) or isinstance(score, bool):
             continue
         if score >= JEV_REJECT_THRESHOLD:
-            failures.append((name, f"{instructions} (confidence {score:.2f})"))
+            criterion = (
+                "rejected_role_types"
+                if name.startswith("rejected_role_type:")
+                else name
+            )
+            failures.append((criterion, f"{instructions} (confidence {score:.2f})"))
     return failures

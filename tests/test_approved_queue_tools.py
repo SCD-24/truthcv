@@ -289,6 +289,40 @@ def test_cooldown_takes_precedence_over_a_missing_letter(data_dir):
     assert [i["blocked_reason"] for i in items] == ["cooldown"]
 
 
+def test_active_time_window_cooldown_blocks_approved_item(data_dir):
+    """A company in an active time-window cooldown (not permanently blocked)
+    must still be flagged as blocked_reason='cooldown'."""
+    from datetime import date
+
+    import truthcv.domain.applications.store as app_store
+
+    app_store.create(
+        {
+            "company": "Acme Corp",
+            "role": "Other Engineer",
+            "application_url": "https://acme.example/jobs/other",
+            "submitted": True,
+            "application_date": date.today().isoformat(),
+        }
+    )
+    _approved(company="Acme Corp", url="https://acme.example/jobs/staff")
+
+    items = get_approved_applications()
+    assert [i["blocked_reason"] for i in items] == ["cooldown"]
+
+
+def test_directly_reapproving_rejected_screening_clears_its_own_cooldown(data_dir):
+    """Moving a rejected screening directly to 'approved' clears its stale
+    cooldown_expires so it does not self-block in the approved queue."""
+    s = _approved(company="Beta GmbH", url="https://beta.example/jobs/1")
+    store.set_approval(s.id, "rejected")
+    assert store.get(s.id).cooldown_expires
+    store.set_approval(s.id, "approved")
+    assert store.get(s.id).cooldown_expires == ""
+    items = get_approved_applications()
+    assert [i["blocked_reason"] for i in items] == [""]
+
+
 def test_record_application_is_idempotent_per_screening_id_reproducing_initech(data_dir):
     """The Initech incident: four record_application calls against one approved
     queue item must write ONE application row, not four. The idempotency keys on

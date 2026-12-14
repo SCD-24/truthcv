@@ -192,6 +192,9 @@ class TestLanguageCompatible:
             ("English", "English (fluent, C1)", True),
             ("English", "very good English skills", True),
             ("English", "n/a", True),
+            ("English", "(German)", False),
+            ("English", "English (and German)", False),
+            ("English", "fluent", False),
         ],
     )
     def test_every_required_language_must_be_a_working_language(
@@ -254,6 +257,14 @@ class TestSalaryCompatible:
     def test_range_compares_its_maximum(self):
         assert salary_compatible(80000, "€70,000–90,000") is True
         assert salary_compatible(95000, "€70,000–90,000") is False
+
+    def test_european_dot_and_space_grouped_thousands(self):
+        assert salary_compatible(80000, "€70.000 - €95.000") is True
+        assert salary_compatible(100000, "€70.000 - €95.000") is False
+        assert salary_compatible(80000, "85 000 EUR") is True
+        assert salary_compatible(80000, "85\u00a0000 €") is True
+        assert salary_compatible(70000, "70.000,50 EUR") is True
+        assert salary_compatible(80000, "80,5k") is True
 
     def test_unparseable_text_is_compatible(self):
         assert salary_compatible(80000, "competitive") is True
@@ -434,6 +445,22 @@ class TestEvaluateHardRequirements:
         criterion, _ = _check({"remote_arrangement": "on_site"}, shared=shared)
         assert criterion == LOCATION_UNSTATED_CRITERION
         assert holds_for_review("rejected", criterion, "on_site") is True
+
+    def test_unstated_location_does_not_bypass_hard_requirements(self):
+        shared = _shared(location_rules=(KARLSRUHE_ANY,))
+        profile = _full_profile(working_language="English")
+        criterion, _ = _check(
+            {"remote_arrangement": "hybrid", "language_requirement": "German"},
+            profile=profile,
+            shared=shared,
+        )
+        assert criterion == "working_language"
+        criterion, _ = _check(
+            {"remote_arrangement": "on_site", "salary_stated": "50.000 EUR"},
+            profile=profile,
+            shared=shared,
+        )
+        assert criterion == "salary_floor"
 
     def test_location_failure_wins_over_salary(self):
         shared = _shared(location_rules=(KARLSRUHE_ANY,))

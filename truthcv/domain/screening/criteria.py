@@ -53,11 +53,18 @@ _NO_VALUE_STATED = frozenset(
 # Multiplier applied to a "k" suffix in free-text salary evidence ("80k").
 SALARY_KILO_MULTIPLIER = 1000
 
-# Matches a number in free-text salary evidence: either comma-grouped
-# thousands ("80,000") or a plain run of digits ("80"), optionally followed
-# by a "k" suffix ("80k").
+# Matches a number in free-text salary evidence: comma-grouped ("80,000"),
+# dot-grouped ("70.000" / "70.000,50"), or space/NBSP-grouped ("85 000")
+# thousands, or a plain number ("80", "80.5", "80,5"), optionally followed
+# by a "k" suffix ("80k", "80.5k").
 _SALARY_NUMBER_RE = re.compile(
-    r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(k)?", re.IGNORECASE
+    r"(?:"
+    r"(?P<comma>\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?)"
+    r"|(?P<dot>\d{1,3}(?:\.\d{3})+(?!\d)(?:,\d+)?)"
+    r"|(?P<space>\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?)"
+    r"|(?P<plain>\d+(?:[.,]\d+)?)"
+    r")\s*(?P<kilo>k)?",
+    re.IGNORECASE,
 )
 
 
@@ -183,7 +190,7 @@ _LANGUAGE_QUALIFIERS = (
     "advanced", "basic", "good", "very good", "working", "written", "spoken",
     "verbal", "skills", "level", "required", "mandatory", "minimum", "language",
 )
-_PARENTHESISED_RE = re.compile(r"\([^)]*\)")
+_PARENTHESES_RE = re.compile(r"[()]")
 _QUALIFIER_RE = re.compile(
     r"\b(?:"
     + "|".join(re.escape(word) for word in sorted(_LANGUAGE_QUALIFIERS, key=len, reverse=True))
@@ -208,7 +215,7 @@ def _split_languages(working_language: str) -> list[str]:
 
 def _required_languages(requirement: str) -> list[str]:
     """The languages a posting's ``requirement`` names, level qualifiers removed."""
-    unqualified = _QUALIFIER_RE.sub(" ", _PARENTHESISED_RE.sub(" ", requirement))
+    unqualified = _QUALIFIER_RE.sub(" ", _PARENTHESES_RE.sub(" ", requirement))
     return _split_languages(unqualified)
 
 
@@ -221,10 +228,10 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
     normalisation as ``validate_language_requirement``). Both sides are split
     into languages by the same separators ("English or German",
     "English/German", "English, German", "English & German"); the requirement
-    side also drops parenthesised text, CEFR levels and the level words in
+    side strips parenthesis characters, CEFR levels and the level words in
     ``_LANGUAGE_QUALIFIERS`` ("English (fluent)", "german c1" name English and
-    German). No fuzzy matching: "German" and "Deutsch" are not considered the
-    same.
+    German) without discarding parenthesised language names. No fuzzy
+    matching: "German" and "Deutsch" are not considered the same.
     """
     if not working_language:
         return True
@@ -235,7 +242,10 @@ def language_compatible(working_language: str | None, requirement: str) -> bool:
     if not normalised_requirement:
         return True
     working = _split_languages(working_language)
-    return all(language in working for language in _required_languages(requirement))
+    required = _required_languages(requirement)
+    if not required:
+        return False
+    return all(language in working for language in required)
 
 
 def holds_for_review(
@@ -305,17 +315,26 @@ def validate_stated_text(value: str) -> str:
 def _parse_max_salary_amount(stated: str) -> float | None:
     """Return the highest numeric amount found in free-text salary evidence.
 
-    Handles a plain number, comma thousands separators ("80,000"), and a "k"
-    suffix ("80k" -> 80 * ``SALARY_KILO_MULTIPLIER``). A range (e.g.
-    "€70,000–90,000") yields more than one candidate number; the maximum is
-    returned, since a posting's range is only incompatible with a floor when
-    even its top figure falls short. Returns None when no number can be parsed.
+    Handles plain numbers, English comma-grouped ("80,000"), European
+    dot-grouped ("70.000", "70.000,50") and space/NBSP-grouped ("85 000")
+    thousands, and a "k" suffix ("80k" -> 80 * ``SALARY_KILO_MULTIPLIER``).
+    A range (e.g. "€70,000–90,000" or "€70.000 - €95.000") yields more than
+    one candidate number; the maximum is returned, since a posting's range is
+    only incompatible with a floor when even its top figure falls short.
+    Returns None when no number can be parsed.
     """
     amounts = []
     for match in _SALARY_NUMBER_RE.finditer(stated):
-        raw_number, kilo_suffix = match.groups()
-        amount = float(raw_number.replace(",", ""))
-        if kilo_suffix:
+        if match.group("comma"):
+            amount = float(match.group("comma").replace(",", ""))
+        elif match.group("dot"):
+            amount = float(match.group("dot").replace(".", "").replace(",", "."))
+        elif match.group("space"):
+            cleaned = re.sub(r"[ \u00a0\u202f]", "", match.group("space")).replace(",", ".")
+            amount = float(cleaned)
+        else:
+            amount = float(match.group("plain").replace(",", "."))
+        if match.group("kilo"):
             amount *= SALARY_KILO_MULTIPLIER
         amounts.append(amount)
     return max(amounts) if amounts else None
@@ -443,9 +462,11 @@ def evaluate_hard_requirements(
         evidence.get("remote_arrangement", ""),
         evidence.get("location_stated", ""),
     )
-    if failure[0]:
+    if failure[0] and failure[0] != LOCATION_UNSTATED_CRITERION:
         return failure
     for criterion, compatible, reason in _requirement_checks(profile, evidence, shared):
         if not compatible:
             return (criterion, reason)
+    if failure[0]:
+        return failure
     return ("", "")
