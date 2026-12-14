@@ -180,6 +180,83 @@ describe('McpClientPool', () => {
       expect(pool.status('srv')?.status).toBe('connected');
     });
   });
+
+  describe('timeout resilience, auto-reconnect, and closeAll', () => {
+    it('does not tear down the server entry on an MCP -32001 per-call timeout', async () => {
+      let attempt = 0;
+      const client: ConnectedClient = {
+        listTools: async () => ({ tools: [{ name: 'browser_navigate', inputSchema: { type: 'object' } }] }),
+        callTool: async () => {
+          attempt += 1;
+          if (attempt === 1) {
+            const err = Object.assign(new Error('MCP error -32001: Request timed out'), { code: -32001 });
+            throw err;
+          }
+          return { content: [{ type: 'text', text: 'ok after timeout' }], isError: false };
+        },
+        close: async () => {},
+      };
+      const pool = new McpClientPool([{ name: 'browser', url: 'http://browser' }], async () => client);
+      await pool.connectAll();
+
+      const first = await pool.callTool('browser__browser_navigate', {});
+      expect(first.isError).toBe(true);
+      expect(first.content).toContain('Request timed out');
+      expect(pool.status('browser')?.status).toBe('connected');
+
+      const second = await pool.callTool('browser__browser_navigate', {});
+      expect(second.isError).toBeFalsy();
+      expect(second.content).toBe('ok after timeout');
+    });
+
+    it('auto-reconnects once when callTool hits an errored server', async () => {
+      let connects = 0;
+      let calls = 0;
+      const connector: ClientConnector = async () => {
+        connects += 1;
+        return {
+          listTools: async () => ({ tools: [{ name: 'do_thing', inputSchema: { type: 'object' } }] }),
+          callTool: async () => {
+            calls += 1;
+            if (calls === 1) throw new Error('socket hang up');
+            return { content: [{ type: 'text', text: 'recovered' }], isError: false };
+          },
+          close: async () => {},
+        };
+      };
+      const pool = new McpClientPool([{ name: 'srv', url: 'http://srv' }], connector);
+      await pool.connectAll();
+
+      const failed = await pool.callTool('srv__do_thing', {});
+      expect(failed.isError).toBe(true);
+      expect(pool.status('srv')?.status).toBe('errored');
+
+      const recovered = await pool.callTool('srv__do_thing', {});
+      expect(recovered.isError).toBeFalsy();
+      expect(recovered.content).toBe('recovered');
+      expect(connects).toBe(2);
+      expect(pool.status('srv')?.status).toBe('connected');
+    });
+
+    it('closeAll closes every connected client and clears tools', async () => {
+      let closed = 0;
+      const connector: ClientConnector = async () => ({
+        listTools: async () => ({ tools: [{ name: 't', inputSchema: { type: 'object' } }] }),
+        callTool: async () => ({ content: [], isError: false }),
+        close: async () => { closed += 1; },
+      });
+      const pool = new McpClientPool(
+        [{ name: 'a', url: 'http://a' }, { name: 'b', url: 'http://b' }],
+        connector,
+      );
+      await pool.connectAll();
+      expect(pool.listTools()).toHaveLength(2);
+
+      await pool.closeAll();
+      expect(closed).toBe(2);
+      expect(pool.listTools()).toHaveLength(0);
+    });
+  });
 });
 
 describe('SDK Client transport multiplexing (verified, not assumed)', () => {

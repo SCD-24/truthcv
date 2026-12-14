@@ -55,6 +55,8 @@ const TIMEOUT_NAV_ERROR_PATTERNS: readonly RegExp[] = [
   /ERR_TIMED_OUT/i,
   /ERR_CONNECTION_TIMED_OUT/i,
   /did not load/i,
+  /Request timed out/i,
+  /MCP error -32001/i,
 ];
 
 /** Match a searchbox/textbox line and capture its `[ref=...]` element ref. */
@@ -233,7 +235,7 @@ const LOADING_RE = new RegExp(
     'loading\\s+(?:the\\s+)?job\\s+(?:description|details)',
     'searching\\s*(?:\\.{2,}|…|for\\b|jobs)',
     'lädt|wird geladen|bitte warten',
-    '-\\s*(?:progressbar|busy)\\b',
+    '-\\s*busy\\b',
   ].join('|'),
   'im',
 );

@@ -59,6 +59,7 @@ describe("BrowserSessionPage", () => {
   });
 
   beforeEach(() => {
+    rfbHolder.current = null;
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       status: 200,

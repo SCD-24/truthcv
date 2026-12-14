@@ -454,14 +454,21 @@ describe('screenPosting', () => {
     expect(sleeps).toHaveLength(3);
   });
 
-  it('reports a length stop as a token-limit cut-off, not a provider failure', async () => {
-    const cut: HarnessEvent = { type: 'done', stopReason: 'length', message: { role: 'assistant', content: '{"verd' } };
+  it('reports a length stop as a token-limit cut-off after bumping maxTokens on retry', async () => {
+    const seenMaxTokens: Array<number | undefined> = [];
+    const adapter: ProviderAdapter = {
+      async *sendMessage(req) {
+        seenMaxTokens.push(req.maxTokens);
+        yield { type: 'done', stopReason: 'length', message: { role: 'assistant', content: '{"verd' } };
+      },
+    };
 
-    const result = await screenPosting(VALID_ARGS, stubAdapter([cut]), { sleep: noSleep });
+    const result = await screenPosting(VALID_ARGS, adapter, { sleep: noSleep });
 
+    expect(seenMaxTokens).toEqual([2000, 4000]);
     expect(result.isError).toBe(true);
     expect(result.providerFailure).toBe(false);
-    expect(result.content).toBe('screen_posting: the screening reply was cut off at the 2000-token limit');
+    expect(result.content).toBe('screen_posting: the screening reply was cut off at the 4000-token limit');
   });
 
   it('quotes a whitespace-collapsed, truncated sample of an unparseable reply', async () => {

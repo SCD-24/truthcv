@@ -731,37 +731,41 @@ async function runOnce(
 ): Promise<number> {
   const pool = await tryBuildPool(config, env, d, emit);
   if (typeof pool === 'number') return pool;
-  // Discovered once per adapter, directly from its own provider — the main
-  // and screening adapters can target different providers/models, so each
-  // gets its own discovery call rather than sharing one figure.
-  const mainWindow = await d.discoverContextWindow({
-    provider: config.provider,
-    wire: config.wire,
-    model: config.model,
-    baseUrl: config.baseUrl,
-    token: config.token,
-    authType: config.authType,
-  });
-  const screeningWindow = await d.discoverContextWindow({
-    provider: config.screeningProvider,
-    wire: config.screeningWire,
-    model: config.screeningModel,
-    baseUrl: config.screeningBaseUrl,
-    token: config.screeningToken,
-    authType: config.screeningAuthType,
-  });
-  const adapter = d.createAdapter(adapterOptions(config, mainWindow.window));
-  // Built via the SAME plain factory as the main adapter, from a separate
-  // options object (a separate, cheaper model by default) — createProviderAdapter
-  // holds no shared mutable state, so this instance never disturbs the main
-  // loop's. Threaded explicitly through runAgent -> runLoop -> executeToolCall's
-  // screen_posting branch (never a module-level setter), so which adapter a
-  // call dispatches to never depends on load order or leaks into a later run
-  // in the same process.
-  const screeningAdapter = d.createAdapter(screeningAdapterOptions(config, screeningWindow.window));
-  const outcome = await runAgent(adapter, screeningAdapter, pool, config, env, d, emit, tokens, mainWindow);
-  if (typeof outcome === 'number') return outcome;
-  return report(outcome.result, config, d, emit, tokens, outcome.getFailureDetail);
+  try {
+    // Discovered once per adapter, directly from its own provider — the main
+    // and screening adapters can target different providers/models, so each
+    // gets its own discovery call rather than sharing one figure.
+    const mainWindow = await d.discoverContextWindow({
+      provider: config.provider,
+      wire: config.wire,
+      model: config.model,
+      baseUrl: config.baseUrl,
+      token: config.token,
+      authType: config.authType,
+    });
+    const screeningWindow = await d.discoverContextWindow({
+      provider: config.screeningProvider,
+      wire: config.screeningWire,
+      model: config.screeningModel,
+      baseUrl: config.screeningBaseUrl,
+      token: config.screeningToken,
+      authType: config.screeningAuthType,
+    });
+    const adapter = d.createAdapter(adapterOptions(config, mainWindow.window));
+    // Built via the SAME plain factory as the main adapter, from a separate
+    // options object (a separate, cheaper model by default) — createProviderAdapter
+    // holds no shared mutable state, so this instance never disturbs the main
+    // loop's. Threaded explicitly through runAgent -> runLoop -> executeToolCall's
+    // screen_posting branch (never a module-level setter), so which adapter a
+    // call dispatches to never depends on load order or leaks into a later run
+    // in the same process.
+    const screeningAdapter = d.createAdapter(screeningAdapterOptions(config, screeningWindow.window));
+    const outcome = await runAgent(adapter, screeningAdapter, pool, config, env, d, emit, tokens, mainWindow);
+    if (typeof outcome === 'number') return outcome;
+    return report(outcome.result, config, d, emit, tokens, outcome.getFailureDetail);
+  } finally {
+    await pool.closeAll?.().catch(() => undefined);
+  }
 }
 
 /** Build and connect the MCP pool, or return an exit code on total failure. */
@@ -775,11 +779,13 @@ async function tryBuildPool(
     const servers = d.loadConfig(config.mcpConfigPath, env);
     const pool = await d.createPool(servers);
     if (pool.listTools().length === 0) {
+      await pool.closeAll?.().catch(() => undefined);
       emit.err('mcp connection failure: no tools available from any configured MCP server');
       return ExitCode.McpFailure;
     }
     const missingBrowserTools = checkAdvertisedBrowserTools(pool.listTools());
     if (missingBrowserTools.length > 0) {
+      await pool.closeAll?.().catch(() => undefined);
       emit.err(`mcp connection failure: browser server is missing allowlisted tool(s): ${missingBrowserTools.join(', ')}`);
       return ExitCode.McpFailure;
     }

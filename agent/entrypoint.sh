@@ -196,9 +196,8 @@ log "agent starting (TZ=${TZ:-unset}, schedule-zone=$RUN_TIMEZONE, RUN_AT=$RUN_A
 preflight || exit 1
 
 if [[ "${RUN_ONCE:-0}" == "1" ]]; then
-  log "RUN_ONCE set - running immediately"
-  do_run
-  exit $?
+  log "RUN_ONCE set - delegating to supervisor.js for full run accounting"
+  exec node /app/agent/supervisor.js
 fi
 
 # Hand scheduling and the control-server HTTP surface over to supervisor.js.

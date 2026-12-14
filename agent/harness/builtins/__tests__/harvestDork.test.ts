@@ -66,4 +66,21 @@ describe('extractDorkPostings', () => {
     const out = extractDorkPostings([link('Images', 'https://www.google.com/imghp'), link('Home', 'https://jobs.lever.co/')], { host: 'jobs.lever.co', pathPrefix: '' });
     expect(out).toEqual([]);
   });
+  it('normalizes trailing /apply and /application segments and deduplicates against the canonical URL', () => {
+    const out = extractDorkPostings(
+      [
+        link('Role', 'https://jobs.lever.co/acme/123/apply'),
+        link('Role again', 'https://jobs.lever.co/acme/123'),
+        link('Ashby Role', 'https://jobs.ashbyhq.com/acme/456/application/'),
+      ],
+      { host: 'jobs.lever.co', pathPrefix: '' },
+    );
+    expect(out.map((p) => p.url)).toEqual(['https://jobs.lever.co/acme/123']);
+
+    const ashby = extractDorkPostings(
+      [link('Ashby Role', 'https://jobs.ashbyhq.com/acme/456/application/')],
+      { host: 'jobs.ashbyhq.com', pathPrefix: '' },
+    );
+    expect(ashby.map((p) => p.url)).toEqual(['https://jobs.ashbyhq.com/acme/456']);
+  });
 });

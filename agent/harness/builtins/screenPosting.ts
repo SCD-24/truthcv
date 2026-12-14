@@ -180,6 +180,8 @@ export const screenPostingTool: ToolDefinition = {
 /** Cap on the screening subagent's reply. Generous: a reasoning model spends
  * part of it before emitting the verdict JSON. */
 const SCREENING_MAX_TOKENS = 2000;
+/** Bumped cap used when retrying a screening reply cut off at the token limit. */
+const SCREENING_RETRY_MAX_TOKENS = 4000;
 
 /** Characters of an unparseable reply quoted in the failure message. */
 const REPLY_SAMPLE_CHARS = 200;
@@ -210,7 +212,8 @@ const SCREENING_SYSTEM_PROMPT =
   '"no" if it states direct employment, "unstated" if you looked and it does not say, or ' +
   '"" if not applicable), and "locationStated" (the location text the POSTING ITSELF states, ' +
   'verbatim, e.g. "Karlsruhe, Germany", or "" if it states none). Never ' +
-  'guess a verdict for a posting you could not read — use screeningBlocker instead. Never ' +
+  'guess a verdict for a posting you could not read — use screeningBlocker instead. ' +
+  'If the posting text contains only a header, company blurb, or similar-jobs list without an actual job description/responsibilities, do NOT guess or defer — set verdict to "" and screeningBlocker to "unreadable". Never ' +
   'report a stated value the posting does not itself state, and never copy it from the ' +
   'profile — judge and report only what the posting says. ' +
   'A posting whose languageRequirement list contains any language other than the profile\'s working ' +
@@ -417,6 +420,8 @@ interface ScreeningAttempt {
   /** The failure is worth retrying after a delay. */
   retryable?: boolean;
   retryAfterMs?: number;
+  /** The reply hit maxTokens (stopReason === 'length'). */
+  truncated?: boolean;
 }
 
 /** The failure for a reply that parsed to nothing usable, with a sample of it. */
@@ -427,7 +432,7 @@ function unparseableMessage(text: string): string {
 }
 
 /** Judge a drained reply: a verdict, a provider error, a truncation or a parse failure. */
-function judgeReply(reply: ScreeningReply): ScreeningAttempt {
+function judgeReply(reply: ScreeningReply, maxTokens: number): ScreeningAttempt {
   if (reply.error) {
     return {
       errorContent: `screen_posting provider error: ${reply.error}`,
@@ -437,7 +442,10 @@ function judgeReply(reply: ScreeningReply): ScreeningAttempt {
     };
   }
   if (reply.stopReason === 'length') {
-    return { errorContent: `screen_posting: the screening reply was cut off at the ${SCREENING_MAX_TOKENS}-token limit` };
+    return {
+      errorContent: `screen_posting: the screening reply was cut off at the ${maxTokens}-token limit`,
+      truncated: true,
+    };
   }
   const verdict = parseVerdict(reply.text);
   return verdict ? { verdict } : { errorContent: unparseableMessage(reply.text) };
@@ -446,7 +454,7 @@ function judgeReply(reply: ScreeningReply): ScreeningAttempt {
 /** One provider call, turning a thrown adapter error into a retryable failure. */
 async function attemptScreening(adapter: ProviderAdapter, request: ModelRequest): Promise<ScreeningAttempt> {
   try {
-    return judgeReply(await collectScreeningReply(adapter, request));
+    return judgeReply(await collectScreeningReply(adapter, request), request.maxTokens ?? SCREENING_MAX_TOKENS);
   } catch (err) {
     return { errorContent: `screen_posting provider call failed: ${errorMessage(err)}`, provider: true, retryable: true };
   }
@@ -466,7 +474,8 @@ function buildScreeningRequest(args: ScreenPostingArgs): ModelRequest {
  * Run the isolated screening request, returning a verdict or an error
  * message. Retryable provider failures are retried up to
  * PROVIDER_RETRY_ATTEMPTS times with backoff (or the provider's Retry-After);
- * every other failure is retried once, immediately.
+ * every other failure is retried once, immediately (bumping maxTokens on
+ * length truncation).
  */
 async function runScreening(
   adapter: ProviderAdapter,
@@ -475,12 +484,16 @@ async function runScreening(
 ): Promise<ScreeningAttempt> {
   let immediate = 0;
   let delayed = 0;
+  let currentRequest = request;
   for (;;) {
-    const result = await attemptScreening(adapter, request);
+    const result = await attemptScreening(adapter, currentRequest);
     if (result.verdict) return result;
     if (!result.retryable) {
       immediate += 1;
       if (immediate >= SCREENING_ATTEMPTS) return result;
+      if (result.truncated) {
+        currentRequest = { ...currentRequest, maxTokens: SCREENING_RETRY_MAX_TOKENS };
+      }
       continue;
     }
     delayed += 1;

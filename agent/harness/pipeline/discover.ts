@@ -297,13 +297,23 @@ async function emit(batch: Map<string, Candidate>, options: DiscoverOptions, err
   }
 }
 
-/** Harvest all direct boards in one call under the browser lock. */
-async function harvestDirects(directs: Entry[], call: BrowserToolCall, lock: Lock, errors: string[]): Promise<DorkOutcome[]> {
-  if (!directs.length) return [];
-  const res = await lock(() => harvestPostings({ boards: directs.map((e) => e.request) }, call, false));
-  if (res.isError) errors.push(res.content);
-  const parsed = res.isError ? [] : parseResults(res.content);
-  return directs.map((_, i) => ({ r: parsed[i] }));
+/** Harvest direct boards one at a time, releasing the browser lock and streaming candidates between boards. */
+async function harvestDirects(
+  directs: Entry[],
+  call: BrowserToolCall,
+  lock: Lock,
+  errors: string[],
+  onResult: (entry: Entry, result: HarvestBoardResult | undefined) => Promise<void>,
+): Promise<DorkOutcome[]> {
+  const outcomes: DorkOutcome[] = [];
+  for (const entry of directs) {
+    const res = await lock(() => harvestPostings({ boards: [entry.request] }, call, false));
+    if (res.isError) errors.push(res.content);
+    const r = res.isError ? undefined : parseResults(res.content)[0];
+    outcomes.push({ r });
+    await onResult(entry, r);
+  }
+  return outcomes;
 }
 
 /** Record coverage for every entry (direct boards aggregated per board); errors are collected. */
@@ -344,8 +354,7 @@ export async function discover(jobConfig: Record<string, unknown>, runId: string
   const warnings: string[] = [];
   await runFeed(jobConfig, mcp, runId, map, errors, warnings);
   await emit(new Map(map), options, errors);
-  const directResults = await harvestDirects(directs, call, lock, errors);
-  for (let i = 0; i < directs.length; i++) await ingest(directs[i], directResults[i].r, map, options, errors);
+  const directResults = await harvestDirects(directs, call, lock, errors, (entry, r) => ingest(entry, r, map, options, errors));
   const dorkResults = await searchDorks(dorks.map((e) => e.request), {
     call, lock, state, errors, saveState: options.saveDorkState,
     sleep: options.sleep ?? defaultSleep, random: options.random ?? Math.random, now: options.now ?? Date.now,

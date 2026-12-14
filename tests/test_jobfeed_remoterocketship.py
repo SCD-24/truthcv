@@ -483,14 +483,13 @@ def test_transport_failure_is_reported_not_raised(mock_http):
 # --- timeout retry ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("timeout_error", [httpx.ReadTimeout, httpx.ConnectTimeout])
-def test_a_timed_out_page_is_retried_once_and_can_succeed(mock_http, timeout_error):
+def test_a_connect_timeout_is_retried_once_and_can_succeed(mock_http):
     calls = []
 
     def handler(request):
         calls.append(1)
         if len(calls) == 1:
-            raise timeout_error("slow")
+            raise httpx.ConnectTimeout("slow")
         return httpx.Response(200, json={"jobOpenings": [_opening()]})
 
     mock_http(handler)
@@ -501,22 +500,39 @@ def test_a_timed_out_page_is_retried_once_and_can_succeed(mock_http, timeout_err
     assert len(result.postings) == 1
 
 
-def test_a_second_timeout_reports_the_error_and_stops_the_fetch(mock_http):
+def test_a_read_timeout_does_not_retry_and_allows_remaining_profiles_to_succeed(mock_http):
     calls = []
 
     def handler(request):
         calls.append(1)
-        raise httpx.ReadTimeout("slow")
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow query")
+        return httpx.Response(200, json={"jobOpenings": [_opening(url="https://b.example/jobs/1")]})
+
+    mock_http(handler)
+    result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
+
+    assert len(calls) == 2  # no retry on profile a; profile b still runs
+    assert result.error == "Could not reach Remote Rocketship: ReadTimeout."
+    assert [p.url for p in result.postings] == ["https://b.example/jobs/1"]
+
+
+def test_a_second_connect_timeout_reports_the_error_and_stops_the_fetch(mock_http):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        raise httpx.ConnectTimeout("unreachable")
 
     mock_http(handler)
     result = rr.fetch_postings([_profile(name="a"), _profile(name="b")], "k", now=NOW, shared=NO_SHARED)
 
     assert len(calls) == 2  # one retry, and profile b is never requested
-    assert result.error == "Could not reach Remote Rocketship: ReadTimeout."
+    assert result.error == "Could not reach Remote Rocketship: ConnectTimeout."
     assert result.postings == []
 
 
-def test_a_timeout_is_not_retried_once_the_deadline_has_passed(mock_http, monkeypatch):
+def test_a_connect_timeout_is_not_retried_once_the_deadline_has_passed(mock_http, monkeypatch):
     clock = {"t": 0.0}
     monkeypatch.setattr(rr.time, "monotonic", lambda: clock["t"])
     calls = []
@@ -524,13 +540,13 @@ def test_a_timeout_is_not_retried_once_the_deadline_has_passed(mock_http, monkey
     def handler(request):
         calls.append(1)
         clock["t"] += 5.0
-        raise httpx.ReadTimeout("slow")
+        raise httpx.ConnectTimeout("slow")
 
     mock_http(handler)
     result = rr.fetch_postings([_profile()], "k", now=NOW, deadline=5.0, shared=NO_SHARED)
 
     assert len(calls) == 1
-    assert result.error == "Could not reach Remote Rocketship: ReadTimeout."
+    assert result.error == "Could not reach Remote Rocketship: ConnectTimeout."
 
 
 @pytest.mark.parametrize(
@@ -548,7 +564,7 @@ def test_the_retry_timeout_is_recomputed_from_the_deadline(
         timeouts.append(request.extensions["timeout"])
         if len(timeouts) == 1:
             clock["t"] += spent
-            raise httpx.ReadTimeout("slow")
+            raise httpx.ConnectTimeout("slow")
         return httpx.Response(200, json={"jobOpenings": []})
 
     mock_http(handler)
@@ -557,6 +573,29 @@ def test_the_retry_timeout_is_recomputed_from_the_deadline(
     full = rr.TIMEOUT_SECONDS
     assert timeouts[0] == {"connect": rr.CONNECT_TIMEOUT_SECONDS, "read": full, "write": full, "pool": full}
     assert timeouts[1] == {"connect": retry_connect, "read": retry_read, "write": retry_read, "pool": retry_read}
+
+
+def test_pagination_stops_once_full_page_is_past_max_posting_age(mock_http):
+    old = (NOW - timedelta(days=30)).isoformat()
+    pages = []
+
+    def handler(request):
+        page = json.loads(request.content)["filters"]["page"]
+        pages.append(page)
+        return httpx.Response(
+            200,
+            json={
+                "jobOpenings": [
+                    _opening(url=f"https://old.example/{page}/{i}", created_at=old)
+                    for i in range(rr.ITEMS_PER_PAGE)
+                ]
+            },
+        )
+
+    mock_http(handler)
+    result = rr.fetch_postings([_profile()], "k", max_posting_age_days=7, now=NOW, shared=NO_SHARED)
+    assert pages == [1]
+    assert result.postings == []
 
 
 def test_unexpected_response_shape_is_reported_not_raised(mock_http):

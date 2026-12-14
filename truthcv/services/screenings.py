@@ -47,6 +47,7 @@ from truthcv.domain.screening.criteria import validate_stated_text as _validate_
 from truthcv.domain.screening.model import validate_blocker as _validate_blocker
 from truthcv.domain.screening.model import validate_verdict as _validate_verdict
 from truthcv.domain.screening.posting import validate_posting_text as _validate_posting_text
+from truthcv.domain.screening.role import normalize_role_title as _normalize_role_title
 from truthcv.domain.screening.role import validate_role_title as _validate_role_title
 from truthcv.domain.screening.store import Screening
 from truthcv.services.agent_config import load_enabled_profile_and_shared as _load_enabled_profile_and_shared
@@ -122,11 +123,22 @@ def _apply_cooldown(company: str, role: str, verdict: str, reason: str) -> dict:
     }
 
 
-def _validated_posting_fields(url: str, role: str, company: str, extra: dict | None) -> dict:
+def _validated_posting_fields(
+    url: str,
+    role: str,
+    company: str,
+    extra: dict | None,
+    *,
+    verdict: str = "",
+    blocker: str = "",
+) -> dict:
     """``extra`` plus the validated url/role/company of an agent screening.
 
     Raises ``ValueError`` for an invalid value or a LinkedIn search/listing
-    page, which is not a posting.
+    page, which is not a posting. For ``screening_blocker`` records, an
+    unusable role falls back to ``"Unreadable posting"``; for ``rejected`` or
+    blocker records, a legitimate title longer than 120 chars is safely
+    truncated rather than rejecting the whole screening write.
     """
     fields = dict(extra or {})
     validated_url = _validate_posting_url(url)
@@ -136,7 +148,18 @@ def _validated_posting_fields(url: str, role: str, company: str, extra: dict | N
             "posting. Only linkedin.com/jobs/view/<id> URLs are accepted."
         )
     fields["url"] = validated_url
-    fields["role"] = _validate_role_title(role)
+    candidate_role = role
+    if blocker or verdict == "rejected":
+        normalized_role = _normalize_role_title(role)
+        if len(normalized_role) > 120:
+            candidate_role = _normalize_role_title(normalized_role[:120])
+    if blocker:
+        try:
+            fields["role"] = _validate_role_title(candidate_role)
+        except ValueError:
+            fields["role"] = "Unreadable posting"
+    else:
+        fields["role"] = _validate_role_title(candidate_role)
     fields["company"] = _validate_company_name(company)
     return fields
 
@@ -503,9 +526,16 @@ def record_screening_verdict(
     Returns ``(screening, created)`` exactly as ``create_screening`` does.
     Every validation failure raises ``ValueError`` and persists nothing.
     """
-    fields = _validated_posting_fields(url, role, company, extra_fields)
     validated_blocker = _validate_blocker(screening_blocker) if screening_blocker else ""
     validated_verdict = _validate_verdict(verdict, blocker=validated_blocker)
+    fields = _validated_posting_fields(
+        url,
+        role,
+        company,
+        extra_fields,
+        verdict=validated_verdict,
+        blocker=validated_blocker,
+    )
     if not validated_blocker and _holds_for_review(
         validated_verdict, failing_criterion, remote_arrangement, location_stated
     ):

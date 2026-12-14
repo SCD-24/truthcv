@@ -290,13 +290,40 @@ def _page_is_stalled(openings: list, seen_urls: set[str]) -> bool:
     return bool(urls) and all(url in seen_urls for url in urls)
 
 
-def _post_page(client, headers: dict, body: dict, remaining: float, deadline: float):
-    """POST a page request, retrying exactly once on a timeout.
+def _page_past_age_cutoff(
+    openings: list, max_posting_age_days: int | None, moment: datetime
+) -> bool:
+    """True when the page is sorted newest-first (DateAdded) and every dated
+    opening on it is already older than ``max_posting_age_days`` (with at least
+    one dated opening present), so fetching later pages is futile."""
+    if not isinstance(max_posting_age_days, int) or isinstance(max_posting_age_days, bool):
+        return False
+    if max_posting_age_days < 1 or max_posting_age_days > 365:
+        return False
+    saw_dated = False
+    for opening in openings:
+        if not isinstance(opening, dict):
+            continue
+        raw = opening.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        saw_dated = True
+        if _within_age(raw, max_posting_age_days, moment):
+            return False
+    return saw_dated
 
-    No attempt's phase timeouts exceed the time left: ``remaining`` bounds the
-    first, and the retry recomputes it from ``deadline`` (``time.monotonic()``).
-    The retry is immediate, and skipped once the deadline has passed. Any other
-    failure, or a second timeout, propagates to the caller.
+
+def _post_page(client, headers: dict, body: dict, remaining: float, deadline: float):
+    """POST a page request, retrying once on a connect timeout.
+
+    A ``ConnectTimeout`` (3s) is a transient handshake blip worth one retry;
+    a ``ReadTimeout`` (12s) means the server accepted the query and failed to
+    answer in time, so immediately resending the identical query burns another
+    12s of the fetch deadline and propagates straight to the caller instead.
     """
     import httpx
 
@@ -308,7 +335,7 @@ def _post_page(client, headers: dict, body: dict, remaining: float, deadline: fl
 
     try:
         return post(remaining)
-    except httpx.TimeoutException:
+    except httpx.ConnectTimeout:
         seconds_left = deadline - time.monotonic()
         if seconds_left <= 0:
             raise
@@ -328,8 +355,9 @@ def _request_page(
     """POST one page for a profile. Returns (openings, error, stop_all).
 
     ``openings`` is the page's list on success, ``None`` otherwise. ``stop_all``
-    means the failure is about the key, the account, or the transport — none of
-    which another page or profile can do anything about.
+    means the failure is about the key, the account, or unreachable transport —
+    none of which another page or profile can do anything about. A per-query
+    ``ReadTimeout`` leaves ``stop_all=False`` so other profiles still run.
     """
     import httpx
 
@@ -339,6 +367,8 @@ def _request_page(
         # No phase may wait longer than the remaining budget: the per-request
         # timeout is a ceiling, not the bound that matters to the caller.
         response = _post_page(client, headers, body, remaining, deadline)
+    except httpx.ReadTimeout as exc:
+        return None, f"Could not reach Remote Rocketship: {type(exc).__name__}.", False
     except httpx.HTTPError as exc:
         return None, f"Could not reach Remote Rocketship: {type(exc).__name__}.", True
     try:
@@ -436,7 +466,11 @@ def _fetch_profile_pages(
             return requests_made, False
         _collect_postings(openings, profile.name, max_posting_age_days, moment, seen_urls, postings, max_postings)
         profile_urls.update(_page_urls(openings))
-        if len(openings) < ITEMS_PER_PAGE or len(postings) >= max_postings:
+        if (
+            len(openings) < ITEMS_PER_PAGE
+            or len(postings) >= max_postings
+            or _page_past_age_cutoff(openings, max_posting_age_days, moment)
+        ):
             return requests_made, False
         page += 1
     return requests_made, False

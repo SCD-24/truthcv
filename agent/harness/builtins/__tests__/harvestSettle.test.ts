@@ -55,4 +55,10 @@ describe('settleIfLoading', () => {
     const { call } = stub([{ content: 'boom', isError: true }]);
     expect(await settleIfLoading(call, 'Loading...')).toBe('Loading...');
   });
+  it('does not stall on static progressbar elements', async () => {
+    const { call, names } = stub([]);
+    const snap = '- progressbar "Profile completeness" [ref=e1]\n- link "Staff Engineer" [ref=e2]';
+    expect(await settleIfLoading(call, snap)).toBe(snap);
+    expect(names).toEqual([]);
+  });
 });

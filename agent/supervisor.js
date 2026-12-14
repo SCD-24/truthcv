@@ -17,7 +17,7 @@ import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { secondsUntilNextSlot } from "./schedule.mjs";
 import { readRunDiagnostics } from "./diagnostics.mjs";
@@ -558,29 +558,33 @@ process.on("SIGINT", () => handleShutdownSignal("SIGINT"));
 // ---------------------------------------------------------------------------
 // Schedule fetching
 // ---------------------------------------------------------------------------
-function refreshSchedule() {
+async function refreshSchedule() {
   const now = Date.now();
   if (now - scheduleRefreshedAt < 300_000) return; // within 300 s window
 
   function fetchField(field) {
-    try {
-      const r = spawnSync("node", [AGENT_CONFIG_JS, field], {
-        encoding: "utf8",
-        timeout: 6000,
-      });
-      if (r.status === 0 && r.stdout && r.stdout.trim()) {
-        return r.stdout.trim();
-      }
-    } catch {
-      // ignore
-    }
-    return null;
+    return new Promise((resolve) => {
+      execFile(
+        "node",
+        [AGENT_CONFIG_JS, field],
+        { encoding: "utf8", timeout: 6000 },
+        (err, stdout) => {
+          if (!err && stdout && stdout.trim()) {
+            resolve(stdout.trim());
+          } else {
+            resolve(null);
+          }
+        },
+      );
+    });
   }
 
-  const at = fetchField("run_at");
-  const days = fetchField("run_days");
-  const zone = fetchField("run_timezone");
-  const enabled = fetchField("enabled");
+  const [at, days, zone, enabled] = await Promise.all([
+    fetchField("run_at"),
+    fetchField("run_days"),
+    fetchField("run_timezone"),
+    fetchField("enabled"),
+  ]);
 
   scheduleRunAt = at || RUN_AT_DEFAULT;
   scheduleRunDays = days || RUN_DAYS_DEFAULT;
@@ -631,8 +635,8 @@ function formatInZone(date, timeZone) {
 // ---------------------------------------------------------------------------
 // Scheduler loop
 // ---------------------------------------------------------------------------
-function schedulerLoop() {
-  refreshSchedule();
+async function schedulerLoop() {
+  await refreshSchedule();
 
   const secs = secondsUntilNextSlot(Date.now(), scheduleRunAt, scheduleRunDays, scheduleTimezone);
   if (secs < 0) {
@@ -740,7 +744,19 @@ const server = http.createServer((req, res) => {
       return jsonReply(res, 200, body);
     } catch (err) {
       if (err instanceof RangeError) return jsonReply(res, 400, { detail: "Invalid diagnostics request" });
-      throw err;
+      return jsonReply(res, 200, {
+        schema_version: 1,
+        run_id: match[1],
+        availability: "unavailable",
+        reason: "unreadable",
+        running: runState.running,
+        currentRunId: runState.currentRunId,
+        active_operations: [],
+        active_truncated: false,
+        events: [],
+        next_before_sequence: null,
+        truncated: false,
+      });
     }
   }
 

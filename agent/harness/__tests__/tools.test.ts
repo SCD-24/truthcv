@@ -7,6 +7,7 @@ import {
   DEFAULT_MAX_TOOL_RESULT_CHARS,
   executeToolCall,
   isToolAllowed,
+  sessionDeniedTools,
   type RegisteredTool,
 } from '../tools.js';
 import type { BrowserToolResult } from '../builtins/harvestPostings.js';
@@ -604,5 +605,25 @@ describe('checkAdvertisedBrowserTools', () => {
       ),
     );
     expect(checkAdvertisedBrowserTools(advertised)).toEqual([]);
+  });
+
+  it('hides discovery and screening built-in/MCP tools in apply sessions', () => {
+    const mcpTools = toolsList([
+      ['truthcv', 'record_application'],
+      ['truthcv', 'record_screening'],
+      ['truthcv', 'finish_application'],
+      ['truthcv', 'finish_run'],
+      ['truthcv', 'filter_unscreened_urls'],
+    ]);
+    const registry = buildToolRegistry(mcpTools, sessionDeniedTools('finish_application'));
+    const names = registry.map((t) => t.toolName);
+    expect(names).toContain('record_application');
+    expect(names).toContain('finish_application');
+    expect(names).not.toContain('finish_run');
+    expect(names).not.toContain('record_screening');
+    expect(names).not.toContain('filter_unscreened_urls');
+    expect(names).not.toContain('harvest_postings');
+    expect(names).not.toContain('screen_posting');
+    expect(names).not.toContain('screen_and_record_posting');
   });
 });

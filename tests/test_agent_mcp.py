@@ -496,6 +496,29 @@ def test_record_screening_stores_role_normalized(data_dir):
     assert s["role"] == "Senior Backend Engineer"
 
 
+def test_record_screening_truncates_long_rejected_title_and_falls_back_on_blocker(data_dir):
+    """Legitimate >120-char titles on rejected records are truncated instead of
+    crashing record_screening, and blocker records fall back on unusable roles."""
+    long_title = "Senior Principal Cloud Data Architect " + ("Platform " * 15)
+    s = tools_ledger.record_screening(
+        company="Acme Corp",
+        url="https://acme.example/jobs/long",
+        role=long_title,
+        verdict="rejected",
+    )
+    assert 0 < len(s["role"]) <= 120
+
+    blocked = tools_ledger.record_screening(
+        company="Acme Corp",
+        url="https://acme.example/jobs/blocked",
+        role="Apply now",
+        verdict="",
+        screening_blocker="unreadable",
+        reason="could not read page",
+    )
+    assert blocked["role"] == "Unreadable posting"
+
+
 def test_record_screening_schema_marks_url_required():
     """The tool schema the agent reads must advertise url as required, so a
     caller knows the posting URL cannot be omitted."""
