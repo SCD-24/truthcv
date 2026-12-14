@@ -122,16 +122,40 @@ export class McpClientPool {
   /**
    * Call a namespaced tool, dispatching to its owning server. Returns an
    * `isError` result (rather than throwing) when the tool is unknown or its
-   * server is disconnected, leaving the server retryable via {@link reconnect}.
+   * server is disconnected, attempting one automatic reconnect when the server
+   * previously errored.
    */
   async callTool(namespacedName: string, args: Record<string, unknown>): Promise<ToolCallResult> {
     const target = this.toolIndex.get(namespacedName);
     if (!target) return { content: `Unknown tool: ${namespacedName}`, isError: true };
     const entry = this.servers.get(target.serverName);
-    if (!entry || entry.status !== 'connected' || !entry.client) {
-      return { content: `MCP server '${target.serverName}' is not connected${reason(entry)}`, isError: true };
+    if (!entry) {
+      return { content: `MCP server '${target.serverName}' is not connected`, isError: true };
+    }
+    if (entry.status !== 'connected' || !entry.client) {
+      await this.reconnect(entry.name);
+      if (entry.status !== 'connected' || !entry.client) {
+        return { content: `MCP server '${target.serverName}' is not connected${reason(entry)}`, isError: true };
+      }
     }
     return this.dispatch(entry, target.toolName, args);
+  }
+
+  /** Close every connected MCP server client cleanly (best-effort). */
+  async closeAll(): Promise<void> {
+    const closing: Promise<void>[] = [];
+    for (const entry of this.servers.values()) {
+      const client = entry.client;
+      entry.generation += 1;
+      entry.client = undefined;
+      entry.status = 'errored';
+      entry.rawTools = [];
+      if (client) {
+        closing.push(client.close().catch(() => undefined));
+      }
+    }
+    this.toolIndex.clear();
+    await Promise.all(closing);
   }
 
   /** Retry connecting one named server and, on success, refresh its tools. */
@@ -221,7 +245,9 @@ export class McpClientPool {
       const res = await client.callTool({ name: toolName, arguments: args });
       return { content: stringifyContent(res.content), isError: res.isError };
     } catch (err) {
-      this.markErrored(entry, err, generation);
+      if (!isPerCallTimeout(err)) {
+        this.markErrored(entry, err, generation);
+      }
       return { content: errorMessage(err), isError: true };
     }
   }
@@ -293,11 +319,19 @@ async function defaultConnector(server: McpServerConfig): Promise<ConnectedClien
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
   const client = new Client({ name: 'truthcv-harness', version: '0.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url)));
+  const transport = new StreamableHTTPClientTransport(new URL(server.url));
+  await client.connect(transport);
   return {
     listTools: async () => ({ tools: (await client.listTools()).tools.map(toRawTool) }),
     callTool: async (params) => adaptCallResult(await client.callTool(params)),
-    close: () => client.close(),
+    close: async () => {
+      try {
+        await transport.terminateSession();
+      } catch {
+        // Server may not support DELETE session termination or may already have closed it.
+      }
+      await client.close();
+    },
   };
 }
 
@@ -332,6 +366,16 @@ function blockToText(block: unknown): string {
 /** Reason suffix for a disconnected-server error message. */
 function reason(entry: ServerEntry | undefined): string {
   return entry?.lastError ? `: ${entry.lastError}` : '';
+}
+
+/**
+ * True when `err` is an MCP per-request timeout (-32001 / "Request timed out")
+ * rather than a broken transport. Tearing down the whole pooled session on one
+ * slow page navigation poisons every subsequent call for the rest of the run.
+ */
+function isPerCallTimeout(err: unknown): boolean {
+  if (isRecord(err) && err.code === -32001) return true;
+  return /MCP error -32001|Request timed out/i.test(errorMessage(err));
 }
 
 /** Coerce an unknown thrown value into a message string. */

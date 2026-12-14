@@ -90,7 +90,11 @@ function mcpCaller(pool: McpClientPool): McpCall {
 /** A browser tool caller over the pool, by bare tool name. */
 function browserCaller(pool: McpClientPool): BrowserToolCall {
   return async (tool, args) => {
-    const target = pool.listTools().find((t) => t.serverName === BROWSER_SERVER && t.toolName === tool);
+    let target = pool.listTools().find((t) => t.serverName === BROWSER_SERVER && t.toolName === tool);
+    if (!target && pool.status?.(BROWSER_SERVER)?.status === 'errored') {
+      await pool.reconnect?.(BROWSER_SERVER).catch(() => undefined);
+      target = pool.listTools().find((t) => t.serverName === BROWSER_SERVER && t.toolName === tool);
+    }
     if (!target) return { content: `Browser tool '${tool}' is not currently available.`, isError: true };
     const res = await pool.callTool(target.namespacedName, args);
     return { content: res.content, isError: res.isError === true };
@@ -101,7 +105,9 @@ function browserCaller(pool: McpClientPool): BrowserToolCall {
 async function connect(a: PipelineArgs, env: NodeJS.ProcessEnv, d: Resolved): Promise<McpClientPool | undefined> {
   try {
     const pool = await d.createPool(d.loadConfig(a.flags['mcp-config'] ?? env.MCP_CONFIG_PATH ?? 'mcp.json', env));
-    return pool.listTools().length > 0 ? pool : undefined;
+    if (pool.listTools().length > 0) return pool;
+    await pool.closeAll?.().catch(() => undefined);
+    return undefined;
   } catch {
     return undefined;
   }
@@ -318,6 +324,8 @@ export async function runPipelineCli(argv: string[], env: NodeJS.ProcessEnv, dep
     return await cmdDiscoverScreen(a, env, pool, d, config!, refreshed);
   } catch (err) {
     return fail(d, `${a.command} failed: ${err instanceof Error ? err.message : String(err)}`, ExitCode.ProviderError);
+  } finally {
+    await pool.closeAll?.().catch(() => undefined);
   }
 }
 
