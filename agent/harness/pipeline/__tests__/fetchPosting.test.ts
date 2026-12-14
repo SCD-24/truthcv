@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchPosting, linkedInSignedOut, postingBodyText } from '../fetchPosting.js';
+import { fetchPosting, linkedInSignedOut, postingBodyText, xingJobReady, xingSignedOut } from '../fetchPosting.js';
 import type { BrowserToolCall } from '../../builtins/harvestTypes.js';
 
 type Snap = { content: string; isError: boolean };
@@ -182,5 +182,191 @@ describe('postingBodyText', () => {
   });
   it('keeps body lines that only start like a header marker', () => {
     expect(postingBodyText('### Page Designer\n  - text: ### Snapshot tools')).toBe('### Page Designer - text: ### Snapshot tools');
+  });
+});
+
+const XING_URL = 'https://www.xing.com/jobs/karlsruhe-senior-consultant-data-architecture-159712140';
+const xingShell =
+  `- Page URL: ${XING_URL}\n` +
+  '- Page Title: Senior Consultant Data Architecture (m/w/d) in Karlsruhe | XING Jobs\n' +
+  '- main [ref=e1]:\n' +
+  '  - heading "Senior Consultant Data Architecture (m/w/d)" [level=1] [ref=e2]\n' +
+  '  - text: Disy Informationssysteme GmbH\n' +
+  '  - text: Karlsruhe\n' +
+  '  - text: Main details for this job:\n' +
+  '  - listitem [ref=e3]: Full-time\n' +
+  '  - text: Hybrid\n' +
+  '  - button "Easy apply" [ref=e4]\n' +
+  '  - button "Create search alert" [ref=e5]\n' +
+  '  - heading "About the company" [level=2] [ref=e6]\n' +
+  '  - text: Disy Informationssysteme GmbH Internet and IT 51-200 employees Karlsruhe, Germany\n' +
+  '  - heading "Similar jobs" [level=2] [ref=e7]\n' +
+  '  - heading "Principal Consultant (m/w/d) Netzwerkarchitekturen & Strategische Beratung" [level=3] [ref=e8]\n' +
+  '  - text: Ratiodata SE €95,000 – €130,000 Posted 4 days ago\n' +
+  '  - heading "Senior BI Consultant (m/w/d)" [level=3] [ref=e9]\n' +
+  '  - text: Disy Informationssysteme GmbH Karlsruhe €62,000 – €88,000\n';
+
+const XING_DESC_BLOCK =
+  '  - heading "About this job" [level=2] [ref=e20]\n' +
+  '  - heading "Deine Aufgaben:" [level=2] [ref=e21]\n' +
+  '  - listitem [ref=e22]: Beratung und Begleitung unserer Kunden bei modernen Daten- und Analytics-Architekturen.\n' +
+  '  - heading "Das bringst du mit:" [level=2] [ref=e23]\n' +
+  '  - listitem [ref=e24]: Sehr gute Deutschkenntnisse auf muttersprachlichem Niveau in Wort und Schrift.\n';
+
+const xingFilled = xingShell.replace('  - heading "About the company"', XING_DESC_BLOCK + '  - heading "About the company"');
+
+describe('fetchPosting XING readiness', () => {
+  it('waits four times for a descriptionless XING shell and reports the XING unready reason', async () => {
+    const { call, names } = stub([ok(xingShell)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r).toEqual({ unreadable: true, blocker: 'unreadable', reason: 'XING job details did not load' });
+    expect(waits(names)).toBe(4);
+  });
+
+  it('waits until About this job hydrates then returns the description text', async () => {
+    const { call, names } = stub([ok(xingShell), ok(xingFilled)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r.unreadable).toBeFalsy();
+    const text = (r as { text: string }).text;
+    expect(text).toContain('About this job');
+    expect(text).toContain('Sehr gute Deutschkenntnisse');
+    expect(waits(names)).toBe(1);
+  });
+
+  it.each(['Stellenbeschreibung', 'Über diesen Job', 'Über diese Stelle', 'Jobbeschreibung'])(
+    'waits for German XING description heading %s to hydrate',
+    async (heading) => {
+      const german = xingFilled.replace('heading "About this job"', `heading "${heading}"`);
+      const { call, names } = stub([ok(xingShell), ok(german)]);
+      const r = await fetchPosting(call, XING_URL);
+      expect(r.unreadable).toBeFalsy();
+      expect((r as { text: string }).text).toContain('Sehr gute Deutschkenntnisse');
+      expect(waits(names)).toBe(1);
+    },
+  );
+
+  it('does not bypass XING readiness when a long unhydrated shell contains a login CTA', async () => {
+    const padding = '  - text: ' + 'Similar role in Karlsruhe with full-time hybrid schedule. '.repeat(20) + '\n';
+    const shellWithLoginCta = xingShell + '  - button "Sign in to apply" [ref=e99]\n' + padding;
+    const { call, names } = stub([ok(shellWithLoginCta)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r).toEqual({ unreadable: true, blocker: 'unreadable', reason: 'XING job details did not load' });
+    expect(waits(names)).toBe(4);
+  });
+
+  it('does not falsely queue login_required on a medium-length unhydrated XING shell with a login CTA', async () => {
+    const shellWithLoginCta = xingShell + '  - button "Sign in to apply" [ref=e99]\n';
+    const { call, names } = stub([ok(shellWithLoginCta), ok(xingFilled)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r.unreadable).toBeFalsy();
+    expect((r as { text: string }).text).toContain('Sehr gute Deutschkenntnisse');
+    expect(waits(names)).toBe(1);
+  });
+
+  it('maps a XING login redirect to login_required without waiting', async () => {
+    const loginSnap = '- Page URL: https://login.xing.com/?signup_channel=jobs\n' + xingShell.split('\n').slice(1).join('\n');
+    const { call, names } = stub([ok(loginSnap)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r).toEqual({ unreadable: true, blocker: 'login_required', reason: 'sign-in wall' });
+    expect(waits(names)).toBe(0);
+  });
+
+  it('stops waiting immediately if a XING shell client-redirects to login during settle', async () => {
+    const loginSnap = '- Page URL: https://login.xing.com/?signup_channel=jobs\n' + xingShell.split('\n').slice(1).join('\n');
+    const { call, names } = stub([ok(xingShell), ok(loginSnap)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r).toEqual({ unreadable: true, blocker: 'login_required', reason: 'sign-in wall' });
+    expect(waits(names)).toBe(1);
+  });
+
+  it('applies the XING gate when a non-XING redirector lands on a XING Page URL', async () => {
+    const { call, names } = stub([ok(xingShell), ok(xingFilled)]);
+    const r = await fetchPosting(call, 'https://www.adzuna.de/land/ad/999');
+    expect(r.unreadable).toBeFalsy();
+    expect((r as { text: string }).text).toContain('Sehr gute Deutschkenntnisse');
+    expect(waits(names)).toBe(1);
+  });
+
+  it('does not apply the XING gate when a XING URL redirects to an external employer site', async () => {
+    const externalSnap =
+      '- Page URL: https://careers.employer.de/jobs/456\n' +
+      '- main [ref=e1]:\n' +
+      '  - heading "Your Responsibilities" [level=2] [ref=e2]\n' +
+      '  - paragraph [ref=e3]: ' + 'Design cloud data platforms and analytics architectures. '.repeat(6);
+    const { call, names } = stub([ok(externalSnap)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r.unreadable).toBeFalsy();
+    expect((r as { text: string }).text).toContain('Your Responsibilities');
+    expect(waits(names)).toBe(0);
+  });
+
+  it('applies the XING gate when followOnwardOnce lands on a XING page', async () => {
+    const thinAggregator =
+      '- Page URL: https://www.adzuna.de/land/ad/1\n' +
+      '- link "Weitere Informationen" [ref=e1]:\n  - /url: /details/99\n';
+    let navCount = 0;
+    let xingSnaps = 0;
+    const names: string[] = [];
+    const call: BrowserToolCall = async (name) => {
+      names.push(name);
+      if (name === 'browser_navigate') navCount += 1;
+      if (name === 'browser_snapshot') {
+        if (navCount === 1) return ok(thinAggregator);
+        xingSnaps += 1;
+        return ok(xingSnaps === 1 ? xingShell : xingFilled);
+      }
+      return ok('ok');
+    };
+    const r = await fetchPosting(call, 'https://www.adzuna.de/land/ad/1');
+    expect(r.unreadable).toBeFalsy();
+    expect((r as { text: string }).text).toContain('Sehr gute Deutschkenntnisse');
+    expect(xingSnaps).toBe(2);
+    expect(waits(names)).toBe(5);
+  });
+
+  it('does not gate a non-XING URL with a non-XING Page URL on the XING heading', async () => {
+    const nonXingSnap = xingShell.replace(XING_URL, 'https://example.com/jobs/159712140');
+    const { call, names } = stub([ok(nonXingSnap)]);
+    const r = await fetchPosting(call, 'https://example.com/jobs/159712140');
+    expect(r.unreadable).toBeFalsy();
+    expect(waits(names)).toBe(0);
+  });
+
+  it('ignores an About this job heading inside dropped chrome such as complementary', async () => {
+    const chromeHeading = xingShell + '- complementary [ref=e50]:\n  - heading "About this job" [level=2] [ref=e51]\n  - text: fake\n';
+    const { call, names } = stub([ok(chromeHeading)]);
+    const r = await fetchPosting(call, XING_URL);
+    expect(r).toEqual({ unreadable: true, blocker: 'unreadable', reason: 'XING job details did not load' });
+    expect(waits(names)).toBe(4);
+  });
+});
+
+describe('xingJobReady', () => {
+  it('ignores non-heading occurrences and empty headings immediately followed by About the company', () => {
+    expect(xingJobReady('About this job\nSome text')).toBe(false);
+    expect(xingJobReady('## About this job\n## About the company\nDisy GmbH')).toBe(false);
+    expect(xingJobReady('## About this job\n')).toBe(false);
+  });
+  it('matches pruned markdown and single-quoted Playwright heading lines with body content', () => {
+    expect(xingJobReady('## About this job\n## Deine Aufgaben:\n- Beratung')).toBe(true);
+    expect(xingJobReady("- 'heading \"About this job\" [level=2] [ref=e20]': About this job\n- Beratung")).toBe(true);
+  });
+});
+
+describe('xingSignedOut', () => {
+  it.each([
+    'https://login.xing.com/?signup_channel',
+    'https://login.xing.com',
+    'https://www.xing.com/login',
+    'https://www.xing.com/start/signup?next=/jobs/1',
+  ])('flags %s', (u) => {
+    expect(xingSignedOut(`- Page URL: ${u}\n- main`)).toBe(true);
+  });
+  it.each([
+    'https://www.xing.com/jobs/karlsruhe-login-engineer-123',
+    'https://www.xing.com/login-help',
+    'https://www.xing.com/jobs/karlsruhe-senior-consultant-data-architecture-159712140',
+  ])('does not flag %s', (u) => {
+    expect(xingSignedOut(`- Page URL: ${u}\n- main`)).toBe(false);
   });
 });
