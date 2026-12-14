@@ -35,7 +35,7 @@ _RULES = (
     (
         "rejected_role_types",
         re.compile(
-            r"role type|contract|agency|freelance|temporary|part-time|internship"
+            r"role[\s_]+types?|contract|agency|freelance|temporary|part-time|internship"
         ),
     ),
     (

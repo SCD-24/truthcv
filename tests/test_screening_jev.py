@@ -371,3 +371,42 @@ def test_fail_open_on_incomplete_read(data_dir, monkeypatch):
 
     _install_fake_urlopen(monkeypatch, handler)
     assert jev.evaluate_hard_requirements(profile, "text", SharedCriteria()) == []
+
+
+def test_working_language_and_hybrid_wording_and_posting_cap_and_role_type_normalization(
+    data_dir, monkeypatch
+):
+    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForScreening": True})
+    profile = JobProfile(
+        name="p",
+        enabled=True,
+        keywords=["backend"],
+        working_language="English",
+    )
+    shared = SharedCriteria(
+        location_rules=(LocationRule(["Germany"], [REMOTE]),),
+        rejected_role_types=("consulting",),
+    )
+    captured = {}
+
+    def handler(request):
+        body = json.loads(request.data)
+        captured["body"] = body
+        return {
+            "answers": {
+                "rejected_role_type:consulting": {"noul": 0.9},
+                "working_language": {"noul": 0.85},
+                "remote_model": {"noul": 0.1},
+            }
+        }
+
+    _install_fake_urlopen(monkeypatch, handler)
+    long_text = "x" * 20_000
+    failures = jev.evaluate_hard_requirements(profile, long_text, shared)
+
+    assert len(captured["body"]["state"]) == jev.MAX_POSTING_TEXT_CHARS
+    assert "working_language" in captured["body"]["questions"]
+    assert "English" in captured["body"]["questions"]["working_language"]["instructions"]
+    assert "hybrid" in captured["body"]["questions"]["remote_model"]["instructions"]
+    criteria = {c for c, _ in failures}
+    assert criteria == {"rejected_role_types", "working_language"}

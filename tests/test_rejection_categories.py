@@ -63,3 +63,8 @@ def test_old_free_text_location_mapping_unchanged(raw):
 
 def test_company_blocked_is_canonical():
     assert norm("company_blocked") == "company_blocked"
+
+
+@pytest.mark.parametrize("raw", ["rejected_role_type:consulting", "rejected_role_type:agency", "role_type mismatch"])
+def test_underscored_role_type_maps_to_rejected_role_types(raw):
+    assert norm(raw) == "rejected_role_types"
