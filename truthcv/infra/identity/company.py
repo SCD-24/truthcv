@@ -11,6 +11,7 @@ predate this requirement, exactly as ``truthcv.domain.screening.role`` does for 
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 
 # Placeholder phrases agents and job boards emit in place of a real employer
@@ -103,6 +104,11 @@ _LEGAL_SUFFIXES = frozenset(
 # Suffixes ordered longest-first so a compound suffix like "gmbh & co. kg" is
 # tried before its trailing component "kg" would otherwise match instead.
 _LEGAL_SUFFIXES_BY_LENGTH = sorted(_LEGAL_SUFFIXES, key=len, reverse=True)
+_TRAILING_LEGAL_SUFFIX_RE = re.compile(
+    r"(?:^|(?<=\s))(?:"
+    + "|".join(re.escape(suffix) for suffix in _LEGAL_SUFFIXES_BY_LENGTH)
+    + r")\.?$"
+)
 
 # Cap on suffix-stripping iterations so a pathological input (e.g. many
 # chained suffix-like words) cannot loop unboundedly.
@@ -120,17 +126,28 @@ def _strip_one_trailing_suffix(key: str) -> str | None:
     matches, or when stripping the match would leave nothing behind (a name
     that *is* only a suffix, e.g. "Limited", is left alone by the caller).
     """
-    for suffix in _LEGAL_SUFFIXES_BY_LENGTH:
-        pattern = r"(?:^|(?<=\s))" + re.escape(suffix) + r"\.?$"
-        match = re.search(pattern, key)
-        if not match:
-            continue
-        candidate = key[: match.start()].strip(_SEPARATORS + " \t.,&/")
-        candidate = " ".join(candidate.split())
-        if candidate:
-            return candidate
+    match = _TRAILING_LEGAL_SUFFIX_RE.search(key)
+    if not match:
         return None
-    return None
+    candidate = key[: match.start()].strip(_SEPARATORS + " \t.,&/")
+    candidate = " ".join(candidate.split())
+    return candidate or None
+
+
+@lru_cache(maxsize=4096)
+def _company_identity_key_str(company: str) -> str:
+    normalized = normalize_company_name(company)
+    if not normalized:
+        return ""
+    key = normalized.casefold()
+    for _ in range(_MAX_SUFFIX_STRIP_ITERATIONS):
+        stripped = _strip_one_trailing_suffix(key)
+        if stripped is None or stripped == key:
+            break
+        key = stripped
+    if not key:
+        return normalized.casefold()
+    return key
 
 
 def company_identity_key(company: str) -> str:
@@ -159,18 +176,7 @@ def company_identity_key(company: str) -> str:
     """
     if not isinstance(company, str):
         return ""
-    normalized = normalize_company_name(company)
-    if not normalized:
-        return ""
-    key = normalized.casefold()
-    for _ in range(_MAX_SUFFIX_STRIP_ITERATIONS):
-        stripped = _strip_one_trailing_suffix(key)
-        if stripped is None or stripped == key:
-            break
-        key = stripped
-    if not key:
-        return normalized.casefold()
-    return key
+    return _company_identity_key_str(company)
 
 
 def validate_company_name(company: str) -> str:

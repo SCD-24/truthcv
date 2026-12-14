@@ -248,25 +248,34 @@ def gather_approvable_screenings() -> list[dict]:
     Each entry carries the ``screening`` object itself so the caller can read
     its live ``claimed_by_run`` and apply its own lease logic.
     """
+    all_apps = app_store.load_all()
+    all_screenings = screening_store.load_all()
+    cfg = _agentconfig_store.load()
     applied_urls = {
         norm
-        for a in app_store.load_all()
+        for a in all_apps
         if _is_submission(a)
         for norm in (normalize_application_url(a.application_url),)
         if norm
     }
     applied_screening_ids = {
         a.screening_id
-        for a in app_store.load_all()
+        for a in all_apps
         if _is_submission(a) and a.screening_id
     }
 
     results = []
-    for s in screening_store.load_all():
+    for s in all_screenings:
         if s.approval != "approved":
             continue
         draft = letter_store.load(s.id)
-        status = cooldown(s.company, s.role or None)
+        status = cooldown(
+            s.company,
+            s.role or None,
+            screenings=all_screenings,
+            applications=all_apps,
+            cfg=cfg,
+        )
         contradictions = [
             {"claim": g["claim"], "findings": [f.to_dict() for f in g["findings"]]}
             for g in open_contradictions(s.company)
