@@ -135,6 +135,7 @@ describe("BrowserSessionPage", () => {
     renderPage();
     await waitFor(() => {
       expect(screen.getByText("example.com")).toBeTruthy();
+      expect(rfbHolder.current).not.toBeNull();
     });
 
     triggerSecurityFailureThenDisconnect("bad handshake");
@@ -157,6 +158,7 @@ describe("BrowserSessionPage", () => {
     renderPage();
     await waitFor(() => {
       expect(screen.getByText("example.com")).toBeTruthy();
+      expect(rfbHolder.current).not.toBeNull();
     });
 
     rfbHolder.current?.dispatch("disconnect", { clean: false });
@@ -174,6 +176,7 @@ describe("BrowserSessionPage", () => {
     renderPage();
     await waitFor(() => {
       expect(screen.getByText("example.com")).toBeTruthy();
+      expect(rfbHolder.current).not.toBeNull();
     });
 
     rfbHolder.current?.dispatch("connect", {});
@@ -188,6 +191,7 @@ describe("BrowserSessionPage", () => {
     renderPage();
     await waitFor(() => {
       expect(screen.getByText("example.com")).toBeTruthy();
+      expect(rfbHolder.current).not.toBeNull();
     });
 
     rfbHolder.current?.dispatch("connect", {});
