@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Divider, Paper, Stack, Typography } from "@mui/material";
+import Alert from "@mui/material/Alert";
+import Button from "@mui/material/Button";
+import Divider from "@mui/material/Divider";
+import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 
 import { getAgentConfig, getSigninQueue, updateAgentConfig } from "../api/client";
 import type { AgentConfig, JobBoard, SigninQueueSite } from "../api/types";

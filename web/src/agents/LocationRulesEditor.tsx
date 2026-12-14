@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { Box, Button, Checkbox, FormControlLabel, FormGroup, FormHelperText, TextField, Typography } from "@mui/material";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormGroup from "@mui/material/FormGroup";
+import FormHelperText from "@mui/material/FormHelperText";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
 import type { LocationRule, WorkMode } from "../api/types";
 
 const MODES: { mode: WorkMode; label: string }[] = [

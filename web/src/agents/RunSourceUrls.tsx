@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Link, Typography } from "@mui/material";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
+import Typography from "@mui/material/Typography";
 import type { BoardBreakdown, RunUrlEntry } from "../api/types";
 import { getRunUrls } from "../api/client";
 import { AppLink } from "../components/AppLink";

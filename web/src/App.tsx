@@ -10,22 +10,6 @@ import { useWizard } from "./wizard/store";
 import { SideNav } from "./nav/SideNav";
 import { SettingsModal } from "./settings/SettingsModal";
 import { ModelRoutingSession } from "./modelRouting/ModelRoutingSession";
-import { ModelRoutingPage } from "./modelRouting/ModelRoutingPage";
-import { ApplicationsPage } from "./applications/ApplicationsPage";
-import { FilledFormPage } from "./applications/FilledFormPage";
-import { AnalyticsPage } from "./analytics/AnalyticsPage";
-import { AgentsPage } from "./agents/AgentsPage";
-import { JobBoardsPage } from "./jobboards/JobBoardsPage";
-import { ScreeningsPage } from "./screenings/ScreeningsPage";
-import { CompanyResearchPage } from "./companyresearch/CompanyResearchPage";
-import { ApprovalsPage } from "./approvals/ApprovalsPage";
-import { UploadCvPage } from "./cv/UploadCvPage";
-import { TruthFilePage } from "./truth/TruthFilePage";
-import { ManualPage } from "./manual/ManualPage";
-import { WritingStylePage } from "./writingStyle/WritingStylePage";
-import { DocumentEditPage } from "./documents/DocumentEditPage";
-import { EmailResponsesPage } from "./emailResponses/EmailResponsesPage";
-import { OnboardingPage } from "./onboarding/OnboardingPage";
 import { Tour } from "./tour/Tour";
 import {
   getOnboarding,
@@ -35,17 +19,64 @@ import {
 } from "./api/client";
 import { ROUTES } from "./routes";
 
-// Lazy: pulls in @novnc/novnc's RFB client, which uses top-level await and
-// is otherwise the only reason the whole bundle needs an es2022 build
-// target (see vite.config.ts). Splitting it into its own chunk keeps that
-// requirement — and the ~1MB noVNC payload — off every other route, and
-// keeps it out of tests that render <App/> without visiting this route.
+// Route-level code splitting keeps the initial shell chunk well under 500 kB
+// and isolates heavy dependencies (e.g. @novnc/novnc) to their own route.
+const ModelRoutingPage = lazy(() =>
+  import("./modelRouting/ModelRoutingPage").then((m) => ({ default: m.ModelRoutingPage })),
+);
+const ApplicationsPage = lazy(() =>
+  import("./applications/ApplicationsPage").then((m) => ({ default: m.ApplicationsPage })),
+);
+const FilledFormPage = lazy(() =>
+  import("./applications/FilledFormPage").then((m) => ({ default: m.FilledFormPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import("./analytics/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
+);
+const AgentsPage = lazy(() =>
+  import("./agents/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const JobBoardsPage = lazy(() =>
+  import("./jobboards/JobBoardsPage").then((m) => ({ default: m.JobBoardsPage })),
+);
+const ScreeningsPage = lazy(() =>
+  import("./screenings/ScreeningsPage").then((m) => ({ default: m.ScreeningsPage })),
+);
+const CompanyResearchPage = lazy(() =>
+  import("./companyresearch/CompanyResearchPage").then((m) => ({
+    default: m.CompanyResearchPage,
+  })),
+);
+const ApprovalsPage = lazy(() =>
+  import("./approvals/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })),
+);
+const UploadCvPage = lazy(() =>
+  import("./cv/UploadCvPage").then((m) => ({ default: m.UploadCvPage })),
+);
+const TruthFilePage = lazy(() =>
+  import("./truth/TruthFilePage").then((m) => ({ default: m.TruthFilePage })),
+);
+const ManualPage = lazy(() =>
+  import("./manual/ManualPage").then((m) => ({ default: m.ManualPage })),
+);
+const WritingStylePage = lazy(() =>
+  import("./writingStyle/WritingStylePage").then((m) => ({ default: m.WritingStylePage })),
+);
+const DocumentEditPage = lazy(() =>
+  import("./documents/DocumentEditPage").then((m) => ({ default: m.DocumentEditPage })),
+);
+const EmailResponsesPage = lazy(() =>
+  import("./emailResponses/EmailResponsesPage").then((m) => ({ default: m.EmailResponsesPage })),
+);
+const OnboardingPage = lazy(() =>
+  import("./onboarding/OnboardingPage").then((m) => ({ default: m.OnboardingPage })),
+);
 const BrowserSessionPage = lazy(() =>
   import("./browser/BrowserSessionPage").then((m) => ({ default: m.BrowserSessionPage })),
 );
 
-/** Fallback shown while the lazy-loaded BrowserSessionPage chunk downloads. */
-function BrowserSessionLoading() {
+/** Fallback shown while a lazy-loaded route chunk downloads. */
+function RouteLoading() {
   return (
     <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
       <CircularProgress size={24} sx={{ color: "var(--attest)" }} />
@@ -210,52 +241,50 @@ function TopLevelRoutes({
     navigate(ROUTES.documentEdit, { state: { editRequest: req } });
 
   return (
-    <Routes>
-      <Route path="/" element={<Navigate to={ROUTES.analytics} replace />} />
-      <Route
-        path={ROUTES.onboarding}
-        element={<OnboardingPage onComplete={onOnboardingComplete} />}
-      />
-      <Route path={ROUTES.analytics} element={<AnalyticsPage />} />
-      <Route
-        path={ROUTES.applications}
-        element={<ApplicationsPage onEditDocument={onEditDocument} />}
-      />
-      <Route
-        path={ROUTES.filledForm}
-        element={<FilledFormPage />}
-      />
-      <Route path={ROUTES.agents} element={<AgentsPage />} />
-      <Route path={ROUTES.modelRouting} element={<ModelRoutingPage />} />
-      <Route path={ROUTES.jobBoards} element={<JobBoardsPage />} />
-      <Route path={ROUTES.screenings} element={<ScreeningsPage />} />
-      <Route
-        path={ROUTES.companyResearch}
-        element={<CompanyResearchPage />}
-      />
-      <Route path={ROUTES.approvals} element={<ApprovalsPage />} />
-      <Route
-        path={ROUTES.uploadCv}
-        element={<UploadCvPage onDone={() => navigate(ROUTES.analytics)} />}
-      />
-      <Route path={ROUTES.truthFile} element={<TruthFilePage />} />
-      <Route path={ROUTES.documentEdit} element={<DocumentEditPage />} />
-      <Route path={ROUTES.manual} element={<ManualPage />} />
-      <Route path={ROUTES.writingStyle} element={<WritingStylePage />} />
-      <Route
-        path={ROUTES.emailResponses}
-        element={<EmailResponsesPage onOpenSettings={onOpenSettings} />}
-      />
-      <Route
-        path={ROUTES.browserSession}
-        element={
-          <Suspense fallback={<BrowserSessionLoading />}>
-            <BrowserSessionPage />
-          </Suspense>
-        }
-      />
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+    <Suspense fallback={<RouteLoading />}>
+      <Routes>
+        <Route path="/" element={<Navigate to={ROUTES.analytics} replace />} />
+        <Route
+          path={ROUTES.onboarding}
+          element={<OnboardingPage onComplete={onOnboardingComplete} />}
+        />
+        <Route path={ROUTES.analytics} element={<AnalyticsPage />} />
+        <Route
+          path={ROUTES.applications}
+          element={<ApplicationsPage onEditDocument={onEditDocument} />}
+        />
+        <Route
+          path={ROUTES.filledForm}
+          element={<FilledFormPage />}
+        />
+        <Route path={ROUTES.agents} element={<AgentsPage />} />
+        <Route path={ROUTES.modelRouting} element={<ModelRoutingPage />} />
+        <Route path={ROUTES.jobBoards} element={<JobBoardsPage />} />
+        <Route path={ROUTES.screenings} element={<ScreeningsPage />} />
+        <Route
+          path={ROUTES.companyResearch}
+          element={<CompanyResearchPage />}
+        />
+        <Route path={ROUTES.approvals} element={<ApprovalsPage />} />
+        <Route
+          path={ROUTES.uploadCv}
+          element={<UploadCvPage onDone={() => navigate(ROUTES.analytics)} />}
+        />
+        <Route path={ROUTES.truthFile} element={<TruthFilePage />} />
+        <Route path={ROUTES.documentEdit} element={<DocumentEditPage />} />
+        <Route path={ROUTES.manual} element={<ManualPage />} />
+        <Route path={ROUTES.writingStyle} element={<WritingStylePage />} />
+        <Route
+          path={ROUTES.emailResponses}
+          element={<EmailResponsesPage onOpenSettings={onOpenSettings} />}
+        />
+        <Route
+          path={ROUTES.browserSession}
+          element={<BrowserSessionPage />}
+        />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
   );
 }
 

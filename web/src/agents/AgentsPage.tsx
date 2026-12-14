@@ -124,7 +124,10 @@ export function AgentsPage() {
   // modal (e.g. the cooldown windows) — opens it scrolled to that section.
   const [settingsSection, setSettingsSection] = useState<"job-search-policy" | null>(null);
 
+  const mountedRef = useRef(true);
+
   useEffect(() => {
+    mountedRef.current = true;
     let alive = true;
     Promise.all([getAgentConfig(), getProfileAnswers()])
       .then(([c, a]) => {
@@ -138,6 +141,7 @@ export function AgentsPage() {
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
+      mountedRef.current = false;
     };
   }, []);
 
@@ -182,7 +186,14 @@ export function AgentsPage() {
           {settingsSection && (
             <SettingsModal
               initialSection={settingsSection}
-              onClose={() => setSettingsSection(null)}
+              onClose={() => {
+                setSettingsSection(null);
+                getAgentConfig()
+                  .then((fresh) => {
+                    if (mountedRef.current) setConfig(fresh);
+                  })
+                  .catch(() => {});
+              }}
             />
           )}
           <CanonicalCvSection answers={answers} />
@@ -274,9 +285,12 @@ function RunNowSection({ agentEnabled }: { agentEnabled: boolean }) {
         setUnreachable(e instanceof Error ? e.message : "Agent service unreachable");
       })
       .finally(() => {
-        inFlightRef.current = false;
-        if (!aliveRef.current) return;
-        pollTimerRef.current = setTimeout(pollOnce, intervalRef.current);
+        if (seq === seqRef.current) {
+          inFlightRef.current = false;
+          if (aliveRef.current && pollTimerRef.current === null) {
+            pollTimerRef.current = setTimeout(pollOnce, intervalRef.current);
+          }
+        }
       });
   }
 
@@ -320,7 +334,7 @@ function RunNowSection({ agentEnabled }: { agentEnabled: boolean }) {
         setPoll(STATUS_POLL_IDLE_MS);
       })
       .finally(() => {
-        inFlightRef.current = false;
+        if (seq === seqRef.current) inFlightRef.current = false;
       });
 
     return () => {
@@ -343,6 +357,8 @@ function RunNowSection({ agentEnabled }: { agentEnabled: boolean }) {
     setUnreachable(null);
     try {
       await cancelAgentRun();
+      seqRef.current += 1;
+      inFlightRef.current = false;
       // Keep polling at the active pace: the run is signalled, not yet gone,
       // and only the status poll can tell us when it has actually exited.
       setPoll(STATUS_POLL_ACTIVE_MS);
@@ -358,6 +374,8 @@ function RunNowSection({ agentEnabled }: { agentEnabled: boolean }) {
     try {
       const result = await triggerAgentRun();
       if (result.running) {
+        seqRef.current += 1;
+        inFlightRef.current = false;
         setAgentStatus((prev) =>
           prev
             ? { ...prev, running: true }
@@ -465,9 +483,12 @@ function RecentRunsSection({ timeZone }: { timeZone?: string } = {}) {
   // against setting state after this component has unmounted.
   const latestRef = useRef(0);
   const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((skipIfInFlight = false) => {
+    if (skipIfInFlight && inFlightRef.current) return;
     const seq = ++latestRef.current;
+    inFlightRef.current = true;
     listRuns(RUNS_PAGE_SIZE, page * RUNS_PAGE_SIZE)
       .then((r) => {
         if (!aliveRef.current || seq !== latestRef.current) return;
@@ -477,6 +498,9 @@ function RecentRunsSection({ timeZone }: { timeZone?: string } = {}) {
       .catch((e: unknown) => {
         if (!aliveRef.current || seq !== latestRef.current) return;
         setError(e instanceof Error ? e.message : "Could not load recent runs");
+      })
+      .finally(() => {
+        if (seq === latestRef.current) inFlightRef.current = false;
       });
   }, [page]);
 
@@ -487,10 +511,10 @@ function RecentRunsSection({ timeZone }: { timeZone?: string } = {}) {
     // fetch while hidden, and catch up with one immediate refresh when the
     // tab is shown again rather than waiting out the rest of the interval.
     const id = setInterval(() => {
-      if (!document.hidden) refresh();
+      if (!document.hidden) refresh(true);
     }, STATUS_POLL_IDLE_MS);
     const onVisibilityChange = () => {
-      if (!document.hidden) refresh();
+      if (!document.hidden) refresh(true);
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
@@ -1107,8 +1131,9 @@ function ProfilesSection({
   onOpenSettings: (section: "job-search-policy") => void;
 }) {
   const [drafts, setDrafts] = useState<ProfileDraft[]>(() => config.profiles.map(profileToDraft));
-  // Read-only display of the legacy fallback window; its writer is Settings.
-  const [cooldownDays, setCooldownDays] = useState(numberToText(config.cooldownDays));
+  // Read-only display of the legacy fallback window; derived directly from
+  // config so edits made in Settings appear immediately on modal close.
+  const cooldownDays = numberToText(config.cooldownDays);
   const [maxApplicationsPerRun, setMaxApplicationsPerRun] = useState(
     numberToText(config.maxApplicationsPerRun),
   );
@@ -1151,7 +1176,6 @@ function ProfilesSection({
       });
       onChange(fresh);
       setDrafts(fresh.profiles.map(profileToDraft));
-      setCooldownDays(numberToText(fresh.cooldownDays));
       setMaxApplicationsPerRun(numberToText(fresh.maxApplicationsPerRun));
       setMaxPostingAgeDays(numberToText(fresh.maxPostingAgeDays));
       setSaved(true);
@@ -1463,9 +1487,14 @@ function ProfileAnswersSection({
   answers: ProfileAnswers;
   onChange: (a: ProfileAnswers) => void;
 }) {
+  const [draft, setDraft] = useState<ProfileAnswers>(answers);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setDraft(answers);
+  }, [answers]);
 
   const ANSWER_FIELDS = [
     { key: "name" as const, label: "Name" },
@@ -1500,9 +1529,10 @@ function ProfileAnswersSection({
     try {
       const body: Partial<ProfileAnswers> = {};
       for (const field of ANSWER_FIELDS) {
-        body[field.key] = answers[field.key];
+        body[field.key] = draft[field.key];
       }
       const fresh = await saveProfileAnswers(body);
+      setDraft(fresh);
       onChange(fresh);
       setSaved(true);
     } catch (e) {
@@ -1522,12 +1552,12 @@ function ProfileAnswersSection({
           key={field.key}
           fullWidth
           label={field.label}
-          value={answers[field.key]}
+          value={draft[field.key]}
           onChange={(e) =>
-            onChange({
-              ...answers,
+            setDraft((prev) => ({
+              ...prev,
               [field.key]: e.target.value,
-            })
+            }))
           }
         />
       ))}

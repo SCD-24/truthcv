@@ -24,8 +24,22 @@ type TestState =
  * which is enabled separately in the Gmail section. The screening check only
  * runs when a key is saved AND the checkbox is on, so the checkbox stays disabled until a key exists — flipping it can never
  * silently do nothing. */
-export function JevSection() {
-  const [status, setStatus] = useState<JevSettings | null>(null);
+export function JevSection({
+  jev: controlledJev,
+  jevLoadError,
+  onJevChange,
+}: {
+  jev?: JevSettings | null;
+  jevLoadError?: string | null;
+  onJevChange?: (next: JevSettings) => void;
+} = {}) {
+  const isControlled = controlledJev !== undefined;
+  const [uncontrolledStatus, setUncontrolledStatus] = useState<JevSettings | null>(null);
+  const status = isControlled ? controlledJev : uncontrolledStatus;
+  const setStatus = (next: JevSettings) => {
+    if (isControlled) onJevChange?.(next);
+    else setUncontrolledStatus(next);
+  };
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -33,16 +47,18 @@ export function JevSection() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isControlled) return;
     let alive = true;
     getJevSettings()
-      .then((s) => alive && setStatus(s))
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "Couldn't load Jev settings."),
-      );
+      .then((s) => alive && setUncontrolledStatus(s))
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : "Couldn't load Jev settings.");
+      });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [isControlled]);
 
   async function handleSaveKey() {
     setSaving(true);
@@ -92,6 +108,7 @@ export function JevSection() {
     }
   }
 
+  const loadError = error ?? jevLoadError ?? null;
   if (!status) {
     // A failed load must surface, not spin forever: without this branch the
     // error set by the load catch above would be computed and never rendered.
@@ -100,8 +117,8 @@ export function JevSection() {
         title="Jev (TypeSafe System One)"
         description="An optional third-party verification service. TruthCV can use it to double-check screening decisions, and it's required for Gmail response tracking, where it reads employer replies to spot rejections and interview invites."
       >
-        {error ? (
-          <Alert severity="error">{error}</Alert>
+        {loadError ? (
+          <Alert severity="error">{loadError}</Alert>
         ) : (
           <Typography color="text.secondary">Loading…</Typography>
         )}
