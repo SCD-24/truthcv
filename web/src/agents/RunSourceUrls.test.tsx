@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { RunSourceUrls } from "./RunSourceUrls";
 import * as client from "../api/client";
 import type { BoardBreakdown, RunUrlEntry } from "../api/types";
@@ -25,7 +26,11 @@ describe("RunSourceUrls", () => {
       entries: [entry(`https://x.test/${p.outcome}`, "boom")],
       total: 1,
     }));
-    render(<RunSourceUrls runId="r1" row={ROW} truncated={false} />);
+    render(
+      <MemoryRouter>
+        <RunSourceUrls runId="r1" row={ROW} truncated={false} />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => expect(screen.getByText("https://x.test/failed")).toBeTruthy());
     expect(spy).toHaveBeenCalledWith("r1", { source: "lever.co", channel: "direct", outcome: "failed", limit: 50, offset: 0 });
@@ -48,7 +53,11 @@ describe("RunSourceUrls", () => {
       .mockResolvedValueOnce({ entries: [entry("https://a.test/1")], total: 2 })
       .mockRejectedValueOnce(new Error("nope"))
       .mockResolvedValue({ entries: [entry("https://a.test/2")], total: 2 });
-    render(<RunSourceUrls runId="r1" row={{ ...ROW, forReview: 0, previouslyScreened: 0 }} truncated />);
+    render(
+      <MemoryRouter>
+        <RunSourceUrls runId="r1" row={{ ...ROW, forReview: 0, previouslyScreened: 0 }} truncated />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => expect(screen.getByText("https://a.test/1")).toBeTruthy());
     expect(screen.getByText("Only the first 1,000 links of this run were kept")).toBeTruthy();
@@ -57,5 +66,20 @@ describe("RunSourceUrls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("https://a.test/2")).toBeTruthy());
     expect(spy).toHaveBeenLastCalledWith("r1", { source: "lever.co", channel: "direct", outcome: "failed", limit: 50, offset: 1 });
+  });
+
+  it("renders unsafe URLs as plain text without a link", async () => {
+    vi.spyOn(client, "getRunUrls").mockResolvedValue({
+      entries: [entry("javascript:alert(1)", "bad")],
+      total: 1,
+    });
+    render(
+      <MemoryRouter>
+        <RunSourceUrls runId="r1" row={{ ...ROW, forReview: 0, previouslyScreened: 0 }} truncated={false} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText("javascript:alert(1)")).toBeTruthy());
+    expect(screen.queryByRole("link", { name: "javascript:alert(1)" })).toBeNull();
   });
 });
