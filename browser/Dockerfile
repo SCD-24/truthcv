@@ -21,7 +21,7 @@
 #     are shipped by the official Playwright image, not built here — we inherit
 #     exactly the tested environment the Playwright team publishes.
 
-FROM mcr.microsoft.com/playwright:v1.64.1-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 
 ENV DEBIAN_FRONTEND=noninteractive \
     NODE_ENV=production
@@ -66,7 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # rather than in root's home.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN npm install -g @playwright/mcp@0.0.79 \
- && node /usr/lib/node_modules/@playwright/mcp/node_modules/playwright-core/cli.js install chromium \
+ && node "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/cli.js" install chromium \
  && rm -rf /root/.npm
 
 # Create mount points:

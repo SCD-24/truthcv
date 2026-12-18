@@ -2,7 +2,9 @@
 
 browser/Dockerfile inherits Node from the mcr.microsoft.com/playwright base
 image. CVE-2026-111497 (a Brotli decoder out-of-bounds write bundled in Node)
-is fixed only in newer base tags, so the tag may not fall below v1.64.1.
+is fixed only in newer base tags, and CVE-2026-143945 (a use-after-free in
+V8's JSON.parse, Node 26.0.0 to 26.15.0) is fixed only from v1.66.1, which
+ships Node 26.15.1. So the tag may not fall below v1.66.1.
 @playwright/mcp decides which paths browser_file_upload may resolve, so it must
 be pinned to an exact version rather than floating.
 """
@@ -15,11 +17,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = (REPO_ROOT / "browser" / "Dockerfile").read_text()
 
-MIN_PLAYWRIGHT = (1, 64, 1)
+MIN_PLAYWRIGHT = (1, 66, 1)
 
 
 def test_playwright_base_image_is_patched():
-    """The FROM tag is at least v1.64.1."""
+    """The FROM tag is at least v1.66.1."""
     match = re.search(
         r"^FROM\s+mcr\.microsoft\.com/playwright:v(\d+)\.(\d+)\.(\d+)\b",
         DOCKERFILE,
