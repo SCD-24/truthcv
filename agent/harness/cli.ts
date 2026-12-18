@@ -428,14 +428,18 @@ function resolveScreeningConfig(
   CliConfig,
   'screeningModel' | 'screeningProvider' | 'screeningWire' | 'screeningToken' | 'screeningBaseUrl' | 'screeningAuthType' | 'stageRoutes'
 > {
+  // Treat empty strings in screening flags/env as unset so an exported-but-empty
+  // shell variable (e.g. AGENT_SCREENING_API_KEY="") never clobbers the routes
+  // file or main-model fallback credential.
+  const nonEmpty = (v: string | undefined): string | undefined => (v ? v : undefined);
   const stageRoutes = resolveStageRoutes(routes, main as StageRoute, {
     screening: {
-      model: f['screening-model'] ?? env.AGENT_SCREENING_MODEL,
-      provider: (f['screening-provider'] ?? env.AGENT_SCREENING_PROVIDER) as Provider | undefined,
-      wire: (f['screening-wire'] ?? env.AGENT_SCREENING_WIRE) as Wire | undefined,
-      token: f['screening-token'] ?? env.AGENT_SCREENING_API_KEY,
-      baseUrl: f['screening-base-url'] ?? env.AGENT_SCREENING_BASE_URL,
-      authType: (f['screening-auth-type'] ?? env.AGENT_SCREENING_AUTH_TYPE) as CliConfig['authType'],
+      model: nonEmpty(f['screening-model']) ?? nonEmpty(env.AGENT_SCREENING_MODEL),
+      provider: (nonEmpty(f['screening-provider']) ?? nonEmpty(env.AGENT_SCREENING_PROVIDER)) as Provider | undefined,
+      wire: (nonEmpty(f['screening-wire']) ?? nonEmpty(env.AGENT_SCREENING_WIRE)) as Wire | undefined,
+      token: nonEmpty(f['screening-token']) ?? nonEmpty(env.AGENT_SCREENING_API_KEY),
+      baseUrl: nonEmpty(f['screening-base-url']) ?? nonEmpty(env.AGENT_SCREENING_BASE_URL),
+      authType: (nonEmpty(f['screening-auth-type']) ?? nonEmpty(env.AGENT_SCREENING_AUTH_TYPE)) as CliConfig['authType'],
     },
   });
   const s = stageRoutes.screening;

@@ -6,7 +6,7 @@ import { createDiagnostics } from '../diagnostics.js';
 
 import type { McpClientPool, NamespacedTool } from '../mcp/client.js';
 import type { HarnessEvent, ProviderAdapter, ToolCall } from '../providers/types.js';
-import { ExitCode, runCli, resolveCompactionConfig, resolveConfig, parseArgs, type CliDeps } from '../cli.js';
+import { ExitCode, runCli, resolveCompactionConfig, resolveConfig, parseArgs, validateConfig, type CliDeps } from '../cli.js';
 import { DEFAULT_FALLBACK_CONTEXT_WINDOW } from '../compaction.js';
 
 /** A tool call referencing the fake pool's one allowed tool. */
@@ -1115,6 +1115,26 @@ describe('per-stage routes file', () => {
     expect(c.screeningToken).toBe('S');
     const e = await resolveConfig(parseArgs([...BASE_ARGS, ...RF, 'go']), { AGENT_SCREENING_MODEL: 'env-sc' }, io(doc));
     expect(e.screeningModel).toBe('env-sc');
+  });
+
+  it('ignores empty AGENT_SCREENING_* env vars instead of clobbering main or route credentials', async () => {
+    const doc = { stages: { apply: route('ap', 'A'), screening: route('sc', 'S'), extract: null } };
+    const fromRoute = await resolveConfig(
+      parseArgs([...BASE_ARGS, ...RF, 'go']),
+      { AGENT_SCREENING_API_KEY: '', AGENT_SCREENING_MODEL: '' },
+      io(doc),
+    );
+    expect(fromRoute.screeningToken).toBe('S');
+    expect(fromRoute.screeningModel).toBe('sc');
+
+    const fromMain = await resolveConfig(
+      parseArgs([...BASE_ARGS, 'go']),
+      { AGENT_SCREENING_API_KEY: '', AGENT_SCREENING_MODEL: '' },
+      io({}),
+    );
+    expect(fromMain.screeningToken).toBe('tok');
+    expect(fromMain.screeningModel).toBe('m');
+    expect(validateConfig(fromMain)).toEqual([]);
   });
 
   it('redacts every resolved stage token', async () => {

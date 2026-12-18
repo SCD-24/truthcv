@@ -489,28 +489,34 @@ local extra=()
 [[ -n "${AGENT_SCREENING_WIRE:-}" ]] && extra+=(--screening-wire "$AGENT_SCREENING_WIRE")
 [[ -n "${AGENT_SCREENING_BASE_URL:-}" ]] && extra+=(--screening-base-url "$AGENT_SCREENING_BASE_URL")
 [[ -n "${AGENT_SCREENING_AUTH_TYPE:-}" ]] && extra+=(--screening-auth-type "$AGENT_SCREENING_AUTH_TYPE")
-AGENT_LLM_API_KEY="$AGENT_LLM_API_KEY" \
-AGENT_SCREENING_API_KEY="${AGENT_SCREENING_API_KEY:-}" \
-node "$HARNESS_CLI" \
-  "${extra[@]}" \
-  --prompt-file "$prompt_file" \
-  --model "$AGENT_MODEL" \
-  --provider "$AGENT_LLM_PROVIDER" \
-  --wire "$AGENT_LLM_WIRE" \
-  --auth-type "$AGENT_LLM_AUTH_TYPE" \
-  --base-url "$AGENT_LLM_BASE_URL" \
-  --mcp-config "$MCP_CONFIG" \
-  --max-turns "${AGENT_MAX_TURNS:-400}" \
-  --max-retries "${AGENT_MAX_RETRIES:-12}" \
-  --max-retry-delay-ms "${AGENT_MAX_RETRY_DELAY_MS:-300000}" \
-  --max-tool-result-chars "${AGENT_MAX_TOOL_RESULT_CHARS:-24000}" \
-  --prompt-cache "${AGENT_PROMPT_CACHE:-true}" \
-  --finish-tool "$finish_tool" \
-  --output-file "$RUN_OUTPUT" \
-  --reason-file "$REASON_FILE" \
-  --diagnostics-file "$DIAGNOSTIC_FILE" \
-  --run-id "$TRUTHCV_RUN_ID" \
-  </dev/null >>"$RUN_LOG" 2>&1
+(
+  export AGENT_LLM_API_KEY="$AGENT_LLM_API_KEY"
+  if [[ -n "${AGENT_SCREENING_API_KEY:-}" ]]; then
+    export AGENT_SCREENING_API_KEY="$AGENT_SCREENING_API_KEY"
+  else
+    unset AGENT_SCREENING_API_KEY
+  fi
+  exec node "$HARNESS_CLI" \
+    "${extra[@]}" \
+    --prompt-file "$prompt_file" \
+    --model "$AGENT_MODEL" \
+    --provider "$AGENT_LLM_PROVIDER" \
+    --wire "$AGENT_LLM_WIRE" \
+    --auth-type "$AGENT_LLM_AUTH_TYPE" \
+    --base-url "$AGENT_LLM_BASE_URL" \
+    --mcp-config "$MCP_CONFIG" \
+    --max-turns "${AGENT_MAX_TURNS:-400}" \
+    --max-retries "${AGENT_MAX_RETRIES:-12}" \
+    --max-retry-delay-ms "${AGENT_MAX_RETRY_DELAY_MS:-300000}" \
+    --max-tool-result-chars "${AGENT_MAX_TOOL_RESULT_CHARS:-24000}" \
+    --prompt-cache "${AGENT_PROMPT_CACHE:-true}" \
+    --finish-tool "$finish_tool" \
+    --output-file "$RUN_OUTPUT" \
+    --reason-file "$REASON_FILE" \
+    --diagnostics-file "$DIAGNOSTIC_FILE" \
+    --run-id "$TRUTHCV_RUN_ID" \
+    </dev/null >>"$RUN_LOG" 2>&1
+)
 }
 
 # Renders 'Applications remaining this run: N' from the run record's live

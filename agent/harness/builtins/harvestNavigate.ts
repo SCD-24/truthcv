@@ -59,6 +59,12 @@ const TIMEOUT_NAV_ERROR_PATTERNS: readonly RegExp[] = [
   /MCP error -32001/i,
 ];
 
+/** Matches a Playwright navigation interrupted by a prior SPA redirect settling. */
+const INTERRUPTED_NAV_RE = /is interrupted by another navigation/i;
+
+/** Seconds to wait before retrying an interrupted navigation so the prior SPA settles. */
+const INTERRUPTED_SETTLE_SECONDS = 1;
+
 /** Match a searchbox/textbox line and capture its `[ref=...]` element ref. */
 const SEARCH_BOX_RE = /-\s*(?:searchbox|textbox)[^\n[]*\[ref=([^\]]+)]/i;
 
@@ -183,7 +189,10 @@ export async function navigateOnce(call: BrowserToolCall, url: string): Promise<
   if (isUnreachableNavigationError(nav.content)) {
     return { error: `board unreachable: navigation failed: ${nav.content}`, blockKind: 'unreachable' };
   }
-  if (isTimeoutNavigationError(nav.content)) {
+  if (isTimeoutNavigationError(nav.content) || INTERRUPTED_NAV_RE.test(nav.content)) {
+    if (INTERRUPTED_NAV_RE.test(nav.content)) {
+      await call('browser_wait_for', { time: INTERRUPTED_SETTLE_SECONDS }).catch(() => undefined);
+    }
     const retry = await call('browser_navigate', { url });
     if (!retry.isError) return null;
     if (isUnreachableNavigationError(retry.content)) {
