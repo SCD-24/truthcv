@@ -36,7 +36,7 @@ Three services start on a bare `docker compose up` — `app`, `browser` and
 an image: each builds its own from a different base (root `Dockerfile` →
 python:3.11-slim with a node:22.23.4-slim web build stage; `agent/Dockerfile` →
 node:22.23.4-bookworm-slim; `browser/Dockerfile` →
-mcr.microsoft.com/playwright:v1.64.1-noble). What they share is the compose
+mcr.microsoft.com/playwright:v1.66.1-noble). What they share is the compose
 build context (`context: .`).
 
 - **`app`** — the wizard, the API, the guardrail, the ledger. Started by
