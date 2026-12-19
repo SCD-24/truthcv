@@ -252,6 +252,35 @@ describe('harvestPostings: blocked vs empty, reported distinctly', () => {
     expect(calls.filter((c) => c.toolName === 'browser_navigate')).toHaveLength(2);
   });
 
+  it('retries once after a short settle wait when navigation is interrupted by a prior SPA navigation', async () => {
+    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
+    let navigateCalls = 0;
+    const call = stubBrowserCall(
+      {
+        browser_tab_new: { content: '[0]', isError: false },
+        browser_tab_list: { content: '[0] about:blank', isError: false },
+        browser_tab_select: { content: 'ok', isError: false },
+        browser_wait_for: { content: 'ok', isError: false },
+        browser_navigate: () => {
+          navigateCalls += 1;
+          return navigateCalls === 1
+            ? { content: 'Error: Navigation to "https://spa.example/search" is interrupted by another navigation to "https://spa.example/jobs/1"', isError: true }
+            : { content: 'ok', isError: false };
+        },
+        browser_snapshot: { content: GREENHOUSE_LINK, isError: false },
+        browser_tab_close: { content: 'ok', isError: false },
+      },
+      calls,
+    );
+
+    const result = await harvestPostings({ boards: [board('SPA Board', 'https://spa.example/search')] }, call);
+
+    const { results } = JSON.parse(result.content);
+    expect(results[0].outcome).toBe('searched');
+    expect(calls.filter((c) => c.toolName === 'browser_navigate')).toHaveLength(2);
+    expect(calls.some((c) => c.toolName === 'browser_wait_for')).toBe(true);
+  });
+
   it('reports blocked with blockKind "timeout" when navigation times out twice in a row', async () => {
     const calls: { toolName: string; args: Record<string, unknown> }[] = [];
     const call = stubBrowserCall(
