@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { discover } from '../discover.js';
 import { fetchPosting } from '../fetchPosting.js';
+import { MIN_INLINE_DESCRIPTION_CHARS, screenCandidates } from '../screenStage.js';
 import type { BrowserToolCall } from '../../builtins/harvestTypes.js';
+import type { ProviderAdapter } from '../../providers/types.js';
 
 /** A snapshot with several Greenhouse links so harvest extraction succeeds. */
 const GOOD = '- Page URL: https://x.test\n' + [1, 2].map((n) => `- link "Job ${n}" [ref=e${n}]: https://boards.greenhouse.io/acme/jobs/${n}`).join('\n');
@@ -175,5 +177,57 @@ describe('fetchPosting', () => {
   it('marks a near-empty page unreadable', async () => {
     const r = await fetchPosting(browser({ 'https://p.test/1': 'x' }), 'https://p.test/1');
     expect(r).toMatchObject({ unreadable: true, blocker: 'unreadable' });
+  });
+});
+
+describe('inline API feed description fast-path', () => {
+  it('propagates feed description through discover() and skips browser fetch when >= 400 chars', async () => {
+    const richText = 'Senior Data Engineer building distributed Python pipelines in Berlin. '.repeat(8);
+    expect(richText.length).toBeGreaterThanOrEqual(MIN_INLINE_DESCRIPTION_CHARS);
+
+    const mcp = vi.fn(async (tool: string, args: Record<string, unknown>) => {
+      if (tool === 'filter_unscreened_urls') {
+        return { content: JSON.stringify({ unscreened: args.urls }), isError: false };
+      }
+      return { content: '{"recorded":true}', isError: false };
+    });
+    const out = await discover(
+      {
+        feedPostings: [
+          { url: 'https://nomado.example/jobs/1', title: 'Senior Data Engineer', source: 'nomado.example', profile: 'Data', description: richText },
+          { url: 'https://nomado.example/jobs/2', title: 'Short desc', source: 'nomado.example', profile: 'Data', description: 'Too short' },
+        ],
+      },
+      'run-1',
+      browser({}),
+      mcp,
+    );
+    expect(out.candidates).toHaveLength(2);
+    expect(out.candidates[0].description).toBe(richText);
+
+    const fetchSpy = vi.fn(async () => ({ text: 'Fetched from browser fallback content. '.repeat(12) }));
+    const makeAdapter = (reply: string): ProviderAdapter => ({
+      sendMessage: async function* () {
+        yield { type: 'text', delta: reply };
+        yield { type: 'done', stopReason: 'end', message: { role: 'assistant', content: reply, toolCalls: [] } };
+      },
+    });
+    const record = vi.fn(async () => ({
+      content: JSON.stringify({ created: true, verdict: 'rejected', approval: 'rejected', reason: 'test' }),
+      isError: false,
+    }));
+
+    await screenCandidates(out.candidates, {
+      runId: 'run-1',
+      criteria: { Data: 'English only' },
+      fetch: fetchSpy,
+      extractAdapter: makeAdapter(JSON.stringify({ role: 'Senior Data Engineer', company: 'NomadCo', posted_date: '2026-12-19' })),
+      screeningAdapter: makeAdapter(JSON.stringify({ verdict: 'rejected', reason: 'test', criteria: {} })),
+      record,
+    });
+
+    // Only the short-description candidate should trigger Chromium fetch; the rich one skips it.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith('https://nomado.example/jobs/2');
   });
 });

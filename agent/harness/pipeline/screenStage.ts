@@ -184,9 +184,13 @@ async function screenProfiles(d: ScreenStageDeps, c: Candidate, text: string, me
   res.outcomes.push({ url: c.url, ...picked });
 }
 
+/** Minimum length of an inline API-feed description to skip Chromium page fetch. */
+export const MIN_INLINE_DESCRIPTION_CHARS = 400;
+
 /** Process one candidate end to end. */
 async function processCandidate(d: ScreenStageDeps, fetchOne: ScreenStageDeps['fetch'], c: Candidate, res: ScreenStageResult, h: ProviderHealth): Promise<void> {
-  const fetched = await fetchOne(c.url);
+  const inline = c.description?.trim() ?? '';
+  const fetched: FetchedPosting = inline.length >= MIN_INLINE_DESCRIPTION_CHARS ? { text: inline } : await fetchOne(c.url);
   if ('failed' in fetched) {
     failOutcome(res, c, `${c.url}: posting could not be loaded: ${fetched.reason}`);
     return;

@@ -350,3 +350,118 @@ def test_test_api_spec_detects_cloudflare_and_returns_live_samples():
     assert out["waf_detected"] == "cloudflare"
     assert out["status_code"] == 403
     assert "cloudflare" in out["error"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Config integration, dork exclusion, and automatic fallback to direct mode
+# ---------------------------------------------------------------------------
+
+
+def test_custom_api_board_round_trips_skips_dorks_and_falls_back_on_failure(data_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from truthcv.adapters.http.main import app
+    from truthcv.domain.agentconfig import dorks, store as cfg_store
+    from truthcv.domain.jobfeeds import api_spec as api_spec_mod
+    from truthcv.services import agent_config as agent_config_svc
+
+    monkeypatch.setattr(api_spec_mod, "_default_resolve_host", PUBLIC_RESOLVER)
+
+    valid_spec = {
+        "format": "json",
+        "method": "GET",
+        "url": "https://nomado.example/api/jobs",
+        "itemsPath": "jobs",
+        "fields": {"title": "title", "url": "url", "company": "company", "description": "description"},
+        "fallbackToDirect": True,
+    }
+    failing_spec = {
+        "format": "json",
+        "method": "GET",
+        "url": "https://cf-board.example/api/jobs",
+        "itemsPath": "jobs",
+        "fields": {"title": "title", "url": "url"},
+        "fallbackToDirect": True,
+    }
+
+    client = TestClient(app)
+
+    # 1. Invalid apiSpec (Cookie header) is rejected with 422 on PUT /api/agent/config.
+    bad = client.put(
+        "/api/agent/config",
+        json={
+            "jobBoards": [
+                {
+                    "source": "https://bad.example",
+                    "mode": "api",
+                    "apiSpec": {
+                        "format": "json",
+                        "url": "https://bad.example/api",
+                        "headers": {"Cookie": "session=abc"},
+                        "fields": {"title": "t", "url": "u"},
+                    },
+                }
+            ]
+        },
+    )
+    assert bad.status_code == 422
+
+    # 2. Save valid API boards + profile via PUT /api/agent/config.
+    ok = client.put(
+        "/api/agent/config",
+        json={
+            "profiles": [{"name": "Data", "enabled": True, "keywords": ["Data Engineer"], "titleKeywords": ["Data Engineer"]}],
+            "jobBoards": [
+                {"source": "ashby", "enabled": False},
+                {"source": "greenhouse", "enabled": False},
+                {"source": "lever", "enabled": False},
+                {"source": "workday", "enabled": False},
+                {"source": "arbeitnow", "enabled": False},
+                {"source": "https://nomado.example", "mode": "api", "apiSpec": valid_spec},
+                {"source": "https://cf-board.example", "mode": "api", "apiSpec": failing_spec},
+                # mode=api without apiSpec resolves safely to direct
+                {"source": "https://no-spec.example", "mode": "api"},
+            ],
+        },
+    )
+    assert ok.status_code == 200
+    saved_boards = {b["source"]: b for b in ok.json()["jobBoards"]}
+    assert saved_boards["https://nomado.example"]["mode"] == "api"
+    assert saved_boards["https://nomado.example"]["apiSpec"]["url"] == "https://nomado.example/api/jobs"
+    assert saved_boards["https://no-spec.example"]["mode"] == "direct"
+
+    # 3. API-mode boards never emit Google dorks.
+    cfg = cfg_store.load()
+    queries = dorks.compose_queries(cfg.profiles, cfg.dork_recency, cfg.searched_boards(), shared=cfg.shared_criteria)
+    assert all("nomado.example" not in q["url"] and "cf-board.example" not in q["url"] for q in queries)
+
+    # 4. include_feed=True pulls nomado.example via API and falls back cf-board.example to directBoards.
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://nomado.example/api/jobs").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "title": "Senior Data Engineer",
+                            "company": "NomadCo",
+                            "url": "https://nomado.example/jobs/99",
+                            "description": "Full text description " * 30,
+                        }
+                    ]
+                },
+            )
+        )
+        mock.get("https://cf-board.example/api/jobs").mock(
+            return_value=httpx.Response(403, headers={"cf-mitigated": "challenge"}, text="Just a moment...")
+        )
+        built = agent_config_svc.build_agent_config(include_feed=True)
+
+    assert len(built["feed_postings"]) == 1
+    assert built["feed_postings"][0]["url"] == "https://nomado.example/jobs/99"
+    assert len(built["feed_postings"][0]["description"]) >= 400
+    assert "cloudflare" in built["feed_error"].lower()
+    direct_urls = {d["url"] for d in built["direct_boards"]}
+    assert "https://cf-board.example" in direct_urls
+    assert "https://nomado.example" not in direct_urls
+

@@ -18,6 +18,7 @@ from truthcv.domain.agentconfig.boards import (
     posting_url_pattern_error,
     search_url_error,
 )
+from truthcv.domain.jobfeeds.api_spec import BoardApiSpec, api_spec_error
 from truthcv.domain.agentconfig.workmode import (
     LocationRule,
     SharedCriteria,
@@ -92,6 +93,8 @@ class JobBoard:
     # explicit operator action, never by a hand-edited or older config file.
     enabled: bool = True
     posting_url_pattern: str = ""
+    # Optional declarative JSON/RSS feed recipe for custom mode == "api" boards.
+    api_spec: dict | None = None
 
     @classmethod
     def from_dict(cls, raw: dict) -> "JobBoard":
@@ -119,11 +122,19 @@ class JobBoard:
                 )
             else:
                 kwargs["posting_url_pattern"] = raw["posting_url_pattern"]
+        raw_api_spec = raw.get("api_spec", raw.get("apiSpec"))
+        if isinstance(raw_api_spec, dict):
+            if api_spec_error(raw_api_spec):
+                logging.getLogger(__name__).warning(
+                    "agent_config.json: stored job board api_spec is invalid; dropping it"
+                )
+            else:
+                kwargs["api_spec"] = BoardApiSpec.from_dict(raw_api_spec).to_dict()
         return cls(**kwargs)
 
     def to_dict(self) -> dict:
         """Serialize to a dict with snake_case keys."""
-        return {
+        out = {
             "source": self.source,
             "signin_url": self.signin_url,
             "mode": self.mode,
@@ -131,6 +142,9 @@ class JobBoard:
             "enabled": self.enabled,
             "posting_url_pattern": self.posting_url_pattern,
         }
+        if self.api_spec is not None:
+            out["api_spec"] = self.api_spec
+        return out
 
 
 @dataclass
@@ -386,8 +400,12 @@ class AgentConfig:
             if not key or key in seen:
                 continue
             seen.add(key)
+            custom = is_custom_source(board.source)
+            api_spec = board.api_spec if custom else None
             mode = catalog_mode(board.source) or (board.mode or "dork")
-            search_url = board.search_url if is_custom_source(board.source) else ""
+            if mode == "api" and api_spec is None:
+                mode = "direct"
+            search_url = board.search_url if custom else ""
             result.append(
                 JobBoard(
                     source=board.source,
@@ -396,6 +414,7 @@ class AgentConfig:
                     search_url=search_url,
                     enabled=board.enabled,
                     posting_url_pattern=board.posting_url_pattern,
+                    api_spec=api_spec,
                 )
             )
         return result

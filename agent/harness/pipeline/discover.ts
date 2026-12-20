@@ -170,16 +170,29 @@ async function recordCoverage(mcp: McpCall, runId: string, channel: DiscoveryCha
 }
 
 /** Add candidates, deduplicating by URL and merging profile names and sources. */
-function addCandidate(map: Map<string, Candidate>, url: string, title: string, channel: DiscoveryChannel, profiles: string[], source: string): void {
+function addCandidate(
+  map: Map<string, Candidate>,
+  url: string,
+  title: string,
+  channel: DiscoveryChannel,
+  profiles: string[],
+  source: string,
+  description?: string,
+): void {
   const key = url.split('#')[0].trim();
   if (!key) return;
   const existing = map.get(key);
   if (!existing) {
-    map.set(key, { url: key, title, channel, profiles: [...new Set(profiles)], sources: [{ source, channel }] });
+    const candidate: Candidate = { url: key, title, channel, profiles: [...new Set(profiles)], sources: [{ source, channel }] };
+    if (description) candidate.description = description;
+    map.set(key, candidate);
     return;
   }
   existing.profiles = [...new Set([...existing.profiles, ...profiles])];
   if (!existing.sources.some((s) => s.source === source)) existing.sources.push({ source, channel });
+  if (description && (!existing.description || description.length > existing.description.length)) {
+    existing.description = description;
+  }
 }
 
 /** Names of the enabled profiles in job_config.profiles. */
@@ -200,7 +213,7 @@ async function runFeed(cfg: Record<string, unknown>, mcp: McpCall, runId: string
     const source = str(p.source) ?? 'feed';
     bySource.set(source, (bySource.get(source) ?? 0) + 1);
     const own = strList([p.profile]);
-    addCandidate(map, url, str(p.title) ?? '', 'feed', own.length ? own : all, source);
+    addCandidate(map, url, str(p.title) ?? '', 'feed', own.length ? own : all, source, str(p.description));
   }
   const feedError = str(cfg.feedError);
   if (feedError) {

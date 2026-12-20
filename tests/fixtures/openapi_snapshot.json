@@ -1773,6 +1773,159 @@
         "title": "BlockedClaimModel",
         "type": "object"
       },
+      "BoardApiFieldsModel": {
+        "description": "Field mapping for a custom board declarative JSON API spec.",
+        "properties": {
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "language": {
+            "default": "",
+            "title": "Language",
+            "type": "string"
+          },
+          "location": {
+            "default": "",
+            "title": "Location",
+            "type": "string"
+          },
+          "postedAt": {
+            "default": "",
+            "title": "Postedat",
+            "type": "string"
+          },
+          "salary": {
+            "default": "",
+            "title": "Salary",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          },
+          "urlTemplate": {
+            "default": "",
+            "title": "Urltemplate",
+            "type": "string"
+          }
+        },
+        "title": "BoardApiFieldsModel",
+        "type": "object"
+      },
+      "BoardApiPaginationModel": {
+        "description": "Pagination config for a custom board declarative API spec.",
+        "properties": {
+          "maxPages": {
+            "default": 1,
+            "title": "Maxpages",
+            "type": "integer"
+          },
+          "param": {
+            "default": "page",
+            "title": "Param",
+            "type": "string"
+          },
+          "start": {
+            "default": 1,
+            "title": "Start",
+            "type": "integer"
+          },
+          "step": {
+            "default": 1,
+            "title": "Step",
+            "type": "integer"
+          },
+          "type": {
+            "default": "none",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "BoardApiPaginationModel",
+        "type": "object"
+      },
+      "BoardApiSpecModel": {
+        "description": "Declarative JSON or RSS/Atom feed recipe for a custom job board.",
+        "properties": {
+          "bodyTemplate": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bodytemplate"
+          },
+          "fallbackToDirect": {
+            "default": true,
+            "title": "Fallbacktodirect",
+            "type": "boolean"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/BoardApiFieldsModel"
+          },
+          "format": {
+            "default": "json",
+            "title": "Format",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "itemsPath": {
+            "default": "",
+            "title": "Itemspath",
+            "type": "string"
+          },
+          "method": {
+            "default": "GET",
+            "title": "Method",
+            "type": "string"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/BoardApiPaginationModel"
+          },
+          "queryParams": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Queryparams",
+            "type": "object"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          },
+          "verifiedAt": {
+            "default": "",
+            "title": "Verifiedat",
+            "type": "string"
+          }
+        },
+        "title": "BoardApiSpecModel",
+        "type": "object"
+      },
       "BoardBreakdownModel": {
         "description": "Per-source funnel row within a RunModel. The first five counts are None\nfor a legacy run (no stored funnel), whose rows are grouped by host.",
         "properties": {
@@ -3026,6 +3179,11 @@
             "title": "Company",
             "type": "string"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "employmentType": {
             "default": "",
             "title": "Employmenttype",
@@ -3341,6 +3499,16 @@
       "JobBoardModel": {
         "description": "One job board the agent searches AND a site the operator signs in to.\n\n``source``/``signin_url``/``mode`` are the operator's stored input \u2014\n``mode`` (\"dork\" or \"direct\") is only ever actually settable when the\nboard is custom; a board dict that omits it (an older client, or a\ncatalog board) still validates. ``domain``, ``effective_signin_url``,\n``is_default``, ``is_api``, ``key_required`` and ``mode_locked`` are\nresponse-only, resolved server-side by the routes from agentconfig/boards.py\nand stripped on a PUT \u2014 ``is_default`` marks a board that is built-in and\ncannot be removed (but CAN be disabled, via ``enabled``), ``is_api`` a board\nreached via an HTTP API rather than a browser sign-in\n(``effective_signin_url`` is always \"\" for those), ``key_required`` whether\nthat API board needs a saved key before its feed can run (false for a public\nAPI board like Arbeitnow, and for every non-API board), and ``mode_locked``\nmarks a catalog board whose ``mode`` is fixed and not operator-editable.\n\n``enabled`` IS operator-settable, for every board including a default \u2014\na disabled board stays listed (re-enableable) but drops out of\ndiscovery, dorks, direct boards, and API feeds.",
         "properties": {
+          "apiSpec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardApiSpecModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "domain": {
             "default": "",
             "title": "Domain",
@@ -9405,7 +9573,7 @@
     "/mcp": {
       "delete": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9420,7 +9588,7 @@
       },
       "get": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9435,7 +9603,7 @@
       },
       "head": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9450,7 +9618,7 @@
       },
       "options": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9465,7 +9633,7 @@
       },
       "patch": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9480,7 +9648,7 @@
       },
       "post": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9495,7 +9663,7 @@
       },
       "put": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9510,7 +9678,7 @@
       },
       "trace": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_patch",
+        "operationId": "mcp_json_rpc_endpoint_mcp_options",
         "responses": {
           "200": {
             "content": {
@@ -9527,7 +9695,7 @@
     "/mcp/diagnostics": {
       "delete": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9542,7 +9710,7 @@
       },
       "get": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9557,7 +9725,7 @@
       },
       "head": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9572,7 +9740,7 @@
       },
       "options": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9587,7 +9755,7 @@
       },
       "patch": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9602,7 +9770,7 @@
       },
       "post": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9617,7 +9785,7 @@
       },
       "put": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
@@ -9632,7 +9800,7 @@
       },
       "trace": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_patch",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
         "responses": {
           "200": {
             "content": {
