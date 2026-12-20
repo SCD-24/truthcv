@@ -41,6 +41,9 @@ class FeedPosting:
     # The extraction tier that produced this posting, e.g. "api" for a
     # feed hit directly against a board's own API.
     tier: str = "api"
+    # Optional plain-text posting description supplied directly by rich APIs
+    # (allows screening without a separate Chromium fetch when >= 400 chars).
+    description: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -53,6 +56,7 @@ class FeedPosting:
             "salary_range": self.salary_range,
             "posted_at": self.posted_at,
             "tier": self.tier,
+            "description": self.description,
         }
 
 

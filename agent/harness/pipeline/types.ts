@@ -23,6 +23,8 @@ export interface Candidate {
   profiles: string[];
   /** Every distinct source that surfaced this URL (unique by source name). */
   sources: CandidateSource[];
+  /** Optional plain-text posting description supplied directly by a rich API feed. */
+  description?: string;
 }
 
 /** Why the server dropped a URL before screening. */

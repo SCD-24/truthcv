@@ -202,7 +202,7 @@ def _resolve_sources(boards: list[JobBoard] | None) -> list[str]:
             source, mode, enabled = item, "dork", True
         else:
             source, mode, enabled = item.source, item.mode, getattr(item, "enabled", True)
-        if mode == "direct" or is_api_source(source) or not enabled:
+        if mode in ("direct", "api") or is_api_source(source) or not enabled:
             continue
         domain = resolve_domain(source)
         if domain is not None and domain not in seen:

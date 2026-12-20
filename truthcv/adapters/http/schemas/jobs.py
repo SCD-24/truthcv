@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from truthcv.domain.agentconfig.boards import posting_url_pattern_error, search_url_error
 from truthcv.domain.agentconfig.workmode import WORK_MODES, normalise_work_mode
+from truthcv.domain.jobfeeds.api_spec import api_spec_error
 
 from .common import _Camel
 
@@ -90,6 +93,46 @@ class JobProfileModel(_Camel):
         return _split_text_list(v)
 
 
+class BoardApiPaginationModel(_Camel):
+    """Pagination config for a custom board declarative API spec."""
+
+    type: str = "none"
+    param: str = "page"
+    start: int = 1
+    step: int = 1
+    max_pages: int = 1
+
+
+class BoardApiFieldsModel(_Camel):
+    """Field mapping for a custom board declarative JSON API spec."""
+
+    title: str = ""
+    url: str = ""
+    url_template: str = ""
+    company: str = ""
+    location: str = ""
+    posted_at: str = ""
+    salary: str = ""
+    language: str = ""
+    description: str = ""
+
+
+class BoardApiSpecModel(_Camel):
+    """Declarative JSON or RSS/Atom feed recipe for a custom job board."""
+
+    format: str = "json"
+    method: str = "GET"
+    url: str = ""
+    query_params: dict[str, str] = Field(default_factory=dict)
+    body_template: dict[str, Any] | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    items_path: str = ""
+    pagination: BoardApiPaginationModel = Field(default_factory=BoardApiPaginationModel)
+    fields: BoardApiFieldsModel = Field(default_factory=BoardApiFieldsModel)
+    fallback_to_direct: bool = True
+    verified_at: str = ""
+
+
 class JobBoardModel(_Camel):
     """One job board the agent searches AND a site the operator signs in to.
 
@@ -118,12 +161,23 @@ class JobBoardModel(_Camel):
     search_url: str = ""
     enabled: bool = True
     posting_url_pattern: str = ""
+    api_spec: BoardApiSpecModel | None = None
     mode_locked: bool = False
     domain: str = ""
     effective_signin_url: str = ""
     is_default: bool = False
     is_api: bool = False
     key_required: bool = False
+
+    @field_validator("api_spec")
+    @classmethod
+    def _validate_api_spec(cls, v: BoardApiSpecModel | None) -> BoardApiSpecModel | None:
+        if v is None:
+            return None
+        err = api_spec_error(v.model_dump(by_alias=False))
+        if err:
+            raise ValueError(err)
+        return v
 
     @field_validator("search_url")
     @classmethod
@@ -182,6 +236,7 @@ class FeedPostingModel(_Camel):
     salary_range: str = ""
     posted_at: str = ""
     tier: str = "api"
+    description: str = ""
 
 
 class JobBoardKeyStatus(_Camel):

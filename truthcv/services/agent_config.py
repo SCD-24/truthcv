@@ -62,6 +62,7 @@ def update_agent_config(sent: dict) -> agent_config_store.AgentConfig:
             if not isinstance(enabled, bool):
                 enabled = True
             posting_url_pattern = item.get("posting_url_pattern", "")
+            api_spec = item.get("api_spec")
             if (
                 boards.is_default_source(source)
                 and not signin_url.strip()
@@ -69,14 +70,17 @@ def update_agent_config(sent: dict) -> agent_config_store.AgentConfig:
                 and enabled
             ):
                 continue
-            normalised.append({
+            entry = {
                 "source": source,
                 "signin_url": signin_url,
                 "mode": mode,
                 "search_url": search_url,
                 "enabled": enabled,
                 "posting_url_pattern": posting_url_pattern,
-            })
+            }
+            if isinstance(api_spec, dict) and boards.is_custom_source(source):
+                entry["api_spec"] = api_spec
+            normalised.append(entry)
         sent["job_boards"] = normalised
 
     merged = agent_config_store.load().to_dict()
@@ -199,6 +203,7 @@ def resolved_job_boards(cfg: agent_config_store.AgentConfig) -> list[dict]:
             "search_url": board.search_url,
             "enabled": board.enabled,
             "posting_url_pattern": board.posting_url_pattern,
+            "api_spec": board.api_spec,
             "mode_locked": not boards.is_custom_source(board.source),
             "domain": boards.resolve_domain(board.source) or "",
             "effective_signin_url": boards.resolve_signin_url(board.source, board.signin_url),
@@ -267,41 +272,77 @@ def merge_feed_results(*results):
 FEED_FETCH_BUDGET_SECONDS = 25.0
 
 
-def fetch_feed_postings(cfg: agent_config_store.AgentConfig, company_boards: list):
-    """Pull postings from Remote Rocketship, Arbeitnow, and every watchlist
-    company's own ATS API, whichever apply.
+def _fetch_custom_api_boards(
+    cfg: agent_config_store.AgentConfig,
+    deadline: float,
+) -> tuple:
+    """Fetch all enabled custom ``mode == 'api'`` boards concurrently under ``deadline``.
 
-    Fans out across three independent sources and merges them, de-duplicated
-    by URL (see ``merge_feed_results``):
+    Returns ``(merged_feed_result, fallback_boards)`` where ``fallback_boards``
+    are custom API boards that failed with 0 postings and opted into
+    ``fallback_to_direct`` so the caller can route them to ``direct_boards`` for
+    this run.
+    """
+    from concurrent.futures import ThreadPoolExecutor
 
-    - Remote Rocketship, gated on a resolved board naming it specifically
-      (via ``boards.api_source_key``, not the broader ``is_api_source`` —
-      Arbeitnow is also API-backed and always present as a default, and must
-      not switch Remote Rocketship on) plus its saved key.
-    - Arbeitnow, an always-on default board (truthcv.domain.agentconfig.boards.DEFAULT_BOARD_SOURCES)
-      with a public API — gated the same way on a resolved board naming it,
-      but never needs a key.
-    - Each watchlist company's own ATS API (truthcv.domain.jobfeeds.ats), gated only on that
-      company's ``CompanyBoard.ats`` naming a recognised ATS — no key needed.
+    from truthcv.domain.jobfeeds import FeedResult
+    from truthcv.domain.jobfeeds.api_spec import BoardApiSpec
+    from truthcv.domain.jobfeeds.custom_api import fetch_custom_board
 
-    No fetcher ever raises, and this function does not either: a source that
-    fails degrades the merged ``error`` rather than emptying the response,
-    while the other sources' postings still arrive.
+    api_boards = [
+        b for b in cfg.searched_boards()
+        if b.mode == "api" and isinstance(b.api_spec, dict)
+    ]
+    if not api_boards:
+        return FeedResult(), []
 
-    All three fetches share ONE wall-clock deadline (FEED_FETCH_BUDGET_SECONDS)
-    instead of each getting its own — see that constant's comment for why.
-    They also run on their own threads instead of one after another, so the
-    slowest of the three governs the wall-clock cost of this function rather
-    than their sum; the shared deadline still bounds each individually
-    exactly as when they ran serially.
+    def _run_one(board: agent_config_store.JobBoard):
+        spec = BoardApiSpec.from_dict(board.api_spec)  # type: ignore[arg-type]
+        res = fetch_custom_board(
+            board.source,
+            spec,
+            cfg.profiles,
+            cfg.max_posting_age_days,
+            deadline=deadline,
+            shared=cfg.shared_criteria,
+        )
+        needs_fallback = bool(res.error and not res.postings and spec.fallback_to_direct)
+        return board, res, needs_fallback
+
+    feed_results: list[FeedResult] = []
+    fallback_boards: list[agent_config_store.JobBoard] = []
+    with ThreadPoolExecutor(max_workers=min(4, len(api_boards))) as pool:
+        for board, res, needs_fallback in pool.map(_run_one, api_boards):
+            feed_results.append(res)
+            if needs_fallback:
+                fallback_boards.append(board)
+    return merge_feed_results(*feed_results), fallback_boards
+
+
+def fetch_feed_postings(
+    cfg: agent_config_store.AgentConfig,
+    company_boards: list,
+    *,
+    fallback_out: list | None = None,
+):
+    """Pull postings from Remote Rocketship, Arbeitnow, watchlist ATS APIs,
+    and any enabled custom ``mode == 'api'`` boards, whichever apply.
+
+    Fans out across all four independent sources and merges them, de-duplicated
+    by URL (see ``merge_feed_results``), sharing ONE wall-clock deadline
+    (FEED_FETCH_BUDGET_SECONDS). When ``fallback_out`` is supplied, any custom
+    API board that failed with 0 postings and ``fallback_to_direct=True`` is
+    appended to it so ``build_agent_config`` can fall back to direct mode for
+    that run.
     """
     import threading
     import time
 
-    from truthcv.domain.jobfeeds import arbeitnow, ats, remoterocketship
+    from truthcv.domain.jobfeeds import FeedResult, arbeitnow, ats, remoterocketship
 
     deadline = time.monotonic() + FEED_FETCH_BUDGET_SECONDS
     results: dict = {}
+    custom_fallbacks: list = []
     resolved_sources = cfg.resolved_board_sources()
 
     def _run_remote_rocketship() -> None:
@@ -324,22 +365,40 @@ def fetch_feed_postings(cfg: agent_config_store.AgentConfig, company_boards: lis
     def _run_ats() -> None:
         results["ats"] = ats.fetch_ats_postings(company_boards, cfg.max_posting_age_days, deadline=deadline)
 
+    def _run_custom() -> None:
+        res, fb = _fetch_custom_api_boards(cfg, deadline)
+        results["custom"] = res
+        custom_fallbacks.extend(fb)
+
     threads = [
         threading.Thread(target=_run_remote_rocketship),
         threading.Thread(target=_run_arbeitnow),
         threading.Thread(target=_run_ats),
+        threading.Thread(target=_run_custom),
     ]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
 
-    return merge_feed_results(results["rr"], results["arbeitnow"], results["ats"])
+    if fallback_out is not None:
+        fallback_out.extend(custom_fallbacks)
+    return merge_feed_results(
+        results.get("rr", FeedResult()),
+        results.get("arbeitnow", FeedResult()),
+        results.get("ats", FeedResult()),
+        results.get("custom", FeedResult()),
+    )
 
 
-def _screened_feed(cfg: agent_config_store.AgentConfig, target_boards: list) -> dict:
+def _screened_feed(
+    cfg: agent_config_store.AgentConfig,
+    target_boards: list,
+    *,
+    fallback_out: list | None = None,
+) -> dict:
     """The feed fields of the agent config, minus postings already screened."""
-    feed = fetch_feed_postings(cfg, target_boards)
+    feed = fetch_feed_postings(cfg, target_boards, fallback_out=fallback_out)
     # Drop postings the ledger already screened, so the agent stops
     # re-screening postings that only come back created:false. An
     # unread-placeholder screening is not in `keys` (screened_dedupe_keys
@@ -402,6 +461,23 @@ def build_agent_config(include_feed: bool) -> dict:
     # raises, so a Remote Rocketship outage degrades this response to the
     # config it always carried rather than failing the agent's config fetch.
     if include_feed:
-        data.update(_screened_feed(cfg, target_boards))
+        fallback_boards: list[agent_config_store.JobBoard] = []
+        data.update(_screened_feed(cfg, target_boards, fallback_out=fallback_boards))
+        if fallback_boards:
+            as_direct = [
+                agent_config_store.JobBoard(
+                    source=b.source,
+                    signin_url=b.signin_url,
+                    mode="direct",
+                    search_url=b.search_url,
+                    enabled=True,
+                    posting_url_pattern=b.posting_url_pattern,
+                )
+                for b in fallback_boards
+            ]
+            existing_urls = {entry["url"] for entry in data["direct_boards"]}
+            for entry in compose_direct_boards(cfg.profiles, as_direct, shared=cfg.shared_criteria):
+                if entry["url"] not in existing_urls:
+                    data["direct_boards"].append(entry)
 
     return data
