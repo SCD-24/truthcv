@@ -4,21 +4,25 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router";
 
 import {
+  discoverBoardApi,
   getAgentConfig,
   getJobBoardKey,
   getSigninQueue,
   saveJobBoardKey,
+  testBoardApi,
   testJobBoardKey,
   updateAgentConfig,
 } from "../api/client";
-import type { AgentConfig, JobBoard } from "../api/types";
+import type { AgentConfig, BoardApiSpec, JobBoard } from "../api/types";
 import { JobBoardsPage } from "./JobBoardsPage";
 
 vi.mock("../api/client", () => ({
+  discoverBoardApi: vi.fn(),
   getAgentConfig: vi.fn(),
   getJobBoardKey: vi.fn(),
   getSigninQueue: vi.fn(),
   saveJobBoardKey: vi.fn(),
+  testBoardApi: vi.fn(),
   testJobBoardKey: vi.fn(),
   updateAgentConfig: vi.fn(),
 }));
@@ -710,5 +714,232 @@ describe("JobBoardsPage", () => {
     const toggle = await screen.findByRole("switch", { name: `Search ${board.domain}` });
     expect((toggle as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  // --- Custom board API discovery -----------------------------------------
+
+  const SAMPLE_API_SPEC: BoardApiSpec = {
+    format: "json",
+    method: "GET",
+    url: "https://germantechjobs.de/api/jobsLight",
+    queryParams: {},
+    bodyTemplate: null,
+    headers: {},
+    itemsPath: "",
+    pagination: { type: "none", param: "page", start: 1, step: 1, maxPages: 1 },
+    fields: {
+      title: "name",
+      url: "",
+      urlTemplate: "https://germantechjobs.de/jobs/{jobUrl}",
+      company: "company",
+      location: "actualCity",
+      postedAt: "activeFrom",
+      salary: "",
+      language: "language",
+      description: "description",
+    },
+    fallbackToDirect: true,
+    verifiedAt: "2026-12-20T12:00:00Z",
+  };
+
+  it("discovers a custom board API in EditBoardDialog, previews samples, and saves in api mode", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    const board: JobBoard = {
+      source: "germantechjobs.de",
+      signinUrl: "",
+      enabled: true,
+      mode: "direct",
+      modeLocked: false,
+      domain: "germantechjobs.de",
+      effectiveSigninUrl: "",
+      isDefault: false,
+      isApi: false,
+      keyRequired: false,
+      searchUrl: "",
+      postingUrlPattern: "",
+    };
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "discovered",
+      recommendedMode: "api",
+      spec: SAMPLE_API_SPEC,
+      samplePostings: [
+        {
+          title: "Principal Data Architect",
+          company: "Acme GmbH",
+          url: "https://germantechjobs.de/jobs/principal-data-architect",
+          location: "Berlin",
+          postedAt: "2026-12-20",
+          hasDescription: true,
+        },
+      ],
+      totalFound: 42,
+      note: "Discovered live JSON API (https://germantechjobs.de/api/jobsLight) returning 42 postings.",
+      discoveryTier: "http_json",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(
+      makeConfig([{ ...board, mode: "api", apiSpec: SAMPLE_API_SPEC }]),
+    );
+    await renderPage(makeConfig([board]));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discover API" }));
+
+    await waitFor(() =>
+      expect(discoverBoardApi).toHaveBeenCalledWith({
+        url: "germantechjobs.de",
+        searchUrl: undefined,
+      }),
+    );
+    await screen.findByText("Principal Data Architect");
+    await screen.findByText("Inline description");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateAgentConfig).toHaveBeenCalledWith({
+        jobBoards: [{ ...board, mode: "api", apiSpec: SAMPLE_API_SPEC }],
+      }),
+    );
+  });
+
+  it("surfaces a Cloudflare warning without switching mode when discovery is blocked", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    const board: JobBoard = {
+      source: "jobleads.com",
+      signinUrl: "",
+      enabled: true,
+      mode: "direct",
+      modeLocked: false,
+      domain: "jobleads.com",
+      effectiveSigninUrl: "",
+      isDefault: false,
+      isApi: false,
+      keyRequired: false,
+      searchUrl: "",
+      postingUrlPattern: "",
+    };
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "cloudflare_blocked",
+      recommendedMode: "direct",
+      spec: null,
+      samplePostings: [],
+      totalFound: 0,
+      note: "Cloudflare protection detected (HTTP 403) — use Direct browser mode.",
+      discoveryTier: "http",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(makeConfig([board]));
+    await renderPage(makeConfig([board]));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discover API" }));
+
+    await screen.findByText(/Cloudflare protection detected/);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateAgentConfig).toHaveBeenCalledWith({
+        jobBoards: [board],
+      }),
+    );
+  });
+
+  it("discovers an API in AddBoardControl and adds the custom board in api mode", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "discovered",
+      recommendedMode: "api",
+      spec: SAMPLE_API_SPEC,
+      samplePostings: [
+        {
+          title: "Staff Engineer",
+          company: "Beta AG",
+          url: "https://germantechjobs.de/jobs/staff-engineer",
+          location: "Munich",
+          postedAt: "2026-12-20",
+          hasDescription: false,
+        },
+      ],
+      totalFound: 15,
+      note: "Discovered live JSON API returning 15 postings.",
+      discoveryTier: "http_json",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(makeConfig(DEFAULT_BOARDS));
+    await renderPage(makeConfig(DEFAULT_BOARDS));
+
+    await screen.findByText("No sites are waiting on a sign-in.");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Custom domain…"));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "germantechjobs.de" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discover API" }));
+
+    await screen.findByText("Staff Engineer");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() =>
+      expect(updateAgentConfig).toHaveBeenCalledWith({
+        jobBoards: [
+          ...DEFAULT_BOARDS,
+          {
+            source: "germantechjobs.de",
+            signinUrl: "",
+            enabled: true,
+            mode: "api",
+            modeLocked: false,
+            domain: "germantechjobs.de",
+            effectiveSigninUrl: "",
+            isDefault: false,
+            isApi: false,
+            keyRequired: false,
+            searchUrl: "",
+            postingUrlPattern: "",
+            apiSpec: SAMPLE_API_SPEC,
+          },
+        ],
+      }),
+    );
+  });
+
+  it("shows Custom API chip and allows re-testing a saved recipe via testBoardApi", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    const board: JobBoard = {
+      source: "germantechjobs.de",
+      signinUrl: "",
+      enabled: true,
+      mode: "api",
+      modeLocked: false,
+      domain: "germantechjobs.de",
+      effectiveSigninUrl: "",
+      isDefault: false,
+      isApi: false,
+      keyRequired: false,
+      searchUrl: "",
+      postingUrlPattern: "",
+      apiSpec: SAMPLE_API_SPEC,
+    };
+    vi.mocked(testBoardApi).mockResolvedValue({
+      ok: true,
+      statusCode: 200,
+      wafDetected: null,
+      totalFound: 27,
+      samplePostings: [
+        {
+          title: "Data Platform Lead",
+          company: "Gamma GmbH",
+          url: "https://germantechjobs.de/jobs/data-platform-lead",
+          location: "Remote",
+          postedAt: "2026-12-20",
+          hasDescription: false,
+        },
+      ],
+      error: "",
+    });
+    await renderPage(makeConfig([board]));
+
+    await screen.findByText("Custom API");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Test API" }));
+
+    await waitFor(() => expect(testBoardApi).toHaveBeenCalledWith({ spec: SAMPLE_API_SPEC }));
+    await screen.findByText("API verified — returned 27 postings.");
+    await screen.findByText("Data Platform Lead");
   });
 });

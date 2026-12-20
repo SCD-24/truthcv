@@ -129,14 +129,15 @@ export function JobBoardsPage() {
 
   function handleModeChange(source: string, mode: string) {
     if (!config) return;
+    const keepsDirectFields = mode === "direct" || mode === "api";
     persist(
       config.jobBoards.map((b) =>
         b.source === source
           ? {
               ...b,
               mode: mode as JobBoard["mode"],
-              searchUrl: mode === "direct" ? b.searchUrl : "",
-              postingUrlPattern: mode === "direct" ? b.postingUrlPattern : "",
+              searchUrl: keepsDirectFields ? b.searchUrl : "",
+              postingUrlPattern: keepsDirectFields ? b.postingUrlPattern : "",
             }
           : b,
       ),

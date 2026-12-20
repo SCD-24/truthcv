@@ -8,7 +8,8 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 
-import type { JobBoard } from "../api/types";
+import type { BoardApiSpec, JobBoard } from "../api/types";
+import { ApiDiscoveryPanel } from "./ApiDiscoveryPanel";
 import { sourceKey } from "./sourceKey";
 
 /** Edit dialog for a single job board. Default (catalog) boards only allow a
@@ -36,16 +37,20 @@ export function EditBoardDialog({
 }) {
   const [source, setSource] = useState(board.source);
   const [signinUrl, setSigninUrl] = useState(board.signinUrl);
+  const [mode, setMode] = useState<JobBoard["mode"]>(board.mode);
   const [searchUrl, setSearchUrl] = useState(board.searchUrl);
   const [postingUrlPattern, setPostingUrlPattern] = useState(board.postingUrlPattern);
+  const [apiSpec, setApiSpec] = useState<BoardApiSpec | null>(board.apiSpec ?? null);
   const [collisionError, setCollisionError] = useState("");
   const [patternError, setPatternError] = useState("");
 
   useEffect(() => {
     setSource(board.source);
     setSigninUrl(board.signinUrl);
+    setMode(board.mode);
     setSearchUrl(board.searchUrl);
     setPostingUrlPattern(board.postingUrlPattern);
+    setApiSpec(board.apiSpec ?? null);
     setCollisionError("");
     setPatternError("");
   }, [board]);
@@ -59,27 +64,32 @@ export function EditBoardDialog({
         return;
       }
     }
-    // Only direct boards expose the field; any other mode keeps its stored
-    // value untouched rather than silently clearing it on an unrelated edit.
-    const isDirect = board.mode === "direct";
-    const trimmedPattern = isDirect ? postingUrlPattern.trim() : board.postingUrlPattern;
-    if (isDirect && trimmedPattern && !/^https?:\/\//.test(trimmedPattern)) {
+    // Direct boards (and custom API boards with direct fallback) expose these
+    // fields; other modes keep their stored postingUrlPattern untouched.
+    const showsDirectFields = mode === "direct" || (!board.isDefault && mode === "api");
+    const trimmedPattern = showsDirectFields ? postingUrlPattern.trim() : board.postingUrlPattern;
+    if (showsDirectFields && trimmedPattern && !/^https?:\/\//.test(trimmedPattern)) {
       setPatternError("Must start with http:// or https://");
       return;
     }
     setCollisionError("");
     setPatternError("");
-    onSave({
+    const updated: JobBoard = {
       ...board,
       source: board.isDefault ? board.source : trimmedSource,
       signinUrl: signinUrl.trim(),
+      mode,
       searchUrl: board.isDefault
         ? board.searchUrl
-        : board.mode === "direct"
+        : showsDirectFields
           ? searchUrl.trim()
           : "",
       postingUrlPattern: trimmedPattern,
-    });
+    };
+    if (apiSpec !== null || board.apiSpec !== undefined) {
+      updated.apiSpec = apiSpec;
+    }
+    onSave(updated);
   }
 
   return (
@@ -104,7 +114,25 @@ export function EditBoardDialog({
             onChange={(e) => setSigninUrl(e.target.value)}
             autoFocus={board.isDefault}
           />
-          {!board.isDefault && board.mode === "direct" && (
+          {!board.isDefault && !board.isApi && (
+            <ApiDiscoveryPanel
+              targetUrl={source || board.domain}
+              searchUrl={searchUrl}
+              apiSpec={apiSpec}
+              onApplySpec={(spec, activate) => {
+                setApiSpec(spec);
+                if (activate) setMode("api");
+              }}
+              onClearSpec={() => {
+                setApiSpec(null);
+                if (mode === "api") setMode("direct");
+              }}
+              onToggleFallback={(fallbackToDirect) =>
+                setApiSpec((prev) => (prev ? { ...prev, fallbackToDirect } : prev))
+              }
+            />
+          )}
+          {!board.isDefault && (mode === "direct" || mode === "api") && (
             <TextField
               label="Search URL template"
               size="small"
@@ -122,7 +150,7 @@ export function EditBoardDialog({
               }}
             />
           )}
-          {board.mode === "direct" && (
+          {(mode === "direct" || (!board.isDefault && mode === "api")) && (
             <TextField
               label="Posting link pattern (optional)"
               size="small"
