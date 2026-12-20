@@ -942,4 +942,126 @@ describe("JobBoardsPage", () => {
     await screen.findByText("API verified — returned 27 postings.");
     await screen.findByText("Data Platform Lead");
   });
+
+  it("automatically probes Tier 1 API when adding a custom domain without clicking Discover API", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "discovered",
+      recommendedMode: "api",
+      spec: SAMPLE_API_SPEC,
+      samplePostings: [],
+      totalFound: 1939,
+      note: "Discovered live JSON API (https://germantechjobs.de/api/jobsLight) returning 1939 postings.",
+      discoveryTier: "http_json",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(makeConfig(DEFAULT_BOARDS));
+    await renderPage(makeConfig(DEFAULT_BOARDS));
+
+    await screen.findByText("No sites are waiting on a sign-in.");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Custom domain…"));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "germantechjobs.de" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() =>
+      expect(discoverBoardApi).toHaveBeenCalledWith({
+        url: "germantechjobs.de",
+        searchUrl: undefined,
+        allowBrowserProbe: false,
+      }),
+    );
+    await waitFor(() =>
+      expect(updateAgentConfig).toHaveBeenCalledWith({
+        jobBoards: [
+          ...DEFAULT_BOARDS,
+          {
+            source: "germantechjobs.de",
+            signinUrl: "",
+            enabled: true,
+            mode: "api",
+            modeLocked: false,
+            domain: "germantechjobs.de",
+            effectiveSigninUrl: "",
+            isDefault: false,
+            isApi: false,
+            keyRequired: false,
+            searchUrl: "",
+            postingUrlPattern: "",
+            apiSpec: SAMPLE_API_SPEC,
+          },
+        ],
+      }),
+    );
+    await screen.findByText(/Added germantechjobs\.de in Custom API mode/);
+  });
+
+  it("falls back to direct mode without failing when auto-probe hits Cloudflare or errors", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "cloudflare_blocked",
+      recommendedMode: "direct",
+      spec: null,
+      samplePostings: [],
+      totalFound: 0,
+      note: "Cloudflare protection detected (HTTP 403) — use Direct browser mode.",
+      discoveryTier: "http",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(makeConfig(DEFAULT_BOARDS));
+    await renderPage(makeConfig(DEFAULT_BOARDS));
+
+    await screen.findByText("No sites are waiting on a sign-in.");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Custom domain…"));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "jobleads.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() =>
+      expect(updateAgentConfig).toHaveBeenCalledWith({
+        jobBoards: [
+          ...DEFAULT_BOARDS,
+          {
+            source: "jobleads.com",
+            signinUrl: "",
+            enabled: true,
+            mode: "direct",
+            modeLocked: false,
+            domain: "jobleads.com",
+            effectiveSigninUrl: "",
+            isDefault: false,
+            isApi: false,
+            keyRequired: false,
+            searchUrl: "",
+            postingUrlPattern: "",
+          },
+        ],
+      }),
+    );
+    await screen.findByText(/Added jobleads\.com in Direct mode/);
+  });
+
+  it("reuses a manually discovered apiSpec on Add without re-probing", async () => {
+    vi.mocked(getSigninQueue).mockResolvedValue({ sites: [] });
+    vi.mocked(discoverBoardApi).mockResolvedValue({
+      status: "discovered",
+      recommendedMode: "api",
+      spec: SAMPLE_API_SPEC,
+      samplePostings: [],
+      totalFound: 10,
+      note: "Discovered live JSON API returning 10 postings.",
+      discoveryTier: "http_json",
+    });
+    vi.mocked(updateAgentConfig).mockResolvedValue(makeConfig(DEFAULT_BOARDS));
+    await renderPage(makeConfig(DEFAULT_BOARDS));
+
+    await screen.findByText("No sites are waiting on a sign-in.");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Custom domain…"));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "germantechjobs.de" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discover API" }));
+    await screen.findByText(/Discovered live JSON API/);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(updateAgentConfig).toHaveBeenCalledTimes(1));
+    expect(discoverBoardApi).toHaveBeenCalledTimes(1);
+  });
 });

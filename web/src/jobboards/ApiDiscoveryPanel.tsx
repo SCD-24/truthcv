@@ -24,6 +24,7 @@ export function ApiDiscoveryPanel({
   targetUrl,
   searchUrl = "",
   apiSpec,
+  caption = "Probe for a public JSON or RSS/Atom feed so runs skip browser scraping on this board.",
   onApplySpec,
   onClearSpec,
   onToggleFallback,
@@ -31,6 +32,7 @@ export function ApiDiscoveryPanel({
   targetUrl: string;
   searchUrl?: string;
   apiSpec: BoardApiSpec | null;
+  caption?: string;
   onApplySpec: (spec: BoardApiSpec, activateApiMode: boolean) => void;
   onClearSpec: () => void;
   onToggleFallback: (fallbackToDirect: boolean) => void;
@@ -115,7 +117,7 @@ export function ApiDiscoveryPanel({
           <Stack spacing={0.25}>
             <Typography variant="subtitle2">API discovery</Typography>
             <Typography variant="caption" color="text.secondary">
-              Probe for a public JSON or RSS/Atom feed so runs skip browser scraping on this board.
+              {caption}
             </Typography>
           </Stack>
           <Button
