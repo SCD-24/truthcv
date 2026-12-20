@@ -40,7 +40,6 @@ from truthcv.domain.jobfeeds.api_spec import (
     safe_request,
 )
 from truthcv.domain.jobfeeds.custom_api import DEFAULT_USER_AGENT, detect_waf, probe_api_spec
-from truthcv.integrations.providers import get_provider
 from truthcv.services import browser as browser_service
 from truthcv.services import supervisor as supervisor_service
 from truthcv.services.errors import BadRequest, Unavailable, UpstreamRefused
@@ -542,7 +541,7 @@ def discover_board_api(
     except ValueError as exc:
         raise BadRequest(str(exc)) from exc
 
-    prov_factory = provider_factory if provider_factory is not None else (lambda: get_provider())
+    prov_factory = provider_factory
     owns_client = client is None
     http_client = client or httpx.Client()
 

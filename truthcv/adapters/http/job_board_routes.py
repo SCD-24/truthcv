@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 import truthcv.services.board_discovery as board_discovery_service
 import truthcv.services.job_boards as job_boards_service
+from truthcv.integrations.providers import get_provider
 
 from .schemas import (
     BoardApiDiscoverRequest,
@@ -29,6 +30,7 @@ def discover_job_board_api(body: BoardApiDiscoverRequest) -> BoardApiDiscoverRes
         sample_keywords=body.sample_keywords,
         sample_location=body.sample_location,
         allow_browser_probe=body.allow_browser_probe,
+        provider_factory=get_provider,
     )
     return BoardApiDiscoverResult.model_validate(result)
 
