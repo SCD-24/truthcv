@@ -61,35 +61,11 @@
   },
   {
     "class": "APIRoute",
-    "path": "/api/runs",
+    "path": "/api/screenings/ledger",
     "methods": [
       "GET"
     ],
-    "endpoint": "list_runs"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/runs/{run_id}",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "get_run"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/runs/{run_id}/urls",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "get_run_urls"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/runs/{run_id}/stop",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "post_run_stop"
+    "endpoint": "list_screening_ledger"
   },
   {
     "class": "APIRoute",
@@ -106,14 +82,6 @@
       "PATCH"
     ],
     "endpoint": "bulk_set_approval"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/screenings/ledger",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "list_screening_ledger"
   },
   {
     "class": "APIRoute",
@@ -138,54 +106,6 @@
       "PATCH"
     ],
     "endpoint": "set_screening_approval"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "list_company_findings"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings/contradictions",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "list_company_finding_contradictions"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings/companies",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "list_company_groups"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings/{company}",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "list_company_findings_for"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "create_company_finding"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/company-findings/{finding_id}",
-    "methods": [
-      "PATCH"
-    ],
-    "endpoint": "resolve_company_finding"
   },
   {
     "class": "APIRoute",
@@ -229,6 +149,86 @@
   },
   {
     "class": "APIRoute",
+    "path": "/api/runs",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "list_runs"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/runs/{run_id}",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "get_run"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/runs/{run_id}/urls",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "get_run_urls"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/runs/{run_id}/stop",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "post_run_stop"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "list_company_findings"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings/companies",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "list_company_groups"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings/contradictions",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "list_company_finding_contradictions"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings/{company}",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "list_company_findings_for"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "create_company_finding"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/company-findings/{finding_id}",
+    "methods": [
+      "PATCH"
+    ],
+    "endpoint": "resolve_company_finding"
+  },
+  {
+    "class": "APIRoute",
     "path": "/api/upload",
     "methods": [
       "POST"
@@ -261,14 +261,6 @@
   },
   {
     "class": "APIRoute",
-    "path": "/api/tailor",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "tailor_route"
-  },
-  {
-    "class": "APIRoute",
     "path": "/api/confirm-inferences",
     "methods": [
       "POST"
@@ -277,11 +269,67 @@
   },
   {
     "class": "APIRoute",
+    "path": "/api/profile",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "profile"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/onboarding",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "onboarding"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/onboarding",
+    "methods": [
+      "PUT"
+    ],
+    "endpoint": "put_onboarding"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/profile/answers",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "get_profile_answers"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/profile/answers",
+    "methods": [
+      "PUT"
+    ],
+    "endpoint": "put_profile_answers"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/tailor",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "tailor_route"
+  },
+  {
+    "class": "APIRoute",
     "path": "/api/render",
     "methods": [
       "POST"
     ],
     "endpoint": "render_route"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/cover-letter",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "cover_letter"
   },
   {
     "class": "APIRoute",
@@ -349,43 +397,19 @@
   },
   {
     "class": "APIRoute",
-    "path": "/api/profile",
+    "path": "/api/job-boards/discover-api",
     "methods": [
-      "GET"
+      "POST"
     ],
-    "endpoint": "profile"
+    "endpoint": "discover_job_board_api"
   },
   {
     "class": "APIRoute",
-    "path": "/api/onboarding",
+    "path": "/api/job-boards/test-api",
     "methods": [
-      "GET"
+      "POST"
     ],
-    "endpoint": "onboarding"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/onboarding",
-    "methods": [
-      "PUT"
-    ],
-    "endpoint": "put_onboarding"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/profile/answers",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "get_profile_answers"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/profile/answers",
-    "methods": [
-      "PUT"
-    ],
-    "endpoint": "put_profile_answers"
+    "endpoint": "test_job_board_api"
   },
   {
     "class": "APIRoute",
@@ -434,6 +458,54 @@
       "POST"
     ],
     "endpoint": "test_jev_settings"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/settings",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "get_settings"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/settings",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "post_settings"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/settings/test",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "test_settings"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/models",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "list_models"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/routing",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "get_routing"
+  },
+  {
+    "class": "APIRoute",
+    "path": "/api/routing",
+    "methods": [
+      "PUT"
+    ],
+    "endpoint": "put_routing"
   },
   {
     "class": "APIRoute",
@@ -581,46 +653,6 @@
   },
   {
     "class": "APIRoute",
-    "path": "/api/cover-letter",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "cover_letter"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/settings",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "get_settings"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/settings",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "post_settings"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/settings/test",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "test_settings"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/models",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "list_models"
-  },
-  {
-    "class": "APIRoute",
     "path": "/api/auth/status",
     "methods": [
       "GET"
@@ -690,22 +722,6 @@
       "POST"
     ],
     "endpoint": "logout_connection"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/routing",
-    "methods": [
-      "GET"
-    ],
-    "endpoint": "get_routing"
-  },
-  {
-    "class": "APIRoute",
-    "path": "/api/routing",
-    "methods": [
-      "PUT"
-    ],
-    "endpoint": "put_routing"
   },
   {
     "class": "APIRoute",

@@ -1773,6 +1773,92 @@
         "title": "BlockedClaimModel",
         "type": "object"
       },
+      "BoardApiDiscoverRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/job-boards/discover-api body.",
+        "properties": {
+          "allowBrowserProbe": {
+            "default": true,
+            "title": "Allowbrowserprobe",
+            "type": "boolean"
+          },
+          "sampleKeywords": {
+            "default": "",
+            "title": "Samplekeywords",
+            "type": "string"
+          },
+          "sampleLocation": {
+            "default": "",
+            "title": "Samplelocation",
+            "type": "string"
+          },
+          "searchUrl": {
+            "default": "",
+            "title": "Searchurl",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "BoardApiDiscoverRequest",
+        "type": "object"
+      },
+      "BoardApiDiscoverResult": {
+        "description": "POST /api/job-boards/discover-api response.",
+        "properties": {
+          "discoveryTier": {
+            "default": "",
+            "title": "Discoverytier",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "recommendedMode": {
+            "default": "direct",
+            "title": "Recommendedmode",
+            "type": "string"
+          },
+          "samplePostings": {
+            "items": {
+              "$ref": "#/components/schemas/BoardApiSamplePosting"
+            },
+            "title": "Samplepostings",
+            "type": "array"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardApiSpecModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "totalFound": {
+            "default": 0,
+            "title": "Totalfound",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BoardApiDiscoverResult",
+        "type": "object"
+      },
       "BoardApiFieldsModel": {
         "description": "Field mapping for a custom board declarative JSON API spec.",
         "properties": {
@@ -1857,6 +1943,43 @@
         "title": "BoardApiPaginationModel",
         "type": "object"
       },
+      "BoardApiSamplePosting": {
+        "description": "One live sample posting extracted while discovering or testing a custom board API.",
+        "properties": {
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          },
+          "hasDescription": {
+            "default": false,
+            "title": "Hasdescription",
+            "type": "boolean"
+          },
+          "location": {
+            "default": "",
+            "title": "Location",
+            "type": "string"
+          },
+          "postedAt": {
+            "default": "",
+            "title": "Postedat",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "title": "BoardApiSamplePosting",
+        "type": "object"
+      },
       "BoardApiSpecModel": {
         "description": "Declarative JSON or RSS/Atom feed recipe for a custom job board.",
         "properties": {
@@ -1924,6 +2047,81 @@
           }
         },
         "title": "BoardApiSpecModel",
+        "type": "object"
+      },
+      "BoardApiTestRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/job-boards/test-api body.",
+        "properties": {
+          "sampleKeywords": {
+            "default": "",
+            "title": "Samplekeywords",
+            "type": "string"
+          },
+          "sampleLocation": {
+            "default": "",
+            "title": "Samplelocation",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/BoardApiSpecModel"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "title": "BoardApiTestRequest",
+        "type": "object"
+      },
+      "BoardApiTestResult": {
+        "description": "POST /api/job-boards/test-api response.",
+        "properties": {
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "samplePostings": {
+            "items": {
+              "$ref": "#/components/schemas/BoardApiSamplePosting"
+            },
+            "title": "Samplepostings",
+            "type": "array"
+          },
+          "statusCode": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statuscode"
+          },
+          "totalFound": {
+            "default": 0,
+            "title": "Totalfound",
+            "type": "integer"
+          },
+          "wafDetected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wafdetected"
+          }
+        },
+        "title": "BoardApiTestResult",
         "type": "object"
       },
       "BoardBreakdownModel": {
@@ -7663,6 +7861,84 @@
         "summary": "Accept Suggestion"
       }
     },
+    "/api/job-boards/discover-api": {
+      "post": {
+        "description": "Probe a custom job board URL for a public JSON or RSS/Atom feed and verify it live.",
+        "operationId": "discover_job_board_api_api_job_boards_discover_api_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardApiDiscoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardApiDiscoverResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Job Board Api"
+      }
+    },
+    "/api/job-boards/test-api": {
+      "post": {
+        "description": "Validate and run one live test request against a declarative custom board API spec.",
+        "operationId": "test_job_board_api_api_job_boards_test_api_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardApiTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardApiTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Job Board Api"
+      }
+    },
     "/api/job-boards/{source}/key": {
       "get": {
         "description": "Whether an API-backed board has a key saved. The key itself is never returned.",
@@ -9573,7 +9849,7 @@
     "/mcp": {
       "delete": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9588,7 +9864,7 @@
       },
       "get": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9603,7 +9879,7 @@
       },
       "head": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9618,7 +9894,7 @@
       },
       "options": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9633,7 +9909,7 @@
       },
       "patch": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9648,7 +9924,7 @@
       },
       "post": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9663,7 +9939,7 @@
       },
       "put": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9678,7 +9954,7 @@
       },
       "trace": {
         "description": "MCP streamable-HTTP JSON-RPC endpoint.",
-        "operationId": "mcp_json_rpc_endpoint_mcp_options",
+        "operationId": "mcp_json_rpc_endpoint_mcp_put",
         "responses": {
           "200": {
             "content": {
@@ -9695,7 +9971,7 @@
     "/mcp/diagnostics": {
       "delete": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9710,7 +9986,7 @@
       },
       "get": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9725,7 +10001,7 @@
       },
       "head": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9740,7 +10016,7 @@
       },
       "options": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9755,7 +10031,7 @@
       },
       "patch": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9770,7 +10046,7 @@
       },
       "post": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9785,7 +10061,7 @@
       },
       "put": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {
@@ -9800,7 +10076,7 @@
       },
       "trace": {
         "description": "Read-only diagnostics MCP streamable-HTTP JSON-RPC endpoint.\n\nGuarded by DIAGNOSTICS_MCP_TOKEN as a bearer token (Authorization: Bearer\n<token>); 404 \u2014 not 401/403 \u2014 on a missing, malformed, wrong, or unset\ntoken, matching api.routes._agent_token_ok's convention so the response\ncarries no authentication hint. The token itself is never logged.",
-        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_options",
+        "operationId": "mcp_diagnostics_json_rpc_endpoint_mcp_diagnostics_put",
         "responses": {
           "200": {
             "content": {

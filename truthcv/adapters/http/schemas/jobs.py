@@ -255,6 +255,62 @@ class JobBoardKeyUpdate(_Camel):
     api_key: str
 
 
+class BoardApiSamplePosting(_Camel):
+    """One live sample posting extracted while discovering or testing a custom board API."""
+
+    title: str = ""
+    company: str = ""
+    url: str = ""
+    location: str = ""
+    posted_at: str = ""
+    has_description: bool = False
+
+
+class BoardApiDiscoverRequest(_Camel):
+    """POST /api/job-boards/discover-api body."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, alias_generator=to_camel)
+
+    url: str
+    search_url: str = ""
+    sample_keywords: str = ""
+    sample_location: str = ""
+    allow_browser_probe: bool = True
+
+
+class BoardApiDiscoverResult(_Camel):
+    """POST /api/job-boards/discover-api response."""
+
+    status: str
+    recommended_mode: str = "direct"
+    spec: BoardApiSpecModel | None = None
+    sample_postings: list[BoardApiSamplePosting] = Field(default_factory=list)
+    total_found: int = 0
+    note: str = ""
+    discovery_tier: str = ""
+
+
+class BoardApiTestRequest(_Camel):
+    """POST /api/job-boards/test-api body."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, alias_generator=to_camel)
+
+    spec: BoardApiSpecModel
+    sample_keywords: str = ""
+    sample_location: str = ""
+
+
+class BoardApiTestResult(_Camel):
+    """POST /api/job-boards/test-api response."""
+
+    ok: bool = False
+    status_code: int | None = None
+    waf_detected: str | None = None
+    total_found: int = 0
+    sample_postings: list[BoardApiSamplePosting] = Field(default_factory=list)
+    error: str = ""
+
+
 class JevSettingsStatus(_Camel):
     """Jev cross-check settings — never returns the key itself."""
 
