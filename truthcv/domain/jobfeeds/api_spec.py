@@ -29,7 +29,7 @@ ALLOWED_QUERY_PLACEHOLDERS = frozenset({"keywords", "location", "page", "offset"
 # Hard operational ceilings enforced on every stored or tested spec.
 MAX_PAGES_CEILING = 3
 MAX_REDIRECTS = 3
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB (covers large unpaginated JSON catalogs like /api/jobsLight)
 DEFAULT_TIMEOUT_SECONDS = 6.0
 
 # Headers that carry auth/session secrets or break HTTP framing are forbidden
