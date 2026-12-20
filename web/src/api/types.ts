@@ -801,6 +801,90 @@ export interface JobProfile {
   glassdoorMinReviews: number | null;
 }
 
+/** Pagination config for a custom board declarative API spec. */
+export interface BoardApiPagination {
+  type: "none" | "page" | "offset" | "cursor" | string;
+  param: string;
+  start: number;
+  step: number;
+  maxPages: number;
+}
+
+/** Field mapping for a custom board declarative JSON API spec. */
+export interface BoardApiFields {
+  title: string;
+  url: string;
+  urlTemplate: string;
+  company: string;
+  location: string;
+  postedAt: string;
+  salary: string;
+  language: string;
+  description: string;
+}
+
+/** Declarative JSON or RSS/Atom feed recipe for a custom job board. */
+export interface BoardApiSpec {
+  format: "json" | "rss" | string;
+  method: "GET" | "POST" | string;
+  url: string;
+  queryParams: Record<string, string>;
+  bodyTemplate: Record<string, unknown> | null;
+  headers: Record<string, string>;
+  itemsPath: string;
+  pagination: BoardApiPagination;
+  fields: BoardApiFields;
+  fallbackToDirect: boolean;
+  verifiedAt: string;
+}
+
+/** One live sample posting extracted while discovering or testing a custom board API. */
+export interface BoardApiSamplePosting {
+  title: string;
+  company: string;
+  url: string;
+  location: string;
+  postedAt: string;
+  hasDescription: boolean;
+}
+
+/** POST /api/job-boards/discover-api body. */
+export interface BoardApiDiscoverRequest {
+  url: string;
+  searchUrl?: string;
+  sampleKeywords?: string;
+  sampleLocation?: string;
+  allowBrowserProbe?: boolean;
+}
+
+/** POST /api/job-boards/discover-api response. */
+export interface BoardApiDiscoverResult {
+  status: "discovered" | "cloudflare_blocked" | "browser_busy" | "not_found" | string;
+  recommendedMode: "api" | "direct" | string;
+  spec: BoardApiSpec | null;
+  samplePostings: BoardApiSamplePosting[];
+  totalFound: number;
+  note: string;
+  discoveryTier: string;
+}
+
+/** POST /api/job-boards/test-api body. */
+export interface BoardApiTestRequest {
+  spec: BoardApiSpec;
+  sampleKeywords?: string;
+  sampleLocation?: string;
+}
+
+/** POST /api/job-boards/test-api response. */
+export interface BoardApiTestResult {
+  ok: boolean;
+  statusCode: number | null;
+  wafDetected: string | null;
+  totalFound: number;
+  samplePostings: BoardApiSamplePosting[];
+  error: string;
+}
+
 /** One job board the agent searches AND a site you sign in to.
  *
  * `source`/`signinUrl` are the operator's stored input (an override, if
@@ -818,10 +902,11 @@ export interface JobBoard {
    * including default ones — a default board can be switched off but not
    * removed. */
   enabled: boolean;
-  /** "dork" (Google site: search) or "direct" (search the board's own site).
+  /** "dork" (Google site: search), "direct" (search the board's own site),
+   * "api" (declarative custom JSON/RSS recipe), or "feed" (built-in API).
    * Only meaningful — and only operator-settable — for a custom board;
    * `modeLocked` says whether this board's mode can be changed at all. */
-  mode: "dork" | "direct" | "feed";
+  mode: "dork" | "direct" | "feed" | "api";
   readonly modeLocked: boolean;
   readonly domain: string;
   readonly effectiveSigninUrl: string;
@@ -842,6 +927,8 @@ export interface JobBoard {
    * searchUrl this is editable even for default/catalog boards, since it
    * only affects link recognition, not the search itself. */
   postingUrlPattern: string;
+  /** Optional declarative JSON or RSS/Atom feed recipe for custom "api" boards. */
+  apiSpec?: BoardApiSpec | null;
 }
 
 /** Whether an API-backed board has a key saved. The key is never returned. */

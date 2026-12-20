@@ -5,7 +5,8 @@ import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 
-import type { JobBoard } from "../api/types";
+import type { BoardApiSpec, JobBoard } from "../api/types";
+import { ApiDiscoveryPanel } from "./ApiDiscoveryPanel";
 import { BOARD_LABELS } from "./boardLabels";
 
 // Known board keys offered by the "add a board" control. This carries no
@@ -27,6 +28,7 @@ export function AddBoardControl({ onAdd, existing }: { onAdd: (board: JobBoard) 
   const [customSigninUrl, setCustomSigninUrl] = useState("");
   const [customSearchUrl, setCustomSearchUrl] = useState("");
   const [customPostingUrlPattern, setCustomPostingUrlPattern] = useState("");
+  const [customApiSpec, setCustomApiSpec] = useState<BoardApiSpec | null>(null);
   const [patternError, setPatternError] = useState("");
 
   function handleAdd() {
@@ -38,11 +40,11 @@ export function AddBoardControl({ onAdd, existing }: { onAdd: (board: JobBoard) 
         return;
       }
       setPatternError("");
-      onAdd({
+      const board: JobBoard = {
         source: customDomain.trim(),
         signinUrl: customSigninUrl.trim(),
         enabled: true,
-        mode: "direct",
+        mode: customApiSpec ? "api" : "direct",
         modeLocked: false,
         domain: customDomain.trim(),
         effectiveSigninUrl: customSigninUrl.trim(),
@@ -51,11 +53,16 @@ export function AddBoardControl({ onAdd, existing }: { onAdd: (board: JobBoard) 
         keyRequired: false,
         searchUrl: customSearchUrl.trim(),
         postingUrlPattern: pattern,
-      });
+      };
+      if (customApiSpec) {
+        board.apiSpec = customApiSpec;
+      }
+      onAdd(board);
       setCustomDomain("");
       setCustomSigninUrl("");
       setCustomSearchUrl("");
       setCustomPostingUrlPattern("");
+      setCustomApiSpec(null);
     } else if (choice) {
       // The response-only fields are placeholders here: the PUT strips them
       // and the GET that follows carries the server's resolved values, which
@@ -103,47 +110,62 @@ export function AddBoardControl({ onAdd, existing }: { onAdd: (board: JobBoard) 
         </Button>
       </Stack>
       {choice === "__custom__" && (
-        <Stack direction="row" spacing={1}>
-          <TextField
-            size="small"
-            label="Domain"
-            value={customDomain}
-            onChange={(e) => setCustomDomain(e.target.value)}
-          />
-          <TextField
-            size="small"
-            label="Sign-in URL (optional)"
-            value={customSigninUrl}
-            onChange={(e) => setCustomSigninUrl(e.target.value)}
-          />
-          <TextField
-            size="small"
-            label="Search URL template (optional)"
-            value={customSearchUrl}
-            onChange={(e) => setCustomSearchUrl(e.target.value)}
-            helperText={
-              customSearchUrl.trim() && !customSearchUrl.includes("{location}")
-                ? "No {location} in this URL — your profiles' locations won't be applied on this board."
-                : "e.g. https://www.adzuna.de/search?q={keywords}&w={location} — {keywords} required, {location} optional"
+        <Stack spacing={1.5}>
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", rowGap: 1 }}>
+            <TextField
+              size="small"
+              label="Domain"
+              value={customDomain}
+              onChange={(e) => {
+                setCustomDomain(e.target.value);
+                if (customApiSpec) setCustomApiSpec(null);
+              }}
+            />
+            <TextField
+              size="small"
+              label="Sign-in URL (optional)"
+              value={customSigninUrl}
+              onChange={(e) => setCustomSigninUrl(e.target.value)}
+            />
+            <TextField
+              size="small"
+              label="Search URL template (optional)"
+              value={customSearchUrl}
+              onChange={(e) => setCustomSearchUrl(e.target.value)}
+              helperText={
+                customSearchUrl.trim() && !customSearchUrl.includes("{location}")
+                  ? "No {location} in this URL — your profiles' locations won't be applied on this board."
+                  : "e.g. https://www.adzuna.de/search?q={keywords}&w={location} — {keywords} required, {location} optional"
+              }
+              slotProps={{
+                formHelperText: {
+                  sx:
+                    customSearchUrl.trim() && !customSearchUrl.includes("{location}")
+                      ? { color: "warning.main" }
+                      : undefined,
+                },
+              }}
+              sx={{ minWidth: 320 }}
+            />
+            <TextField
+              size="small"
+              label="Posting link pattern (optional)"
+              value={customPostingUrlPattern}
+              onChange={(e) => setCustomPostingUrlPattern(e.target.value)}
+              error={!!patternError}
+              helperText={patternError || "e.g. https://www.example.com/jobs/*"}
+              sx={{ minWidth: 320 }}
+            />
+          </Stack>
+          <ApiDiscoveryPanel
+            targetUrl={customDomain}
+            searchUrl={customSearchUrl}
+            apiSpec={customApiSpec}
+            onApplySpec={(spec) => setCustomApiSpec(spec)}
+            onClearSpec={() => setCustomApiSpec(null)}
+            onToggleFallback={(fallbackToDirect) =>
+              setCustomApiSpec((prev) => (prev ? { ...prev, fallbackToDirect } : prev))
             }
-            slotProps={{
-              formHelperText: {
-                sx:
-                  customSearchUrl.trim() && !customSearchUrl.includes("{location}")
-                    ? { color: "warning.main" }
-                    : undefined,
-              },
-            }}
-            sx={{ minWidth: 320 }}
-          />
-          <TextField
-            size="small"
-            label="Posting link pattern (optional)"
-            value={customPostingUrlPattern}
-            onChange={(e) => setCustomPostingUrlPattern(e.target.value)}
-            error={!!patternError}
-            helperText={patternError || "e.g. https://www.example.com/jobs/*"}
-            sx={{ minWidth: 320 }}
           />
         </Stack>
       )}

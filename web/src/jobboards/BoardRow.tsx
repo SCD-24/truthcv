@@ -119,6 +119,7 @@ function BoardModeControl({ board, onModeChange }: { board: JobBoard; onModeChan
       </Typography>
     );
   }
+  const hasApiSpec = Boolean(board.apiSpec) || board.mode === "api";
   return (
     <Select
       size="small"
@@ -129,6 +130,11 @@ function BoardModeControl({ board, onModeChange }: { board: JobBoard; onModeChan
     >
       <MenuItem value="dork">Google dork</MenuItem>
       <MenuItem value="direct">Search the site directly</MenuItem>
+      {hasApiSpec && (
+        <MenuItem value="api">
+          Custom API ({board.apiSpec?.format === "rss" ? "RSS" : "JSON"})
+        </MenuItem>
+      )}
     </Select>
   );
 }
@@ -175,6 +181,13 @@ export function BoardRow({
               }
             >
               <Chip label="API" size="small" variant="outlined" />
+            </Tooltip>
+          )}
+          {!board.isApi && board.mode === "api" && board.apiSpec && (
+            <Tooltip
+              title={`Custom ${board.apiSpec.format === "rss" ? "RSS/Atom" : "JSON"} API: ${board.apiSpec.url}${board.apiSpec.fallbackToDirect ? " (falls back to direct)" : ""}`}
+            >
+              <Chip label="Custom API" size="small" color="primary" variant="outlined" />
             </Tooltip>
           )}
         </Stack>

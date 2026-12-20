@@ -53,6 +53,10 @@ import type {
   RunStopResult,
   SigninQueue,
   JobBoardKeyStatus,
+  BoardApiDiscoverRequest,
+  BoardApiDiscoverResult,
+  BoardApiTestRequest,
+  BoardApiTestResult,
   BrowserSession,
   CompanyFinding,
   CompanyGroupPage,
@@ -921,6 +925,24 @@ export function saveJobBoardKey(source: string, apiKey: string): Promise<JobBoar
 /** Verify the saved key with one live request against the board's API. */
 export function testJobBoardKey(source: string): Promise<TestResult> {
   return request(`/api/job-boards/${encodeURIComponent(source)}/key/test`, { method: "POST" });
+}
+
+/** Probe a custom job board URL for a public JSON or RSS/Atom feed and verify it live. */
+export function discoverBoardApi(body: BoardApiDiscoverRequest): Promise<BoardApiDiscoverResult> {
+  return request("/api/job-boards/discover-api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Validate and run one live test request against a declarative custom board API spec. */
+export function testBoardApi(body: BoardApiTestRequest): Promise<BoardApiTestResult> {
+  return request("/api/job-boards/test-api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 export function getSigninQueue(): Promise<SigninQueue> {
