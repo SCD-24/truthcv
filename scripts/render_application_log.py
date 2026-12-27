@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
 """Render APPLICATION_LOG.md from the live application ledger.
 
-Replaces the retired Jobs repo's `bin/render-log`. Reads every application via
-the tracker's own store and writes the Markdown log to the data volume, under
-`log/` rather than the volume root.
-
-That subdirectory keeps the log off `GET /api/download/{name}`, which serves
-the volume root by bare filename with no authentication and rejects any name
-containing a path separator. Treat it as tidiness, NOT as a security control:
-the same personal data is already served from the volume root under guessable
-names (`applications.json`, `answers.yaml`, `canonical_cv.pdf`), and the SPA
-catch-all route resolves `..` without a containment check. Both are
-pre-existing and are recorded in docs/jobs-retirement-audit.md.
-
-Refuses to write, leaving the previous log untouched, if the rendered text
-does not account for every application exactly once, or if the ledger did not
-load whole.
+Reads every application via the tracker's own store and writes the Markdown log
+to the data volume under ``log/``. Refuses to write, leaving the previous log
+untouched, if the rendered text does not account for every application exactly
+once, or if the ledger did not load whole.
 
 Usage:
     python scripts/render_application_log.py [--output PATH] [--dry-run]
