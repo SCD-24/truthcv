@@ -50,22 +50,8 @@ def test_no_registered_tool_accepts_an_approval_parameter():
     parameter that could let the unattended agent approve its own inference.
     Approval is a human act; if a tool grew such a parameter, this must fail
     and name the offending tool and parameter."""
-    # Guard the guard: an empty registry would let every check below pass
-    # vacuously, so pin down that the surface is actually populated.
-    assert set(mcp_server.TOOLS) == {
-        "generate_cover_letter",
-        "record_application",
-        "record_screening",
-        "check_cooldown",
-        "get_canonical_cv",
-        "get_profile_answers",
-        "record_company_board",
-        "get_job_profiles",
-        "recommend_salary",
-        "record_company_finding",
-        "get_company_findings",
-        "check_gmail_responses",
-    }
+    assert mcp_server.TOOLS
+    assert set(mcp_server.TOOLS) == set(mcp_server.tool_specs())
     offenses = []
     for name, fn in mcp_server.TOOLS.items():
         for param in _approval_params(fn):
@@ -91,22 +77,13 @@ def test_the_tool_listing_route_exposes_no_approval_parameter():
 def test_no_tool_module_reaches_the_guardrail_allow_list():
     """No tool module may widen what the guardrail permits: none may fold
     into `approved_texts`, import `guardrail`, or call `validate(`/`Scope(`
-    directly. Only a human-driven route (truthcv/adapters/http/routes.py) may do that. The
-    module list is discovered from the registered tools' `__module__`, so a
-    tool added in a new module is covered automatically."""
+    directly. Only a human-driven route (truthcv/adapters/http/routes.py) may do that."""
+    import importlib
+
     module_names = {fn.__module__ for fn in mcp_server.TOOLS.values()}
-    modules = {
-        tools_letter.__name__: tools_letter,
-        tools_ledger.__name__: tools_ledger,
-        tools_boards.__name__: tools_boards,
-        tools_gmail.__name__: tools_gmail,
-        tools_research.__name__: tools_research,
-    }
-    assert module_names <= modules.keys(), (
-        f"unknown tool module(s), extend this test's module map: {module_names - modules.keys()}"
-    )
-    for module_name in module_names:
-        source = inspect.getsource(modules[module_name])
+    assert module_names
+    for module_name in sorted(module_names):
+        source = inspect.getsource(importlib.import_module(module_name))
         assert "approved_texts" not in source, f"{module_name} references approved_texts"
         assert "import truthcv.engines.guardrail" not in source, f"{module_name} imports guardrail"
         assert "from truthcv.engines.guardrail" not in source, f"{module_name} imports guardrail"

@@ -64,31 +64,47 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Fetch JSON object with timeout and consistent redacted fallback messages. */
+async function fetchJsonObject<T extends Record<string, unknown>>(
+  label: string,
+  url: string,
+  init: RequestInit,
+  token: string,
+  fetchFn: FetchFn,
+): Promise<{ ok: true; body: T } | { ok: false; result: DiscoveredContextWindow }> {
+  let response: Response;
+  try {
+    response = await fetchFn(url, { ...init, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) });
+  } catch (err) {
+    return { ok: false, result: fallback(`${label} request failed (${errorMessage(err, token)})`) };
+  }
+  if (!response.ok) return { ok: false, result: fallback(`${label} responded with status ${response.status}`) };
+  try {
+    const parsed: unknown = await response.json();
+    if (!isPlainObject(parsed)) return { ok: false, result: fallback('malformed response') };
+    return { ok: true, body: parsed as T };
+  } catch (err) {
+    return { ok: false, result: fallback(`${label} response was not valid JSON (${errorMessage(err, token)})`) };
+  }
+}
+
 /** Discover the context window for OpenRouter via its `/models` listing. */
 async function discoverOpenRouter(
   opts: DiscoverContextWindowOptions,
   fetchFn: FetchFn,
 ): Promise<DiscoveredContextWindow> {
   const base = opts.baseUrl || 'https://openrouter.ai/api/v1';
-  let response: Response;
-  try {
-    response = await fetchFn(`${base}/models`, {
-      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fallback(`openrouter request failed (${errorMessage(err, opts.token)})`);
-  }
-  if (!response.ok) return fallback(`openrouter responded with status ${response.status}`);
-  let body: { data?: Array<{ id?: string; context_length?: unknown; top_provider?: { context_length?: unknown } }> };
-  try {
-    const parsed: unknown = await response.json();
-    if (!isPlainObject(parsed)) return fallback('malformed response');
-    body = parsed as typeof body;
-  } catch (err) {
-    return fallback(`openrouter response was not valid JSON (${errorMessage(err, opts.token)})`);
-  }
-  const entry = body.data?.find((m) => m.id === opts.model);
+  const fetched = await fetchJsonObject<{
+    data?: Array<{ id?: string; context_length?: unknown; top_provider?: { context_length?: unknown } }>;
+  }>(
+    'openrouter',
+    `${base}/models`,
+    { headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {} },
+    opts.token,
+    fetchFn,
+  );
+  if (!fetched.ok) return fetched.result;
+  const entry = fetched.body.data?.find((m) => m.id === opts.model);
   if (!entry) return fallback(`model '${opts.model}' not found in openrouter model list`);
   const window = entry.context_length ?? entry.top_provider?.context_length;
   if (!isValidWindow(window)) return fallback(`openrouter reported no usable context_length for '${opts.model}'`);
@@ -106,30 +122,18 @@ async function discoverAnthropic(
   opts: DiscoverContextWindowOptions,
   fetchFn: FetchFn,
 ): Promise<DiscoveredContextWindow> {
-  // Same base-URL contract as the Messages adapter, which appends `/v1/messages`
-  // to a root URL — so the root here must get `/v1` appended too.
   const base = (opts.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
-  let response: Response;
-  try {
-    response = await fetchFn(`${base}/v1/models/${encodeURIComponent(opts.model)}`, {
-      headers: { ...anthropicAuthHeaders(opts), 'anthropic-version': '2023-06-01' },
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fallback(`anthropic request failed (${errorMessage(err, opts.token)})`);
-  }
-  if (!response.ok) return fallback(`anthropic responded with status ${response.status}`);
-  let body: { max_input_tokens?: unknown };
-  try {
-    const parsed: unknown = await response.json();
-    if (!isPlainObject(parsed)) return fallback('malformed response');
-    body = parsed as typeof body;
-  } catch (err) {
-    return fallback(`anthropic response was not valid JSON (${errorMessage(err, opts.token)})`);
-  }
-  if (!isValidWindow(body.max_input_tokens))
+  const fetched = await fetchJsonObject<{ max_input_tokens?: unknown }>(
+    'anthropic',
+    `${base}/v1/models/${encodeURIComponent(opts.model)}`,
+    { headers: { ...anthropicAuthHeaders(opts), 'anthropic-version': '2023-06-01' } },
+    opts.token,
+    fetchFn,
+  );
+  if (!fetched.ok) return fetched.result;
+  if (!isValidWindow(fetched.body.max_input_tokens))
     return fallback(`anthropic reported no usable max_input_tokens for '${opts.model}'`);
-  return { window: body.max_input_tokens, source: 'anthropic' };
+  return { window: fetched.body.max_input_tokens, source: 'anthropic' };
 }
 
 /** Strip a trailing `/v1` (with or without slash) from a base URL, for Ollama. */
@@ -151,27 +155,19 @@ async function discoverOllama(
 ): Promise<DiscoveredContextWindow> {
   const base = stripTrailingV1(opts.baseUrl || '');
   if (!base) return fallback('ollama has no baseUrl configured');
-  let response: Response;
-  try {
-    response = await fetchFn(`${base}/api/show`, {
+  const fetched = await fetchJsonObject<{ model_info?: Record<string, unknown> }>(
+    'ollama',
+    `${base}/api/show`,
+    {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: opts.model }),
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fallback(`ollama request failed (${errorMessage(err, opts.token)})`);
-  }
-  if (!response.ok) return fallback(`ollama responded with status ${response.status}`);
-  let body: { model_info?: Record<string, unknown> };
-  try {
-    const parsed: unknown = await response.json();
-    if (!isPlainObject(parsed)) return fallback('malformed response');
-    body = parsed as typeof body;
-  } catch (err) {
-    return fallback(`ollama response was not valid JSON (${errorMessage(err, opts.token)})`);
-  }
-  const window = ollamaContextLength(body.model_info);
+    },
+    opts.token,
+    fetchFn,
+  );
+  if (!fetched.ok) return fetched.result;
+  const window = ollamaContextLength(fetched.body.model_info);
   if (!isValidWindow(window)) return fallback(`ollama reported no usable context_length for '${opts.model}'`);
   return { window, source: 'ollama' };
 }
@@ -197,27 +193,15 @@ async function discoverOpenAiModels(
   base: string,
   fetchFn: FetchFn,
 ): Promise<DiscoveredContextWindow> {
-  let response: Response;
-  try {
-    response = await fetchFn(`${base}/models/${encodeURIComponent(opts.model)}`, {
-      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fallback(`openai request failed (${errorMessage(err, opts.token)})`);
-  }
-  if (!response.ok) return fallback(`openai responded with status ${response.status}`);
-  let body: { context_window?: unknown; context_length?: unknown };
-  try {
-    const parsed: unknown = await response.json();
-    if (!isPlainObject(parsed)) return fallback('malformed response');
-    body = parsed as typeof body;
-  } catch (err) {
-    return fallback(`openai response was not valid JSON (${errorMessage(err, opts.token)})`);
-  }
-  // OpenAI's /v1/models endpoint generally does not report a context length at
-  // all, so a missing field here is the common case, not an error.
-  const window = body.context_window ?? body.context_length;
+  const fetched = await fetchJsonObject<{ context_window?: unknown; context_length?: unknown }>(
+    'openai',
+    `${base}/models/${encodeURIComponent(opts.model)}`,
+    { headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {} },
+    opts.token,
+    fetchFn,
+  );
+  if (!fetched.ok) return fetched.result;
+  const window = fetched.body.context_window ?? fetched.body.context_length;
   if (!isValidWindow(window)) return fallback(`openai models endpoint reports no context window for '${opts.model}'`);
   return { window, source: 'openai' };
 }
@@ -231,11 +215,7 @@ function codexAuthHeaders(token: string): Record<string, string> {
 }
 
 /**
- * Picks the Codex discovery route and base URL. The ChatGPT catalog is only
- * used for the `openai-responses` wire, non-api_key auth, and a base that
- * isn't already OpenAI's own API host; every other case (including the
- * `openai-chat-completions` wire, whose adapter default base is
- * `api.openai.com/v1`) talks to OpenAI's `/v1/models/{model}` endpoint.
+ * Picks the Codex discovery route and base URL.
  */
 function codexRoute(opts: DiscoverContextWindowOptions): { useChatGpt: boolean; base: string } {
   if (opts.wire === 'openai-responses' && opts.authType !== 'api_key') {
@@ -246,11 +226,7 @@ function codexRoute(opts: DiscoverContextWindowOptions): { useChatGpt: boolean; 
 }
 
 /**
- * Discovers Codex's context window. For the `openai-responses` wire with a
- * non-api_key auth type and a base that is not OpenAI's own API host, this
- * queries the ChatGPT backend's Codex model catalog; otherwise (including the
- * `openai-chat-completions` wire, or an api_key auth type, or an explicit
- * `api.openai.com` base) it falls back to OpenAI's `/v1/models/{model}`.
+ * Discovers Codex's context window.
  */
 async function discoverCodex(
   opts: DiscoverContextWindowOptions,
@@ -258,25 +234,15 @@ async function discoverCodex(
 ): Promise<DiscoveredContextWindow> {
   const { useChatGpt, base } = codexRoute(opts);
   if (!useChatGpt) return discoverOpenAiModels(opts, base, fetchFn);
-  let response: Response;
-  try {
-    response = await fetchFn(`${base}/models?client_version=${CODEX_MODELS_CLIENT_VERSION}`, {
-      headers: codexAuthHeaders(opts.token),
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fallback(`codex request failed (${errorMessage(err, opts.token)})`);
-  }
-  if (!response.ok) return fallback(`codex responded with status ${response.status}`);
-  let body: { models?: Array<{ slug?: string; context_window?: unknown }> };
-  try {
-    const parsed: unknown = await response.json();
-    if (!isPlainObject(parsed)) return fallback('malformed response');
-    body = parsed as typeof body;
-  } catch (err) {
-    return fallback(`codex response was not valid JSON (${errorMessage(err, opts.token)})`);
-  }
-  const entry = body.models?.find((m) => m.slug === opts.model);
+  const fetched = await fetchJsonObject<{ models?: Array<{ slug?: string; context_window?: unknown }> }>(
+    'codex',
+    `${base}/models?client_version=${CODEX_MODELS_CLIENT_VERSION}`,
+    { headers: codexAuthHeaders(opts.token) },
+    opts.token,
+    fetchFn,
+  );
+  if (!fetched.ok) return fetched.result;
+  const entry = fetched.body.models?.find((m) => m.slug === opts.model);
   if (!entry) return fallback(`model '${opts.model}' not found in codex model list`);
   if (!isValidWindow(entry.context_window))
     return fallback(`codex reported no usable context_window for '${opts.model}'`);
