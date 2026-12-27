@@ -42,32 +42,19 @@ def _umask() -> int:
     return current
 
 
-def atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
-    """Replace ``path`` with ``text`` via a temp file unique to this write.
-
-    The temp file is created in the destination's own directory so the final
-    ``os.replace`` stays on one filesystem and is therefore atomic. It is
-    removed on any failure, so a raising write leaves no debris and never
-    leaves ``path`` partially written.
-
-    ``mode``, when given, is applied unconditionally (e.g. 0o600 for secrets),
-    overriding the usual "preserve existing file's mode, else umask default"
-    behaviour below.
-    """
+def _atomic_write(path: Path, data: str | bytes, mode: int | None = None) -> None:
+    """Replace ``path`` with ``data`` via a unique temp file in the same directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
     )
+    is_bytes = isinstance(data, bytes)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        open_kwargs: dict = {"encoding": "utf-8"} if not is_bytes else {}
+        with os.fdopen(fd, "wb" if is_bytes else "w", **open_kwargs) as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        # `os.replace` keeps the TEMP file's mode, and `mkstemp` deliberately
-        # creates at 0600. Without this the first write silently made the data
-        # file owner-only: these live on a bind mount shared with the host, and
-        # a 0600 root-owned file is unreadable to the user's own tooling.
-        # An existing file's mode is preserved; a new one gets 0644 less umask.
         if mode is not None:
             os.chmod(tmp_name, mode)
         else:
@@ -77,13 +64,21 @@ def atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
                 os.chmod(tmp_name, 0o644 & ~_umask())
         os.replace(tmp_name, path)
     except BaseException:
-        # Best-effort cleanup: the replace never happened, so `path` still holds
-        # the previous complete contents and only the scratch file is orphaned.
         try:
             os.unlink(tmp_name)
         except FileNotFoundError:
             pass
         raise
+
+
+def atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
+    """Replace ``path`` with UTF-8 ``text`` atomically via a unique temp file."""
+    _atomic_write(path, text, mode=mode)
+
+
+def atomic_write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
+    """Replace ``path`` with raw ``data`` atomically via a unique temp file."""
+    _atomic_write(path, data, mode=mode)
 
 
 @contextmanager

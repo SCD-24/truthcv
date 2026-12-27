@@ -21,19 +21,19 @@ JSON_TYPES: dict[Any, str] = {
 
 
 def json_type(annotation: Any) -> str:
-    """Best-effort JSON Schema type for a parameter annotation.
-
-    Annotations here are evaluated lazily (``from __future__ import
-    annotations``), so they arrive as strings. Unions and anything unrecognised
-    fall back to "string", which keeps the tool callable rather than
-    advertising a type the caller cannot satisfy.
-    """
+    """Best-effort JSON Schema type for a parameter annotation."""
     if not isinstance(annotation, str):
         return JSON_TYPES.get(annotation, "string")
-    text = annotation.split("|")[0].strip().lower()
-    for py_type, json_type in JSON_TYPES.items():
-        if text.startswith(py_type.__name__):
-            return json_type
+    text = annotation.strip()
+    if text.startswith("Optional[") and text.endswith("]"):
+        text = text[len("Optional["):-1].strip()
+    parts = [p.strip().lower() for p in text.split("|") if p.strip().lower() not in ("", "none")]
+    if not parts:
+        return "string"
+    primary = parts[0]
+    for py_type, schema_type in JSON_TYPES.items():
+        if primary.startswith(py_type.__name__):
+            return schema_type
     return "string"
 
 

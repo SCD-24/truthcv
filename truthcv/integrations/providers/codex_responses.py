@@ -81,18 +81,14 @@ def _parse_event(line: str) -> dict[str, Any] | None:
 
 def _stream_events(response: Any) -> Any:
     """Yield parsed SSE event dicts from an httpx streaming response."""
-    buffer = ""
     for chunk in response.iter_lines():
-        buffer += chunk + "\n"
-        # Some servers send many events per chunk; split on newlines.
-        for line in buffer.split("\n"):
+        for line in chunk.splitlines():
             line = line.strip()
             if not line or line.startswith(":"):
                 continue
             event = _parse_event(line)
             if event is not None:
                 yield event
-        buffer = ""
 
 
 def _extract_output_text(response: dict[str, Any]) -> str:
@@ -193,6 +189,7 @@ def complete_via_responses(
             timeout=httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0),
         ) as response:
             if response.status_code // 100 != 2:
+                err_json: Any = None
                 try:
                     err_body = response.read()
                     err_json = _json.loads(err_body)

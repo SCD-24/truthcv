@@ -28,7 +28,7 @@ from truthcv.domain.agentconfig.workmode import (
     parse_rules,
 )
 from truthcv.infra.identity.company import company_identity_key
-from truthcv.infra.storage import data_dir
+from truthcv.infra.storage import atomic_write_text, data_dir
 
 
 # Google dork recency letters, rendered as an after:<date> query operator;
@@ -647,13 +647,7 @@ def load() -> AgentConfig:
 
 def save(cfg: AgentConfig) -> AgentConfig:
     """Atomically write the agent config to agent_config.json. Returns it."""
-    p = config_path()
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(cfg._storage_dict(), indent=2),
-        encoding="utf-8",
-    )
-    tmp.replace(p)
+    atomic_write_text(config_path(), json.dumps(cfg._storage_dict(), indent=2))
     return cfg
 
 

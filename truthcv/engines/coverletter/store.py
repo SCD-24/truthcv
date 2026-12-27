@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from truthcv.infra.storage import data_dir
+from truthcv.infra.storage import atomic_write_text, data_dir
 
 SOURCES = ("generated", "operator")
 
@@ -160,19 +160,11 @@ def load(screening_id: str) -> CoverLetterDraft | None:
 
 def save(screening_id: str, draft: CoverLetterDraft) -> CoverLetterDraft:
     """Persist a draft atomically, stamping updated_at."""
-    p = draft_path(screening_id)
-    p.parent.mkdir(parents=True, exist_ok=True)
     draft.updated_at = datetime.now(timezone.utc).isoformat()
-    tmp = p.with_suffix(".json.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(draft.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        tmp.replace(p)
-    except Exception:
-        if tmp.exists():
-            tmp.unlink()
-        raise
+    atomic_write_text(
+        draft_path(screening_id),
+        json.dumps(draft.to_dict(), indent=2, ensure_ascii=False),
+    )
     return draft
 
 

@@ -133,6 +133,7 @@ def _answer_values(answers: Answers | None) -> list[str]:
         answers.github,
         answers.website,
         answers.requires_sponsorship,
+        answers.work_authorisation_note,
         answers.authorized_non_german_country,
         answers.languages,
         answers.highest_relevant_degree,
