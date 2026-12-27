@@ -18,7 +18,6 @@ import { JevSection } from "./JevSection";
 import { GmailSection } from "./GmailSection";
 import { useWizard } from "../wizard/store";
 import { ROUTES } from "../routes";
-import "../styles/settings.css";
 
 /** A titled group of settings fields, separated from its siblings by a
  * Divider in the caller. Establishes the one section pattern the modal's

@@ -5,7 +5,6 @@ import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 import "./styles/shell.css";
-import "./styles/settings.css";
 import { useWizard } from "./wizard/store";
 import { SideNav } from "./nav/SideNav";
 import { SettingsModal } from "./settings/SettingsModal";

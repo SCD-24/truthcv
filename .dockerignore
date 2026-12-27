@@ -30,7 +30,6 @@ data/
 # Repository and tooling state the image has no use for.
 .git
 .gitignore
-.aether/
 .agents/
 .claude/
 .forestree/
