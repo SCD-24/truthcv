@@ -227,3 +227,77 @@ def test_http_routes_discover_and_test_api(monkeypatch):
         assert t["ok"] is True
         assert t["totalFound"] == 1
         assert t["samplePostings"][0]["title"] == "AI Engineer"
+
+
+def test_tier2_rejects_cmp_consent_and_footer_nav_false_positives():
+    """CMP vendor lists and footer nav JSON must never be accepted as job feeds."""
+    html = "<html><body><div id='spa'></div></body></html>"
+    cmp_payload = {
+        "vendors": [
+            {
+                "id": 1,
+                "name": "Example AdTech",
+                "policyUrl": "https://adtech.example/privacy",
+                "purposes": [1, 2],
+                "legIntPurposes": [7],
+                "url": "https://adtech.example/privacy",
+            }
+        ]
+    }
+    footer_payload = {
+        "links": [
+            {"title": "Impressum", "url": "https://board.example/impressum"},
+            {"title": "Datenschutz", "url": "https://board.example/datenschutz"},
+        ]
+    }
+    real_jobs_payload = {
+        "jobs": [
+            {
+                "title": "Senior Backend Engineer",
+                "company": "Acme GmbH",
+                "location": "Berlin",
+                "url": "https://board.example/jobs/backend-1",
+            }
+        ]
+    }
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://board.example/").mock(return_value=httpx.Response(200, text=html))
+        mock.get(url__regex=r"^https://board\.example/(api/|jobs\.json|rss|jobs\.rss|feed).*").mock(
+            return_value=httpx.Response(404, text="")
+        )
+        mock.get("https://v1.api.service.cmp.usercentrics.eu/latest/1/cmp/en/TCF/list").mock(
+            return_value=httpx.Response(200, json=cmp_payload)
+        )
+        mock.get("https://cdn.cookie-script.com/iabtcf/2.3/vendor-list.json").mock(
+            return_value=httpx.Response(200, json=cmp_payload)
+        )
+        mock.get("https://board.example/headerfooter/assets/footer.de.json").mock(
+            return_value=httpx.Response(200, json=footer_payload)
+        )
+        # Even a non-noise URL serving a footer-shaped link list (no job fields) is rejected
+        mock.get("https://board.example/cms/links.json").mock(
+            return_value=httpx.Response(200, json=footer_payload)
+        )
+        mock.get("https://api.board.example/v2/vacancies").mock(
+            return_value=httpx.Response(200, json=real_jobs_payload)
+        )
+
+        out = board_discovery.discover_board_api(
+            "https://board.example/",
+            resolve_host=PUBLIC_RESOLVER,
+            provider_factory=None,
+            interlock_check=lambda: None,
+            browser_capture=lambda _u: [
+                "https://v1.api.service.cmp.usercentrics.eu/latest/1/cmp/en/TCF/list",
+                "https://cdn.cookie-script.com/iabtcf/2.3/vendor-list.json",
+                "https://board.example/headerfooter/assets/footer.de.json",
+                "https://board.example/cms/links.json",
+                "https://api.board.example/v2/vacancies",
+            ],
+        )
+
+    assert out["status"] == "discovered"
+    assert out["discovery_tier"] == "browser_xhr"
+    assert out["spec"]["url"] == "https://api.board.example/v2/vacancies"
+    assert out["sample_postings"][0]["title"] == "Senior Backend Engineer"
