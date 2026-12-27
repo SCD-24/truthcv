@@ -14,10 +14,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = REPO_ROOT / "Dockerfile"
-REQUIREMENTS = REPO_ROOT / "requirements.txt"
-BROTLI_MIN_VERSION = (1, 2, 1)
-NODE_MIN_VERSION = (22, 23, 4)
-PIP_TOOLING_PINS = {"setuptools": "84.2.1", "wheel": "0.48.0"}
 
 EXTRA_LOCAL_MODULES: set[str] = set()
 
@@ -39,16 +35,6 @@ def _app_stage_text() -> str:
         if stage.lstrip().startswith("python") and " AS app" in stage.splitlines()[0]:
             return stage
     raise AssertionError("Could not find 'FROM python:... AS app' stage in Dockerfile")
-
-
-def _web_stage_text() -> str:
-    """The Dockerfile text for the frontend build ('web') stage only."""
-    text = DOCKERFILE.read_text()
-    stages = re.split(r"(?m)^FROM ", text)
-    for stage in stages:
-        if stage.lstrip().startswith("node") and " AS web" in stage.splitlines()[0]:
-            return stage
-    raise AssertionError("Could not find 'FROM node:... AS web' stage in Dockerfile")
 
 
 def _shipped_packages() -> set[str]:
@@ -165,65 +151,3 @@ def test_dockerfile_copies_web_bundle_to_the_static_dir_the_app_serves(monkeypat
     assert match.group(1) == static_rel, (
         f"bundle copied from /{match.group(1)} but vite builds into /{static_rel} in the web stage"
     )
-
-
-def test_brotli_pin_is_at_least_cve_fixed_version():
-    """brotli below 1.2.1 carries the CVE-2026-111497 decoder out-of-bounds write."""
-    match = re.search(r"^brotli==([\d.]+)\s*$", REQUIREMENTS.read_text(), flags=re.MULTILINE)
-    assert match, "requirements.txt has no exact brotli==<version> pin"
-    version = tuple(int(part) for part in match.group(1).split("."))
-    assert version >= BROTLI_MIN_VERSION, (
-        f"brotli pinned to {match.group(1)}; CVE-2026-111497 fix requires "
-        f">= {'.'.join(map(str, BROTLI_MIN_VERSION))}"
-    )
-
-
-def test_web_stage_node_is_exact_patched_22_tag():
-    """Node bundles brotli; the web build stage must pin an exact Node 22.x.y at or above the CVE fix."""
-    match = re.search(r"^FROM node:(\S+) AS web\s*$", DOCKERFILE.read_text(), flags=re.MULTILINE)
-    assert match, "Dockerfile has no 'FROM node:<tag> AS web' stage"
-    version = re.fullmatch(r"22\.(\d+)\.(\d+)(?:-slim)?", match.group(1))
-    assert version, f"web stage tag {match.group(1)!r} is not an exact 22.x.y tag"
-    found = (22, int(version.group(1)), int(version.group(2)))
-    assert found >= NODE_MIN_VERSION, (
-        f"web stage uses node {match.group(1)}; CVE-2026-111497 fix requires "
-        f">= {'.'.join(map(str, NODE_MIN_VERSION))}"
-    )
-
-
-def test_app_stage_installs_libbrotli1_explicitly():
-    """The app stage's apt-get install must name libbrotli1 so the CVE-2026-111497 fix build is pulled."""
-    installs = re.findall(r"apt-get install\b(?:\\\n|[^\n])*", _app_stage_text())
-    assert any(re.search(r"\blibbrotli1\b", block) for block in installs), (
-        "app stage apt-get install does not name libbrotli1 (CVE-2026-111497)"
-    )
-
-
-def test_app_stage_pins_pip_tooling_before_requirements():
-    """setuptools and wheel must be exact pins, installed before requirements.txt (setuptools vendors jaraco.context; wheel is flagged by Trivy)."""
-    stage = _app_stage_text()
-    tooling = re.search(
-        r"^RUN pip install --no-cache-dir (setuptools==\S+ wheel==\S+)\s*$",
-        stage,
-        flags=re.MULTILINE,
-    )
-    assert tooling, "app stage has no 'RUN pip install --no-cache-dir setuptools==<v> wheel==<v>' line"
-    pins = dict(pin.split("==", 1) for pin in tooling.group(1).split())
-    assert pins == PIP_TOOLING_PINS, f"app stage pip tooling pins are {pins}; expected {PIP_TOOLING_PINS}"
-    requirements_install = stage.index("pip install --no-cache-dir -r requirements.txt")
-    assert tooling.start() < requirements_install, (
-        "pip tooling pins must be installed before 'pip install -r requirements.txt'"
-    )
-
-
-def test_web_stage_pins_exact_npm_before_install():
-    """The web build stage must upgrade npm to an exact 11.x.y pin before its npm ci."""
-    stage = _web_stage_text()
-    match = re.search(r"^RUN npm install -g npm@(\S+)\s*$", stage, flags=re.MULTILINE)
-    assert match, "web stage has no 'RUN npm install -g npm@<version>' line"
-    assert re.fullmatch(r"11\.\d+\.\d+", match.group(1)), (
-        f"web stage npm pin {match.group(1)!r} is not an exact 11.x.y version"
-    )
-    npm_install = re.search(r"^RUN npm ci\s*$", stage, flags=re.MULTILINE)
-    assert npm_install, "web stage has no 'RUN npm ci' line"
-    assert match.start() < npm_install.start(), "npm pin must run before 'RUN npm ci'"

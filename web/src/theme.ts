@@ -141,10 +141,7 @@ export const theme = createTheme({
     },
     MuiPaper: {
       styleOverrides: { root: { backgroundImage: 'none' } },
-      // The palette above is light-mode-only (see the note there), so an
-      // outlined Paper keeps light-mode surface/text/border and can't be read
-      // on the dark ground. Restate the surfaces as tokens so background, text,
-      // and border all flip together with prefers-color-scheme.
+      // Use CSS custom properties so outlined Paper tracks the active colour scheme.
       variants: [
         {
           props: { variant: 'outlined' },
@@ -171,9 +168,7 @@ export const theme = createTheme({
     },
     MuiChip: {
       styleOverrides: { root: { fontFamily: mono, letterSpacing: '0.06em', textTransform: 'uppercase', fontSize: '0.68rem' } },
-      // The palette above is light-mode-only (see the note there), which leaves
-      // outlined stamps unreadable on the dark ground. Restate them as tokens so
-      // they flip with prefers-color-scheme.
+      // Use CSS custom properties so outlined chips track the active colour scheme.
       variants: [
         {
           props: { variant: 'outlined', color: 'success' },

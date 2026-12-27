@@ -192,7 +192,7 @@ def test_manual_cv_edit_is_trusted_and_saved(client):
     assert saved["cvDocument"] is not None
 
 
-def test_edited_cv_passes_and_saves_when_truthful(client):
+def test_edited_cv_passes_and_saves_when_truthful(client, mock_render_outputs):
     _seed_truth()
     app_id = client.post("/api/applications", json={"company": "Acme"}).json()["id"]
 
@@ -200,12 +200,10 @@ def test_edited_cv_passes_and_saves_when_truthful(client):
         f"/api/applications/{app_id}/cv",
         json={"html": "<p>Built a payments API in Python at Acme</p>"},
     )
-    # Passes the guardrail; render may still be unavailable in CI.
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 200:
-        body = r.json()
-        assert body["blocked"] is False
-        assert body["application"]["cvDocument"]["source"].startswith("<p>Built")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["blocked"] is False
+    assert body["application"]["cvDocument"]["source"].startswith("<p>Built")
 
 
 def test_rendered_cv_with_profile_header_resaves_and_attaches(client):
@@ -395,7 +393,7 @@ def test_export_returns_zip_with_csv_and_company_folders(client):
 
 # --- Attach on render / cover-letter ------------------------------------------
 
-def test_cover_letter_attaches_to_application(client, monkeypatch):
+def test_cover_letter_attaches_to_application(client, monkeypatch, mock_render_outputs):
     _seed_truth()
     app_id = client.post("/api/applications", json={"company": "Acme"}).json()["id"]
 
@@ -410,12 +408,10 @@ def test_cover_letter_attaches_to_application(client, monkeypatch):
     )
 
     r = client.post("/api/cover-letter", json={"applicationId": app_id})
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 200:
-        # The document is now recorded on the application.
-        app = next(a for a in client.get("/api/applications").json() if a["id"] == app_id)
-        assert app["coverLetterDocument"] is not None
-        assert app["coverLetterDocument"]["source"].startswith("Built a payments")
+    assert r.status_code == 200, r.text
+    app = next(a for a in client.get("/api/applications").json() if a["id"] == app_id)
+    assert app["coverLetterDocument"] is not None
+    assert app["coverLetterDocument"]["source"].startswith("Built a payments")
 
 
 def test_cover_letter_rejects_unknown_application_id(client, monkeypatch):

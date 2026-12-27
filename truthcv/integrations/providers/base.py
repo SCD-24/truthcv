@@ -12,8 +12,7 @@ from __future__ import annotations
 import os
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 
 # Generous ceiling on output tokens. A full profile extracts to a long JSON
@@ -23,8 +22,6 @@ from typing import Any, Literal
 # intentionally left uncapped (its default is already the model's full budget,
 # and forcing max_tokens would break the o-series, which rejects it).
 MAX_OUTPUT_TOKENS = 16000
-
-EFFORT_LEVELS = ("low", "medium", "high")
 
 # Maps effort level name to Anthropic extended-thinking budget_tokens.
 # Values are clamped to MAX_OUTPUT_TOKENS at call time (high exceeds the cap).
@@ -93,30 +90,6 @@ def env_model(default: str, override: str | None = None) -> str:
         return override.strip()
     env = os.environ.get("LLM_MODEL", "")
     return env.strip() if env.strip() else default
-
-Role = Literal["system", "user", "assistant"]
-
-
-@dataclass(frozen=True)
-class Message:
-    """A single chat message. `role` is one of system|user|assistant."""
-
-    role: Role
-    content: str
-
-    def as_dict(self) -> dict[str, str]:
-        return {"role": self.role, "content": self.content}
-
-
-def to_messages(messages: list[dict[str, str]] | list[Message]) -> list[dict[str, str]]:
-    """Normalize a list of Message or plain dicts to provider-ready dicts."""
-    out: list[dict[str, str]] = []
-    for m in messages:
-        if isinstance(m, Message):
-            out.append(m.as_dict())
-        else:
-            out.append({"role": m["role"], "content": m["content"]})
-    return out
 
 
 class LLMProvider(ABC):

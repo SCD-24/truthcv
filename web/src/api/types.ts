@@ -151,19 +151,6 @@ export interface OnboardingUpdate {
   tourSeenAt?: string | null;
 }
 
-/** Which LLM provider is active. */
-export type ProviderName = "anthropic" | "openai" | "ollama";
-
-/** Non-secret settings status (raw keys are never sent to the browser). */
-export interface SettingsStatus {
-  encryptionAvailable: boolean;
-  activeProvider: ProviderName | string;
-  model: string;
-  anthropicKeySet: boolean;
-  openaiKeySet: boolean;
-  ollamaHost: string;
-}
-
 /** Jev cross-check settings status (the raw key is never sent to the browser).
  * Jev only runs during screening when a key is saved AND useForScreening is on.
  * useForEmailTracking gates Gmail response tracking the same way. */
@@ -253,17 +240,9 @@ export interface ModelInfo {
   effortLevels?: string[];
 }
 
-/** Response from POST /api/models. */
+/** Response from GET /api/auth/{provider}/models or POST /api/auth/{provider}/key. */
 export interface ModelList {
   models: ModelInfo[];
-}
-
-/** A settings save/test payload. Empty apiKey leaves the stored key unchanged. */
-export interface SettingsUpdate {
-  activeProvider: ProviderName | string;
-  apiKey?: string;
-  model?: string;
-  ollamaHost?: string;
 }
 
 /** Result of a test-connection call. */
@@ -272,13 +251,6 @@ export interface TestResult {
   detail: string;
 }
 
-/** Whether a previously-uploaded profile is saved server-side. */
-export interface ProfileStatus {
-  hasProfile: boolean;
-}
-
-/** The canonical ATS form answers the unattended application agent types into
- * job application forms on the user's behalf. */
 /** Answers to ATS screening questions, also used as allowed claim sources for the
  * cover-letter writer. Feed the unattended application agent and provide facts
  * the letter may reference without being blocked by the guardrail. */

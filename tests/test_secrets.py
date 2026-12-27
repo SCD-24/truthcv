@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from truthcv.adapters.http import secrets as sec
+from truthcv.infra import secretstore as sec
 
 FERNET_KEY = "h2oN5GQVeWVhciVjWNImtAmWFyPGlrWvDCq8vXuqfmo="  # valid Fernet key
 

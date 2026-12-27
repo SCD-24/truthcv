@@ -9,7 +9,7 @@ import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { CLAIM_TYPES } from "../api/types";
-import type { CompanyFinding } from "../api/types";
+import type { CompanyFinding, CompanyGroup } from "../api/types";
 import { safeHref } from "../utils/safeUrl";
 import {
   bySourceRank,
@@ -22,7 +22,6 @@ import {
   liveFindings,
   sourceClassLabel,
 } from "./companyresearch.logic";
-import type { CompanyGroup } from "./companyresearch.logic";
 
 type Resolution = "accepted" | "rejected";
 

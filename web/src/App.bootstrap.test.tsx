@@ -10,7 +10,6 @@ vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return {
     ...actual,
-    getProfile: vi.fn().mockResolvedValue({ hasProfile: false }),
     getOnboarding: vi.fn(),
     extractTruth: vi.fn().mockResolvedValue({
       experiences: [],

@@ -1,24 +1,19 @@
-"""Settings routes: Jev settings, the v1 provider settings, the model list and model routing."""
+"""Settings routes: Jev settings and model routing."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
-from truthcv.integrations.providers import get_provider
 import truthcv.services.settings as settings_service
 import truthcv.integrations.modelrouting as modelrouting
 import truthcv.infra.secretstore as secretstore
 
-from .route_support import _models_result
 from .schemas import (
     JevSettingsStatus,
     JevSettingsUpdate,
-    ModelList,
     RouteModel,
     RoutingModel,
     RoutingUpdate,
-    SettingsStatus,
-    SettingsUpdate,
     TestResult,
 )
 
@@ -49,43 +44,6 @@ def test_jev_settings() -> TestResult:
 
     ok, detail = jev.check_key(secretstore.get_connection("jev").get("apiKey", ""))
     return TestResult(ok=ok, detail=detail)
-
-
-@router.get("/settings", response_model=SettingsStatus)
-def get_settings() -> SettingsStatus:
-    return SettingsStatus(**settings_service.settings_status())
-
-
-@router.post("/settings", response_model=SettingsStatus)
-def post_settings(body: SettingsUpdate) -> SettingsStatus:
-    """Old single-provider POST shape, shimmed onto the v2 store: the key/host
-    lands in that provider's connection, and {connection, model} becomes the
-    routing default."""
-    status = settings_service.save_v1_settings(
-        body.active_provider, body.api_key, body.ollama_host, body.model
-    )
-    return SettingsStatus(**status)
-
-
-@router.post("/settings/test", response_model=TestResult)
-def test_settings(body: SettingsUpdate) -> TestResult:
-    ok, detail = settings_service.test_v1_settings(
-        body.active_provider,
-        body.api_key,
-        body.ollama_host,
-        body.model,
-        provider_factory=lambda: get_provider(refresh=True),
-    )
-    return TestResult(ok=ok, detail=detail)
-
-
-@router.post("/models", response_model=ModelList)
-def list_models(body: SettingsUpdate) -> ModelList:
-    """Live model list for the selected provider, pulled from its API/SDK."""
-    models, card = settings_service.list_v1_models(
-        body.active_provider, body.api_key, body.ollama_host
-    )
-    return _models_result(models, card)
 
 
 @router.get("/routing", response_model=RoutingModel)

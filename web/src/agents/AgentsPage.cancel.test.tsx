@@ -14,7 +14,13 @@ import {
   listConnectionModels,
   listConnections,
 } from "../api/client";
-import type { AgentConfig, AgentStatus, ProfileAnswers, Routing } from "../api/types";
+import type { AgentStatus } from "../api/types";
+import {
+  makeAgentConfig as makeConfig,
+  makeAgentStatus,
+  makeProfileAnswers as makeAnswers,
+  makeRouting,
+} from "../test/fixtures";
 import { AgentsPage } from "./AgentsPage";
 
 vi.mock("../api/client", () => ({
@@ -32,74 +38,6 @@ vi.mock("../api/client", () => ({
   updateRouting: vi.fn(),
   getSigninQueue: vi.fn().mockResolvedValue({ sites: [] }),
 }));
-
-function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
-  return {
-    mode: "full",
-    enabled: true,
-    blockedCompanies: [],
-    runAt: ["09:00"],
-    runDays: ["mon"],
-    runTimezone: "UTC",
-    profiles: [],
-    jobBoards: [],
-    targetCompanies: [],
-    cooldownDays: null,
-    cooldownDaysSameRole: null,
-    cooldownDaysSameCompany: null,
-    maxApplicationsPerRun: null,
-    maxPostingAgeDays: null,
-    dorkRecency: "d",
-    companyBoards: [],
-    locationRules: [],
-    acceptedRoleTypes: [],
-    rejectedRoleTypes: [],
-    ...overrides,
-  };
-}
-
-function makeAnswers(): ProfileAnswers {
-  return {
-    phone: "",
-    workAuthorisation: "",
-    noticePeriod: "",
-    locationPreference: "",
-    canonicalCvAssetId: null,
-    name: "",
-    email: "",
-    linkedin: "",
-    github: "",
-    website: "",
-    workAuthorisationNote: "",
-    requiresSponsorship: "",
-    authorizedNonGermanCountry: "",
-    languages: "",
-    highestRelevantDegree: "",
-    otherDegree: "",
-    csDegree: "",
-    gpa: "",
-    gender: "",
-    yearsOfExperience: "",
-    currentRole: "",
-    howDidYouHear: "",
-  };
-}
-
-function makeRouting(): Routing {
-  return { tasks: {}, agent: null, default: null };
-}
-
-function makeAgentStatus(overrides: Partial<AgentStatus> = {}): AgentStatus {
-  return {
-    running: false,
-    cancelling: false,
-    lastStartedAt: null,
-    lastFinishedAt: null,
-    lastExitCode: null,
-    lastCancelled: false,
-    ...overrides,
-  };
-}
 
 async function renderWithStatus(status: AgentStatus) {
   vi.mocked(getAgentConfig).mockResolvedValue(makeConfig());

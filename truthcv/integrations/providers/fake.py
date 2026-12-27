@@ -58,7 +58,3 @@ class FakeProvider(LLMProvider):
             t = spec.get("type")
             result[key] = [] if t == "array" else {} if t == "object" else ""
         return result
-
-    def expect_empty(self) -> None:
-        if self._completions or self._json:
-            raise ProviderError("FakeProvider still has scripted responses queued.")

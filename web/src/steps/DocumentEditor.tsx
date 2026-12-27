@@ -11,7 +11,6 @@ import {
   saveApplicationCoverLetter,
 } from "../api/client";
 import type { Application, SaveDocumentResult } from "../api/types";
-import { useWizard } from "../wizard/store";
 import "../styles/editor.css";
 
 type Kind = "cv" | "cover-letter";
@@ -53,9 +52,6 @@ export function DocumentEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SaveDocumentResult | null>(null);
-  // The job posting captured in the wizard, carried onto any application we
-  // create here so a freshly-tracked application is prefilled with what it's for.
-  const { posting } = useWizard();
 
   // Whether the content has changed since it was last loaded/saved. Derived
   // from savedContent rather than tracked as its own state, so an edit typed
@@ -110,7 +106,6 @@ export function DocumentEditor({
     if (newCompany.trim()) {
       const created = await createApplication({
         company: newCompany.trim(),
-        ...(posting.trim() ? { posting: posting.trim() } : {}),
       });
       setApps((prev) => [created, ...prev]);
       setAppId(created.id);

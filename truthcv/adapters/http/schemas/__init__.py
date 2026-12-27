@@ -6,19 +6,6 @@ frontend client (web/src/api/types.ts) expects.
 
 from __future__ import annotations
 
-import re
-from typing import Literal
-from zoneinfo import ZoneInfo
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from pydantic.alias_generators import to_camel
-from truthcv.domain.agentconfig.boards import posting_url_pattern_error, search_url_error
-from truthcv.domain.agentconfig.store import DORK_RECENCIES, AgentConfig
-from truthcv.infra.identity.company import validate_company_name
-from truthcv.domain.screening.model import validate_verdict
-from truthcv.domain.screening.posting import validate_posting_text
-from truthcv.domain.screening.role import normalize_role_title, validate_role_title
-from truthcv.infra.identity.url import validate_posting_url
-
 from .common import (
     _Camel,
 )
@@ -74,8 +61,6 @@ from .jobs import (
     SearchQueryModel,
 )
 from .settings import (
-    SettingsStatus,
-    SettingsUpdate,
     TestResult,
     ModelInfo,
     ModelList,
@@ -283,8 +268,6 @@ __all__ = [
     "ScreeningCreate",
     "ScreeningModel",
     "SearchQueryModel",
-    "SettingsStatus",
-    "SettingsUpdate",
     "SigninQueue",
     "SigninQueueSite",
     "SkillModel",

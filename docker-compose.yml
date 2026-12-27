@@ -1,27 +1,9 @@
 services:
   app:
     build: .
-    # Come back after a host reboot or a crash rather than stay down silently.
-    # `browser` and `agent` have carried this since they were added — the
-    # comment on `agent` even describes its own policy as "same as `app`" —
-    # but `app` itself never did. A reboot therefore left the worst
-    # combination running: the other two came back and this one did not, so
-    # the wizard was unreachable AND the agent's scheduled runs aborted on
-    # their TRUTHCV_MCP_URL precondition (http://app:8080/mcp) instead of
-    # simply not running. `depends_on` does not help; it orders
-    # `docker compose up`, not recovery after a reboot.
     restart: unless-stopped
     ports:
-      # Host side only. The container keeps listening on 8080 (Dockerfile
-      # `ENV PORT=8080`), which is what the agent reaches over the compose
-      # network as http://app:8080/mcp — changing the left side cannot affect
-      # it. Named APP_PORT, not PORT: PORT is the container-internal variable.
-      # Loopback only. The app has NO user authentication — the sole guard in
-      # truthcv/adapters/http/routes.py is AGENT_API_TOKEN, and it protects one agent-facing
-      # endpoint — and it now proxies a remote-control view of a browser
-      # holding the operator's live sessions. Listening on every interface
-      # would put both on the local network. The launcher opens localhost, so
-      # this matches how it is actually reached.
+      # Loopback only (app has no user auth and proxies the browser noVNC stream).
       - "127.0.0.1:${APP_PORT:-5627}:8080"
     environment:
       - LLM_PROVIDER=${LLM_PROVIDER:-anthropic}
@@ -30,37 +12,20 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OLLAMA_HOST=${OLLAMA_HOST:-http://ollama:11434}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
-      # Gmail OAuth client credentials (truthcv/integrations/connections/auth/gmail.py) — unset
-      # leaves the Gmail connection reporting "Google OAuth is not
-      # configured on the server."
       - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
       - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
       - GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI:-}
       - AGENT_API_TOKEN=${AGENT_API_TOKEN:-}
-      # Bearer token guarding the read-only /mcp/diagnostics endpoint
-      # (truthcv/adapters/http/diagnostics_mcp.py) — separate from AGENT_API_TOKEN and never
-      # required by the operational /mcp surface. Unset/empty means the
-      # endpoint accepts no token at all (404 on every request).
+      # Bearer token guarding read-only /mcp/diagnostics (404 when unset).
       - DIAGNOSTICS_MCP_TOKEN=${DIAGNOSTICS_MCP_TOKEN:-}
-      # Port the agent's supervisor.js control server listens on. The app
-      # service forwards /api/agent/run and /api/agent/status to it.
       - AGENT_CONTROL_PORT=${AGENT_CONTROL_PORT:-9099}
-      # In-container path the app writes to — must equal the volume mount target
-      # below. Do NOT derive this from the host's .env DATA_DIR (that's a host path).
+      # Fixed in-container path matching the volume mount target below.
       - DATA_DIR=/app/data
       - SESSION_SERVER_PORT=${SESSION_SERVER_PORT:-8932}
       - BROWSER_NOVNC_PORT=${BROWSER_NOVNC_PORT:-7900}
-      # Host-side port from the `ports:` mapping above, passed in purely so
-      # the app can print a reachable URL at startup for people who run
-      # `docker compose up` directly instead of scripts/launch/truthcv.sh.
-      # Does NOT change what the app binds inside the container — that stays
-      # PORT=8080 from the Dockerfile. The ${APP_PORT:-5627} default here
-      # MUST stay identical to the left side of the `ports:` mapping above or
-      # the logged URL will point at nothing.
+      # Host-side port for startup log URL; keep in sync with `ports:` above.
       - PUBLIC_PORT=${APP_PORT:-5627}
     volumes:
-      # Host storage location (DATA_DIR from .env) mounted at the fixed
-      # in-container /app/data. Set DATA_DIR in .env to relocate host data.
       - ${DATA_DIR:-./data}:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/mcp/tools', timeout=4)"]
@@ -78,39 +43,17 @@ services:
     volumes:
       - ollama:/root/.ollama
 
-  # Containerised headful Chromium MCP server, reached by the agent over HTTP.
-  # Started on a bare `docker compose up` (no profiles) so the agent can drive
-  # it immediately without manual setup. The browser runs headful under Xvfb
-  # with a noVNC viewport, reached only through the app's origin-checked
-  # relay at Job boards page → Needs attention, for observation or manual one-time
-  # login (CAPTCHA, SMS MFA, etc.). The persistent /browser-profile named
-  # volume preserves sessions across restarts.
+  # Headful Chromium + @playwright/mcp + noVNC (no published ports; relayed via app).
   browser:
     build:
       context: .
       dockerfile: browser/Dockerfile
     restart: unless-stopped
     init: true
-    # Docker's 64MB default /dev/shm is what kills Chromium's renderer mid-page
-    # (silently, leaving the last painted frame on screen). Companion to
-    # --disable-dev-shm-usage in browser/session-server.js — belt and braces,
-    # since @playwright/mcp's own Chromium shares this container.
     shm_size: "2gb"
-    # No published ports. noVNC (7900) and the session control server (8932)
-    # are reached only from the `app` service over the compose network:
-    # /api/browser/session/stream relays the viewport with an Origin check,
-    # which a published passwordless VNC port would render pointless.
     volumes:
-      # Persistent Chromium profile (survives container restarts)
       - browser-profile:/browser-profile
-      # Read-only app data volume — so Playwright's browser_file_upload can
-      # resolve paths get_canonical_cv returns (e.g. /app/data/canonical_cv.pdf).
-      # The app service sets DATA_DIR=/app/data, so the paths line up.
-      # The mount alone is not enough: @playwright/mcp@0.0.79 (pinned in
-      # browser/Dockerfile) also restricts browser_file_upload to paths under
-      # its --output-dir. browser/entrypoint.sh passes
-      # --output-dir "$BROWSER_UPLOAD_ROOT_DIR" (default /app) so this mount
-      # is inside the allowed root — see browser/README.md "Data Volume".
+      # Read-only app data volume so browser_file_upload can resolve canonical CV paths.
       - ${DATA_DIR:-./data}:/app/data:ro
     environment:
       - BROWSER_MCP_PORT=8931
@@ -119,40 +62,17 @@ services:
       - SESSION_SERVER_PORT=${SESSION_SERVER_PORT:-8932}
       - AGENT_API_TOKEN=${AGENT_API_TOKEN:-}
       - AGENT_CONTROL_PORT=${AGENT_CONTROL_PORT:-9099}
-      # How long an attended sign-in session gets after a run asks for the
-      # browser back, before the session server closes it. MUST stay below
-      # the agent service's SESSION_EVICT_TIMEOUT (below) by more than one
-      # 5s tick plus the 10s close grace — daily-apply.sh gives up waiting
-      # at that timeout and ABORTS THE RUN, blaming the session rather than
-      # this setting. Raise both together or neither.
+      # Must stay below agent's SESSION_EVICT_TIMEOUT (default 240s) by > 15s.
       - SESSION_GRACE_MS=${SESSION_GRACE_MS:-180000}
     healthcheck:
-      # Probe both the MCP HTTP port (8931) and the attended session server
-      # (8932) with simple GETs. The base image ships node, so this is a cheap,
-      # safe check.
-      #
-      # ANY HTTP response counts as healthy and the status code is deliberately
-      # NOT interpreted. MCP's streamable-HTTP transport answers a bare GET -
-      # no session id, no `Accept: text/event-stream` - with a 4xx by design
-      # (400/405/406 depending on version), and `/session` answers unauthenticated
-      # GETs with 403, so neither returns 200 here. Asserting 200 would leave
-      # this container permanently unhealthy and hang the `agent` service's
-      # service_healthy gate below, forever, against a browser that is working
-      # perfectly. Only a connection error or a timeout means a server is not
-      # listening. agent/smoke-test.sh and agent/daily-apply.sh's probe_browser()
-      # use the same rule for MCP; keep them in step.
+      # Any HTTP response (including 4xx from bare GET on /mcp or /session) proves the listener is up.
       test: ["CMD", "node", "-e", "const http=require('http');const p=u=>new Promise((ok,no)=>{const r=http.get(u,{timeout:4000},res=>{res.resume();ok()});r.on('timeout',()=>{r.destroy();no()});r.on('error',no)});Promise.all([p('http://localhost:'+(process.env.BROWSER_MCP_PORT||8931)+'/mcp'),p('http://localhost:'+(process.env.SESSION_SERVER_PORT||8932)+'/session')]).then(()=>process.exit(0),()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 30s
 
-  # Unattended job-application agent — its own container, deliberately
-  # separate from `app` and `browser`, so a browser crash can never take the
-  # wizard or agent down. Runs TruthCV's agent harness on a schedule against
-  # agent/RUNBOOK.md and agent/prompt.md, reaching tools via agent/mcp.json.
-  # Now started on a bare `docker compose up` (no profiles) and drives the
-  # containerised browser over HTTP.
+  # Unattended job-application agent (no data volume mount — talks to app via MCP only).
   agent:
     build:
       context: .
@@ -160,124 +80,31 @@ services:
     init: true
     depends_on:
       app:
-        # Wait for the app HTTP/MCP server to actually answer /mcp/tools before
-        # starting the supervisor so initial schedule refreshes do not race
-        # container boot.
         condition: service_healthy
       browser:
-        # Wait for the browser to actually be serving MCP, not merely started:
-        # the agent aborts a run outright when it cannot reach the browser, and
-        # on a cold `docker compose up` Chromium needs longer to come up than
-        # the agent does. See the browser healthcheck above - it passes on any
-        # HTTP response, so this gate cannot hang on a working browser.
         condition: service_healthy
-    # Scheduled long-running loop (the run loop itself is task t-4's
-    # entrypoint), same as `app` — it should come back after a host reboot or
-    # a crash rather than stay down silently.
     restart: unless-stopped
     environment:
-      # HH:MM,HH:MM (24h, container TZ) — fallback run times, used only when
-      # the app's agent config API (Agents page) is unreachable. The Agents
-      # page is the schedule's source of truth; see agent/entrypoint.sh's
-      # refresh_schedule().
       - RUN_AT=${RUN_AT:-09:00,15:00}
-      # In-network address of the `app` service's MCP streamable-HTTP JSON-RPC
-      # tool surface (POST /mcp, truthcv/adapters/mcp/mcp_app.py) — only reachable inside
-      # the compose network, not from the host. The same service also serves the
-      # REST tool routes GET /mcp/tools and POST /mcp/tools/{name}
-      # (truthcv/adapters/mcp/server.py).
       - TRUTHCV_MCP_URL=${TRUTHCV_MCP_URL:-http://app:8080/mcp}
-      # In-network address of the `browser` service's MCP surface
-      # (@playwright/mcp, browser/Dockerfile) — the agent's only way to apply.
-      # agent/mcp.json expands the same variable with the same default, and
-      # agent/daily-apply.sh probes it as a precondition, so all three stay in
-      # step. Only reachable inside the compose network, not from the host.
       - BROWSER_MCP_URL=${BROWSER_MCP_URL:-http://browser:8931/mcp}
-      # No default: the architecture has no daily quota (agent/RUNBOOK.md
-      # §1, "There is no daily quota"). Empty/unset must be treated by the
-      # run loop (task t-4) as "no cap", not as zero.
       - MAX_APPLICATIONS_PER_RUN=${MAX_APPLICATIONS_PER_RUN:-}
-      # Runaway backstop on harness turns per run (agent/harness/loop.ts).
-      # NOT the operational bound on how much a run does: that is
-      # maxApplicationsPerRun on the Agents page, which get_approved_applications
-      # enforces server-side by capping and leasing the items it hands out
-      # (truthcv/adapters/mcp/tools_ledger.py). At 40 this was the effective limit —
-      # driving one application form through the browser costs 15-25 turns, so
-      # runs stopped mid-form. It is set high enough that reaching it means
-      # something is looping, and the last turns are reserved for the model to
-      # wind up in (loop.ts DEFAULT_WRAP_UP_TURNS).
-      #
-      # NOTE: the application cap is only server-enforced on the approved-queue
-      # path used by SEMI-AUTO. In FULL AUTO a posting the agent discovers
-      # itself never passes through that hand-out, so its cap is prompt-level
-      # only — see agent/RUNBOOK.md.
       - AGENT_MAX_TURNS=${AGENT_MAX_TURNS:-400}
-      # Cap on consecutive retryable-error retries within one turn, before the
-      # loop gives up on a persistently failing provider call. Defaults to 12
-      # (agent/harness/loop.ts / agent/README.md).
       - AGENT_MAX_RETRIES=${AGENT_MAX_RETRIES:-12}
-      # Ceiling on a single retry's backoff delay, in ms, so a provider
-      # effectively saying "retry in hours" fails fast instead of parking an
-      # unattended run. Defaults to 300000 (5 minutes).
       - AGENT_MAX_RETRY_DELAY_MS=${AGENT_MAX_RETRY_DELAY_MS:-300000}
-      # The harness now discovers the model's context window itself from the
-      # provider at startup, falling back to a conservative default of 32768
-      # tokens when a provider cannot report one (e.g. Codex, or a model the
-      # provider does not list) — no env var to set here.
-      # Cap on a single MCP tool result's characters before it is inserted into
-      # the conversation; a longer result is truncated with an explicit marker.
       - AGENT_MAX_TOOL_RESULT_CHARS=${AGENT_MAX_TOOL_RESULT_CHARS:-24000}
-      # On/off switch for Anthropic prompt-cache cache_control breakpoints
-      # (Anthropic wire only). Set false if turns are spaced further apart than
-      # the cache's 5-minute TTL, where cache writes (1.25x) can exceed savings.
       - AGENT_PROMPT_CACHE=${AGENT_PROMPT_CACHE:-true}
       - AGENT_API_TOKEN=${AGENT_API_TOKEN:-}
-      # Port supervisor.js listens on — matched to the app service entry above.
       - AGENT_CONTROL_PORT=${AGENT_CONTROL_PORT:-9099}
-      # Which weekdays the run loop fires on (1=Mon..7=Sun), read by
-      # agent/entrypoint.sh. Job applications are a weekday activity by
-      # default; the Agents page can override the schedule at runtime.
       - RUN_DAYS=${RUN_DAYS:-1,2,3,4,5}
-      # Where agent/daily-apply.sh writes per-run logs. Must stay inside the
-      # agent-runs volume mounted below, or the logs vanish on restart.
       - RUN_LOG_DIR=${RUN_LOG_DIR:-/app/runs}
-      # Fallback zone for the RUN_AT/RUN_DAYS slots above: the Agents page's
-      # schedule timezone (run_timezone) wins when the config API is
-      # reachable, and this TZ is what the slots fall back to otherwise, so it
-      # should still be the operator's timezone. Same default as `browser`.
       - TZ=${TZ:-UTC}
-      # Which browser driver the agent uses (agent/mcp.json's `browser` entry,
-      # the containerised @playwright/mcp service above). `browser` is
-      # currently the only supported value — the variable is kept
-      # deliberately as a validating seam so a second driver can be added
-      # later without touching every call site that reads it.
       - AGENT_BROWSER_DRIVER=${AGENT_BROWSER_DRIVER:-browser}
-      # harvest_postings uses the existing browser MCP connection for every
-      # board, serially. Legacy AGENT_BROWSER_SESSIONS is not forwarded: it
-      # cannot re-enable the dormant extra-session or tab-parallel helpers.
-      # Where session-server.js listens, used by daily-apply.sh to reclaim the
-      # browser from an attended sign-in session before a run.
       - SESSION_SERVER_PORT=${SESSION_SERVER_PORT:-8932}
-      # How long daily-apply.sh waits for an evicted sign-in session to
-      # release the browser before aborting the run. MUST exceed the browser
-      # service's SESSION_GRACE_MS (default 180s) plus one 5s poll tick and
-      # the 10s close grace — 240s against 180s leaves ~35s of margin. Raise
-      # SESSION_GRACE_MS without raising this and every run that meets an
-      # open session aborts.
+      # Must exceed browser's SESSION_GRACE_MS (180s) + poll/close margin.
       - SESSION_EVICT_TIMEOUT=${SESSION_EVICT_TIMEOUT:-240}
     volumes:
-      # Per-run logs written by agent/daily-apply.sh (RUN_LOG_DIR, default
-      # /app/runs). Its own named volume, NOT the app's data volume: these are
-      # operator diagnostics for unattended runs, and without a volume they
-      # vanish on every container restart, which is exactly when they are
-      # wanted. Nothing else in the system reads them.
       - agent-runs:/app/runs
-      # Deliberately NOT mounting the app's data volume here: every
-      # capability the agent has goes through the TruthCV MCP tool surface
-      # (truthcv/adapters/mcp/mcp_app.py POST /mcp JSON-RPC, or truthcv/adapters/mcp/server.py REST
-      # routes), not the filesystem — agent/RUNBOOK.md says outright "There is no
-      # file on disk to read any of this from — call the tool." Keep this surface
-      # small; do not add ${DATA_DIR:-./data}:/app/data without a concrete, checked need.
 
 volumes:
   ollama:

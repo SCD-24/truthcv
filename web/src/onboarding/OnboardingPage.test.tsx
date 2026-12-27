@@ -4,7 +4,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import {
   extractTruth,
   getOnboarding,
-  getProfile,
   getRouting,
   getTruth,
   listConnections,
@@ -18,7 +17,6 @@ import { OnboardingPage } from "./OnboardingPage";
 vi.mock("../api/client", () => ({
   extractTruth: vi.fn(),
   getOnboarding: vi.fn(),
-  getProfile: vi.fn(),
   getRouting: vi.fn(),
   getTruth: vi.fn(),
   listConnections: vi.fn(),
@@ -30,7 +28,6 @@ vi.mock("../api/client", () => ({
   listConnectionModels: vi.fn(),
   testConnectionProvider: vi.fn(),
   updateRouting: vi.fn(),
-  completeClaudeLogin: vi.fn(),
   logoutConnection: vi.fn(),
   saveConnectionKey: vi.fn(),
   startLogin: vi.fn(),
@@ -89,7 +86,6 @@ describe("OnboardingPage", () => {
     vi.mocked(getOnboarding).mockResolvedValue(
       onboarding({ providerDone: false, hasProfile: false }),
     );
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
 
     renderPage();
 
@@ -102,7 +98,6 @@ describe("OnboardingPage", () => {
     vi.mocked(getOnboarding).mockResolvedValue(
       onboarding({ providerDone: true, hasProfile: false, cvReviewedAt: null }),
     );
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
 
     renderPage();
 
@@ -115,7 +110,6 @@ describe("OnboardingPage", () => {
     vi.mocked(getOnboarding).mockResolvedValue(
       onboarding({ providerDone: true, hasProfile: true, cvReviewedAt: null }),
     );
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: true });
     vi.mocked(getTruth).mockResolvedValue(emptyTruth());
     vi.mocked(extractTruth).mockResolvedValue(emptyTruth());
     vi.mocked(saveTruth).mockResolvedValue(undefined);

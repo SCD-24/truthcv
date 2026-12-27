@@ -150,10 +150,6 @@ def _sorted_pending(items: list[GmailSuggestion]) -> list[GmailSuggestion]:
     return sorted((item for item in items if item.state == "pending"), key=lambda item: item.date, reverse=True)
 
 
-def current_state() -> GmailSyncState:
-    return load_sync_state()
-
-
 def pending_suggestions() -> list[GmailSuggestion]:
     return _sorted_pending(load_suggestions())
 

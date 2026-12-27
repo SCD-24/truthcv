@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { listRuns, getRun, stopRun } from "./client";
+import { listRuns, stopRun } from "./client";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("listRuns / getRun", () => {
+describe("listRuns / stopRun", () => {
   it("returns the whole page envelope and honours limit", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -48,20 +48,6 @@ describe("listRuns / getRun", () => {
     await listRuns();
 
     expect(fetchMock.mock.calls[0][0]).not.toContain("?");
-  });
-
-  it("fetches a single run by id", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ id: "run-1", status: "completed" }),
-      }),
-    );
-
-    const run = await getRun("run-1");
-    expect(run.id).toBe("run-1");
   });
 
   it("stopRun calls the correct endpoint with POST method", async () => {

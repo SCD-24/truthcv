@@ -13,7 +13,13 @@ import {
   listConnections,
   updateAgentConfig,
 } from "../api/client";
-import type { AgentConfig, AgentStatus, ProfileAnswers, Routing } from "../api/types";
+import type { AgentConfig } from "../api/types";
+import {
+  makeAgentConfig as makeConfig,
+  makeAgentStatus as makeStatus,
+  makeProfileAnswers as makeAnswers,
+  makeRouting,
+} from "../test/fixtures";
 import { AgentsPage } from "./AgentsPage";
 
 vi.mock("../api/client", () => ({
@@ -33,53 +39,6 @@ vi.mock("../api/client", () => ({
 }));
 
 const LABEL = "Only postings from the last (days)";
-
-function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
-  return {
-    mode: "full",
-    enabled: true,
-    blockedCompanies: [],
-    runAt: ["09:00"],
-    runDays: ["mon"],
-    runTimezone: "UTC",
-    profiles: [],
-    jobBoards: [],
-    targetCompanies: [],
-    cooldownDays: null,
-    cooldownDaysSameRole: null,
-    cooldownDaysSameCompany: null,
-    maxApplicationsPerRun: null,
-    maxPostingAgeDays: null,
-    dorkRecency: "d",
-    companyBoards: [],
-    locationRules: [],
-    acceptedRoleTypes: [],
-    rejectedRoleTypes: [],
-    ...overrides,
-  };
-}
-
-function makeAnswers(): ProfileAnswers {
-  return {
-    phone: "", workAuthorisation: "", noticePeriod: "", locationPreference: "",
-    canonicalCvAssetId: null, name: "", email: "", linkedin: "", github: "",
-    website: "", workAuthorisationNote: "", requiresSponsorship: "",
-    authorizedNonGermanCountry: "", languages: "", highestRelevantDegree: "",
-    otherDegree: "", csDegree: "", gpa: "", gender: "", yearsOfExperience: "",
-    currentRole: "", howDidYouHear: "",
-  };
-}
-
-function makeRouting(): Routing {
-  return { tasks: {}, agent: null, default: null };
-}
-
-function makeStatus(): AgentStatus {
-  return {
-    running: false, cancelling: false, lastStartedAt: null,
-    lastFinishedAt: null, lastExitCode: null, lastCancelled: false,
-  };
-}
 
 async function renderWith(config: AgentConfig) {
   vi.mocked(getAgentConfig).mockResolvedValue(config);

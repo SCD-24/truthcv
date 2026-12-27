@@ -766,67 +766,6 @@ def _install_fake_urlopen(monkeypatch, handler):
     monkeypatch.setattr(jev.urllib.request, "urlopen", fake_urlopen)
 
 
-def test_confirm_false_when_email_tracking_disabled_by_default(data_dir, monkeypatch):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret"})
-
-    def handler(request):
-        raise AssertionError("should not be called")
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is False
-
-
-def test_confirm_true_when_score_at_or_above_threshold(data_dir, monkeypatch):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
-
-    def handler(request):
-        return {"answers": {"decision": {"noul": 0.9}}}
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is True
-
-
-def test_confirm_false_when_score_below_threshold(data_dir, monkeypatch):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
-
-    def handler(request):
-        return {"answers": {"decision": {"noul": 0.5}}}
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is False
-
-
-def test_confirm_fail_open_on_http_error(data_dir, monkeypatch, caplog):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
-
-    def handler(request):
-        return urllib.error.HTTPError(jev.API_URL, 500, "Server Error", {}, None)
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is False
-    assert "jev_secret" not in caplog.text
-
-
-def test_confirm_fail_open_on_timeout(data_dir, monkeypatch):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
-
-    def handler(request):
-        return TimeoutError("timed out")
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is False
-
-
-def test_confirm_fail_open_on_bad_response_shape(data_dir, monkeypatch):
-    secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
-
-    def handler(request):
-        return []
-
-    _install_fake_urlopen(monkeypatch, handler)
-    assert jev.confirm("This is a rejection.", "body text") is False
-
-
 def test_confirm_many_batches_classification_into_single_request(data_dir, monkeypatch):
     secretstore.set_connection("jev", {"apiKey": "jev_secret", "useForEmailTracking": True})
     calls = []

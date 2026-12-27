@@ -104,40 +104,12 @@ def record_application(
     run_id: str = "",
     **fields,
 ) -> dict:
-    """Persist one tracked application with its full evidence trail.
+    """Persist one tracked application with its optional structured evidence trail.
 
-    The fields above are named rather than left to ``**fields`` because the MCP
-    inputSchema is derived from this signature: an unnamed field is invisible to
-    the agent reading the schema, and the tool then advertises an empty property
-    set for a record with eighteen editable fields. That is the same defect that
-    silently emptied ``company`` and ``verdict`` on 36 consecutive screenings,
-    on the tool that records real applications rather than verdicts. The four
-    structured-evidence params — ``fields_submitted``, ``confirmation``,
-    ``screening`` and ``attachments`` — are named for the same reason: they were
-    the same defect one level deeper, still swallowed by ``**fields`` and so
-    invisible in the schema until promoted here.
-
-    Nothing here is a *required* argument, unlike ``record_screening``:
-    ``_backfill_from_screening`` is designed to supply ``company``, ``role`` and
-    the posting from the approved queue item when ``screening_id`` is given, and
-    a caller that does so legitimately passes neither. This tool therefore still
-    accepts a blank company or role — see the note in the module docstring.
-
-    ``applications.store.create`` only accepts ``Application.EDITABLE``
-    fields, so the structured evidence — ``fields_submitted``,
-    ``confirmation``, ``screening`` (the pre-application filter verdicts) and
-    ``attachments`` — is stripped out first, the editable record is created,
-    and then each structured field is persisted through its own
-    ``save_*`` helper in ``applications.store``. Those helpers are the only
-    writers of ``applications.json`` (via the store's atomic ``_write_all``);
-    nothing here touches the file directly. ``applied_date`` is accepted as
-    the agent-facing alias for the record's ``application_date`` field.
-
-    These four evidence fields are now named parameters too, not left to
-    ``**fields``, for the same inputSchema-visibility reason given for the
-    identity fields above: an agent reading the schema needs to see that the
-    tool accepts this evidence, not just the identity fields. They still fall
-    back to ``**fields`` for any caller routing them that way.
+    All identity and evidence fields are named parameters so the MCP inputSchema
+    exposes them directly. When ``screening_id`` is provided, omitted identity
+    fields are backfilled from the approved screening record; ``applied_date``
+    aliases ``application_date``.
     """
     fields = dict(fields)
     if company:
@@ -173,22 +145,8 @@ def record_application(
     # True because that is this tool's contract — it records an application that
     # was submitted; a caller recording anything else passes submitted=False.
     fields["submitted"] = bool(submitted)
-    # `main` kept a `**fields` fallback for these four when the named parameter
-    # is absent, so a caller still routing evidence through `**fields` keeps
-    # working; the coercion and validation below then apply either way.
-    if fields_submitted is None:
-        fields_submitted = fields.pop("fields_submitted", None)
-    if confirmation is None:
-        confirmation = fields.pop("confirmation", None)
-    if screening is None:
-        screening = fields.pop("screening", None)
-    if attachments is None:
-        attachments = fields.pop("attachments", None)
 
-    # Parse and validate the structured evidence BEFORE any store write. Doing
-    # this first is the fix for the orphan-row bug: the row used to be created
-    # first and a malformed evidence payload blew up the parse afterward,
-    # leaving a written application row with no evidence attached.
+    # Parse and validate structured evidence before writing the application row.
     parsed_fields_submitted = (
         [FieldSubmitted.from_dict(f) for f in _as_list(fields_submitted, "fields_submitted")]
         if fields_submitted is not None else None

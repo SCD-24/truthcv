@@ -7,22 +7,6 @@ from pydantic import Field, field_validator
 from .common import _Camel
 
 
-class SettingsStatus(_Camel):
-    encryption_available: bool
-    active_provider: str
-    model: str = ""
-    anthropic_key_set: bool = False
-    openai_key_set: bool = False
-    ollama_host: str = ""
-
-
-class SettingsUpdate(_Camel):
-    active_provider: str
-    api_key: str | None = None
-    model: str | None = None
-    ollama_host: str | None = None
-
-
 class TestResult(_Camel):
     ok: bool
     detail: str = ""

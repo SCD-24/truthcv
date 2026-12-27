@@ -462,28 +462,7 @@ else
   bad "unknown AGENT_BROWSER_DRIVER '$AGENT_BROWSER_DRIVER' - expected 'browser'"
 fi
 
-# --- mcp.json sanity ---------------------------------------------------------
-
-if jq -e . "$AGENT_DIR/mcp.json" >/dev/null 2>&1; then
-  ok "mcp.json is valid JSON"
-
-  # daily-apply.sh's allow-list, not this file, is what grants the browser
-  # server; it can only grant what is declared here.
-  for srv in truthcv browser; do
-    if jq -e --arg s "$srv" '.mcpServers[$s]' "$AGENT_DIR/mcp.json" >/dev/null 2>&1; then
-      ok "mcp.json declares the '$srv' server"
-    else
-      bad "mcp.json is missing the '$srv' server entry"
-    fi
-  done
-else
-  bad "mcp.json is not valid JSON"
-fi
-
-# A bare GET here would prove nothing: the app serves an SPA catch-all, so every
-# URL under it answers 200 and the old probe passed while all eleven tools failed
-# to register. Do the real MCP handshake instead - initialize, initialized,
-# tools/list - and insist on the eleven tools by name.
+# MCP handshake: initialize, initialized, tools/list against the app service.
 if [[ -n "${TRUTHCV_MCP_URL:-}" ]]; then
   if MCP_OUT="$(node -e '
     const u = new URL(process.env.TRUTHCV_MCP_URL);

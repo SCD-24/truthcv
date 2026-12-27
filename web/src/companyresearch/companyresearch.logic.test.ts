@@ -5,12 +5,9 @@ import {
   claimKey,
   contradictionKey,
   currentByClaim,
-  filterCompanies,
   formatAsOf,
   groupByClaim,
-  groupFindingsByCompany,
   historyFor,
-  knownCompanies,
   openContradictionKeys,
   sourceRank,
   supersededIds,
@@ -39,32 +36,6 @@ function makeFinding(overrides: Partial<CompanyFinding> = {}): CompanyFinding {
     ...overrides,
   };
 }
-
-describe("groupFindingsByCompany", () => {
-  it("groups by companyKey and sorts companies alphabetically", () => {
-    const groups = groupFindingsByCompany([
-      makeFinding({ id: "b", company: "Globex", companyKey: "globex" }),
-      makeFinding({ id: "a", company: "Acme Corp", companyKey: "acme corp" }),
-      makeFinding({ id: "c", company: "Acme Corp", companyKey: "acme corp" }),
-    ]);
-    expect(groups.map((g) => g.company)).toEqual(["Acme Corp", "Globex"]);
-    expect(groups[0].findings.map((f) => f.id)).toEqual(["a", "c"]);
-  });
-
-  it("groups 'Acme GmbH' and 'Acme' via the same companyKey, newest spelling shown", () => {
-    const groups = groupFindingsByCompany([
-      makeFinding({ id: "a", company: "Acme GmbH", companyKey: "acme", observedAt: "2024-01-01" }),
-      makeFinding({ id: "b", company: "Acme", companyKey: "acme", observedAt: "2024-05-01" }),
-    ]);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].company).toBe("Acme");
-    expect(groups[0].findings).toHaveLength(2);
-  });
-
-  it("returns nothing for an empty list", () => {
-    expect(groupFindingsByCompany([])).toEqual([]);
-  });
-});
 
 describe("claimKey / groupByClaim", () => {
   it("uses the claim, except 'other' which keys on the trimmed casefolded label", () => {
@@ -152,23 +123,5 @@ describe("supersededIds / currentByClaim / historyFor", () => {
   it("history holds superseded and rejected findings, newest first", () => {
     expect(historyFor([old, fix, rejected]).map((f) => f.id)).toEqual(["rej", "old"]);
     expect(historyFor([old, fix, rejected], "employer_rating")).toEqual([]);
-  });
-});
-
-describe("filterCompanies / knownCompanies", () => {
-  const groups = groupFindingsByCompany([
-    makeFinding({ id: "a", company: "Acme", companyKey: "acme", value: "Acme Holding AG" }),
-    makeFinding({ id: "b", company: "Globex", companyKey: "globex", value: "Globex GmbH" }),
-  ]);
-
-  it("matches company or value case-insensitively", () => {
-    expect(filterCompanies(groups, "GLOBEX").map((g) => g.company)).toEqual(["Globex"]);
-    expect(filterCompanies(groups, "holding").map((g) => g.company)).toEqual(["Acme"]);
-    expect(filterCompanies(groups, "zzz")).toEqual([]);
-    expect(filterCompanies(groups, "  ")).toHaveLength(2);
-  });
-
-  it("lists distinct display names", () => {
-    expect(knownCompanies(groups)).toEqual(["Acme", "Globex"]);
   });
 });

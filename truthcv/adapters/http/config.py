@@ -39,9 +39,3 @@ def public_url() -> str:
 # provider layer can reach it without importing api. Re-exported here for the
 # existing `from truthcv.adapters.http.config import encryption_key/secrets_path` callers.
 from truthcv.infra.secretstore import encryption_key, secrets_path  # noqa: E402,F401
-
-
-def profile_pdf_path() -> Path:
-    from truthcv.infra.storage import data_dir
-
-    return data_dir() / "profile.pdf"

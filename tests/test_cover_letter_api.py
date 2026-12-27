@@ -54,14 +54,13 @@ def test_cover_letter_requires_posting(data_dir, monkeypatch):
     assert r.status_code == 400
 
 
-def test_cover_letter_route(client):
+def test_cover_letter_route(client, mock_render_outputs):
     r = client.post("/api/cover-letter", json={"length": "Short"})
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 200:
-        b = r.json()
-        assert b["blocked"] is False
-        assert "pdfUrl" in b and "docxUrl" in b
-        assert b["styleWarnings"] == []
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["blocked"] is False
+    assert "pdfUrl" in b and "docxUrl" in b
+    assert b["styleWarnings"] == []
 
 
 def test_cover_letter_blocks_fabrication(data_dir, monkeypatch):
@@ -123,7 +122,7 @@ def test_cover_letter_style_warnings_flag_chatbot_residue(data_dir, monkeypatch)
     assert "style-chatbot-residue" in {w["code"] for w in b["styleWarnings"]}
 
 
-def test_cover_letter_approve_claim_unblocks(data_dir, monkeypatch):
+def test_cover_letter_approve_claim_unblocks(data_dir, monkeypatch, mock_render_outputs):
     """Approving the blocked claim's id re-validates the SAME letter and passes,
     without writing anything to the truth file."""
     from truthcv.domain.truth import load
@@ -139,14 +138,13 @@ def test_cover_letter_approve_claim_unblocks(data_dir, monkeypatch):
             "approvals": {"approvedClaimIds": [claim_id], "deniedClaimIds": []},
         },
     )
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 200:
-        assert r.json()["blocked"] is False
+    assert r.status_code == 200, r.text
+    assert r.json()["blocked"] is False
     # Approval is render-scoped: no fabricated NASA experience was persisted.
     assert all(e.company != "NASA" for e in load().experiences)
 
 
-def test_cover_letter_deny_claim_drops_it(data_dir, monkeypatch):
+def test_cover_letter_deny_claim_drops_it(data_dir, monkeypatch, mock_render_outputs):
     """Denying the only flagged claim drops it, so the letter passes with nothing
     left to trip the guardrail."""
     c = _fabricating_client(data_dir, monkeypatch)
@@ -160,9 +158,8 @@ def test_cover_letter_deny_claim_drops_it(data_dir, monkeypatch):
             "approvals": {"approvedClaimIds": [], "deniedClaimIds": [claim_id]},
         },
     )
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 200:
-        assert r.json()["blocked"] is False
+    assert r.status_code == 200, r.text
+    assert r.json()["blocked"] is False
 
 
 def _answer_claiming_client(data_dir, monkeypatch):
@@ -182,7 +179,7 @@ def _answer_claiming_client(data_dir, monkeypatch):
     return TestClient(app)
 
 
-def test_route_threads_stored_answers_to_guardrail(data_dir, monkeypatch):
+def test_route_threads_stored_answers_to_guardrail(data_dir, monkeypatch, mock_render_outputs):
     """A claim that exists only in the stored profile answers (Agents page)
     passes: the route loads answers.yaml and hands it to build_letter."""
     from truthcv.domain.truth.answers import load as load_answers, save as save_answers
@@ -193,14 +190,8 @@ def test_route_threads_stored_answers_to_guardrail(data_dir, monkeypatch):
 
     c = _answer_claiming_client(data_dir, monkeypatch)
     r = c.post("/api/cover-letter", json={"length": "Short"})
-    # The route returns 200 for both pass and block; a 500 here can only be
-    # the (environment-dependent) PDF backend failing AFTER the guardrail
-    # passed, never a block.
-    assert r.status_code in (200, 500), r.text
-    if r.status_code == 500:
-        assert "Rendering backend unavailable" in r.json()["detail"]
-    else:
-        assert r.json()["blocked"] is False
+    assert r.status_code == 200, r.text
+    assert r.json()["blocked"] is False
 
 
 def test_route_without_stored_answers_still_blocks_answer_claims(data_dir, monkeypatch):

@@ -923,20 +923,6 @@ def claim_for_run(screening_id: str, run_id: str, lease_seconds: int) -> Screeni
         return screening
 
 
-def release_claim(screening_id: str) -> Screening | None:
-    """Give up a run's lease on a screening, e.g. after deciding not to apply."""
-    with locked(screenings_path()):
-        screenings = load_all()
-        screening = next((s for s in screenings if s.id == screening_id), None)
-        if screening is None:
-            return None
-        screening.claimed_by_run = ""
-        screening.claim_expires_at = ""
-        screening.updated_at = _now()
-        _write_all(screenings)
-        return screening
-
-
 def _mutate(screening_id: str, apply, guard=None) -> Screening | None:
     """Load, mutate one record outside EDITABLE, stamp, and write back.
 

@@ -18,7 +18,6 @@ vi.mock("../api/client", () => ({
   deletePromptFragment: vi.fn(),
   listPromptPresets: vi.fn(),
   savePromptPreset: vi.fn(),
-  deletePromptPreset: vi.fn(),
   setDefaultPromptPreset: vi.fn(),
 }));
 

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, act } from "@testing-library/react"
 import { MemoryRouter } from "react-router";
 import { getAgentConfig, getAgentStatus, getProfileAnswers, getRouting, listConnections,
   triggerAgentRun } from "../api/client";
-import type { AgentConfig, AgentStatus, ProfileAnswers } from "../api/types";
+import { makeAgentConfig, makeAgentStatus, makeProfileAnswers } from "../test/fixtures";
 import { AgentsPage } from "./AgentsPage";
 
 vi.mock("../api/client", () => ({
@@ -14,26 +14,10 @@ vi.mock("../api/client", () => ({
   triggerAgentRun: vi.fn(), updateAgentConfig: vi.fn(), saveProfileAnswers: vi.fn(),
   getSigninQueue: vi.fn().mockResolvedValue({ sites: [] }),
 }));
-function makeConfig(): AgentConfig {
-  return { mode: "full", enabled: true, blockedCompanies: [], runAt: ["09:00"],
-    runDays: ["mon"], runTimezone: "UTC", profiles: [], jobBoards: [], targetCompanies: [],
-    cooldownDays: null, cooldownDaysSameRole: null, cooldownDaysSameCompany: null,
-    maxApplicationsPerRun: null, maxPostingAgeDays: null, dorkRecency: "d", companyBoards: [],
-    locationRules: [], acceptedRoleTypes: [], rejectedRoleTypes: [] };
-}
-function makeStatus(): AgentStatus {
-  return { running: false, cancelling: false, lastStartedAt: null, lastFinishedAt: null,
-    lastExitCode: null, lastCancelled: false };
-}
 function renderAgent() {
-  vi.mocked(getAgentConfig).mockResolvedValue(makeConfig());
-  vi.mocked(getAgentStatus).mockResolvedValue(makeStatus());
-  vi.mocked(getProfileAnswers).mockResolvedValue({ phone: "", workAuthorisation: "",
-    noticePeriod: "", locationPreference: "", canonicalCvAssetId: null, name: "", email: "",
-    linkedin: "", github: "", website: "", workAuthorisationNote: "", requiresSponsorship: "",
-    authorizedNonGermanCountry: "", languages: "", highestRelevantDegree: "", otherDegree: "",
-    csDegree: "", gpa: "", gender: "", yearsOfExperience: "", currentRole: "",
-    howDidYouHear: "" } as ProfileAnswers);
+  vi.mocked(getAgentConfig).mockResolvedValue(makeAgentConfig());
+  vi.mocked(getAgentStatus).mockResolvedValue(makeAgentStatus());
+  vi.mocked(getProfileAnswers).mockResolvedValue(makeProfileAnswers());
   return render(<MemoryRouter><AgentsPage /></MemoryRouter>);
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

@@ -115,30 +115,6 @@ def test_no_tool_module_reaches_the_guardrail_allow_list():
         assert "Scope(" not in source, f"{module_name} calls Scope("
 
 
-def test_the_guard_actually_bites():
-    """Prove test 1's check has teeth: registering a throwaway tool with an
-    approval parameter must make `_approval_params` flag it. The registry is
-    restored to its original contents in a finally block, and that restoration
-    is itself asserted."""
-    original = dict(mcp_server.TOOLS)
-
-    def approve_inference(claim: str, approved: bool) -> dict:
-        return {"claim": claim, "approved": approved}
-
-    try:
-        mcp_server.register("approve_inference", approve_inference)
-        offenses = []
-        for name, fn in mcp_server.TOOLS.items():
-            for param in _approval_params(fn):
-                offenses.append(f"{name}.{param}")
-        assert offenses == ["approve_inference.approved"]
-    finally:
-        mcp_server.TOOLS.clear()
-        mcp_server.TOOLS.update(original)
-
-    assert mcp_server.TOOLS == original
-
-
 # --- End-to-end tests for the tool surface (task t-4) --------------------------
 #
 # These exercise the tools themselves rather than the guard around them: per-

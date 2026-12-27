@@ -47,34 +47,8 @@ export function claimRowLabel(finding: CompanyFinding): string {
   return known ? known.label : finding.claimLabel?.trim() || finding.claim;
 }
 
-/** One company (all spellings sharing a companyKey) and its findings. */
-export interface CompanyGroup {
-  companyKey: string;
-  company: string;
-  findings: CompanyFinding[];
-}
-
 function identity(finding: CompanyFinding): string {
   return finding.companyKey || finding.company;
-}
-
-/** Group findings by companyKey; the display name is the most recently
- * observed spelling. Sorted alphabetically by display name. Pure. */
-export function groupFindingsByCompany(findings: CompanyFinding[]): CompanyGroup[] {
-  const map = new Map<string, CompanyFinding[]>();
-  for (const finding of findings) {
-    const list = map.get(identity(finding));
-    if (list) list.push(finding);
-    else map.set(identity(finding), [finding]);
-  }
-  const groups = Array.from(map, ([companyKey, grouped]) => {
-    let newest = grouped[0];
-    for (const f of grouped) if (f.observedAt > newest.observedAt) newest = f;
-    return { companyKey, company: newest.company, findings: grouped };
-  });
-  return groups.sort((a, b) =>
-    a.company.localeCompare(b.company, undefined, { sensitivity: "base" }),
-  );
 }
 
 /** One claim row and the findings that cite a value for it. */
@@ -156,21 +130,4 @@ export function historyFor(findings: CompanyFinding[], claimRowKey?: string): Co
 export function liveFindings(findings: CompanyFinding[], claimRowKey: string): CompanyFinding[] {
   const superseded = supersededIds(findings);
   return findings.filter((f) => claimKey(f) === claimRowKey && isLive(f, superseded));
-}
-
-/** Companies whose name or any finding value contains the query
- * (case-insensitive). An empty query keeps everything. */
-export function filterCompanies(groups: CompanyGroup[], query: string): CompanyGroup[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return groups;
-  return groups.filter(
-    (g) =>
-      g.company.toLowerCase().includes(q) ||
-      g.findings.some((f) => f.value.toLowerCase().includes(q)),
-  );
-}
-
-/** Distinct display names, for the company autocomplete. */
-export function knownCompanies(groups: CompanyGroup[]): string[] {
-  return groups.map((g) => g.company);
 }

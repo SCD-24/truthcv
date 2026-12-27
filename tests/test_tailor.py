@@ -302,18 +302,6 @@ def test_extract_keywords_with_aliases_reads_object_shape(data_dir):
     assert aliases == {"Kubernetes": ["K8s"]}
 
 
-def test_extract_keywords_supports_legacy_flat_string_shape(data_dir):
-    """Legacy flat-string responses still parse and still drop junk terms."""
-
-    def router(system, messages, schema):
-        return {
-            "keywords": ["Senior Data Engineer", "ETL", "Remote in Germany", "Python"]
-        }
-
-    provider = FakeProvider(router=router)
-    assert extract_keywords("some posting", provider) == ["ETL", "Python"]
-
-
 def test_uncovered_keywords_treats_interleaved_phrasing_as_covered():
     """Interleaved natural phrasing counts as covering the keyword phrase."""
     assert _uncovered_keywords(["unit tests"], {"wrote unit and integration tests"}) == []

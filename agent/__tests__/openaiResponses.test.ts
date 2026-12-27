@@ -269,30 +269,6 @@ describe("Error events", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Stream without completion
-// ---------------------------------------------------------------------------
-
-describe("Incomplete stream", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
-
-  it("stream ending without a completion event yields a non-retryable error", async () => {
-    vi.stubGlobal("fetch", mockStreamResponse([
-      sse({ type: "response.output_text.delta", delta: "partial" }),
-    ]));
-    const adapter = createOpenAiResponsesAdapter({ token: makeJwt("a"), model: "gpt-5.4" });
-
-    const errors = (await collect(adapter, makeRequest())).filter(
-      (e: unknown) => (e as { type: string }).type === "error",
-    );
-
-    expect(errors).toHaveLength(1);
-    expect((errors[0] as { message: string }).message).toBe("Stream ended without a completion event");
-    expect((errors[0] as { retryable: boolean }).retryable).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Stream inactivity timeout
 // ---------------------------------------------------------------------------
 

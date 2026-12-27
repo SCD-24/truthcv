@@ -117,21 +117,6 @@ h3 {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.btn--primary {
-  background: var(--ink);
-  color: var(--surface);
-}
-.btn--primary:not(:disabled):hover {
-  background: #16213b;
-}
-.btn--ghost {
-  background: transparent;
-  color: var(--ink);
-  border-color: var(--line);
-}
-.btn--ghost:not(:disabled):hover {
-  border-color: var(--ink-soft);
-}
 
 .sr-only {
   position: absolute;
