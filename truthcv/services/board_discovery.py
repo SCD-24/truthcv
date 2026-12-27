@@ -80,10 +80,102 @@ _NOISE_HOSTS = (
     "intercom.io",
     "cookiebot.com",
     "onetrust.com",
+    "cookielaw.org",
+    "usercentrics.eu",
+    "usercentrics.com",
+    "cookie-script.com",
+    "consentmanager.net",
+    "didomi.io",
+    "sourcepoint.com",
+    "quantcast.com",
+    "trustarc.com",
+    "consensu.org",
+    "iubenda.com",
+    "cookieyes.com",
+    "osano.com",
+    "privacymanager.io",
+    "amplitude.com",
+    "mixpanel.com",
+    "posthog.com",
+    "newrelic.com",
+    "nr-data.net",
+    "hubspot.com",
+    "hsforms.com",
+    "stripe.com",
+    "recaptcha.net",
+    "hcaptcha.com",
     "fonts.googleapis.com",
     "fonts.gstatic.com",
     "cloudflareinsights.com",
 )
+
+_NOISE_PATH_RE = re.compile(
+    r"(?:/|^)(?:iabtcf|tcf|cmp|vendor-list|headerfooter|footer|header|navbar|navigation|menu|i18n|locales?|translations?|consent|cookies?|privacy|gdpr|manifest\.json|sitemap|favicon)(?:[./?_-]|$)",
+    re.IGNORECASE,
+)
+
+# Schema keys that identify IAB TCF / cookie-consent vendor records rather than job postings.
+_CMP_SCHEMA_KEYS = frozenset({
+    "purposes",
+    "legintpurposes",
+    "specialpurposes",
+    "cookieMaxAgeSeconds".lower(),
+    "policyurl",
+    "gvlspecificationversion",
+    "tcfpolicyversion",
+    "flexiblepurposes",
+    "specialfeatures",
+})
+
+# At least one job-domain field must appear on sample items before an endpoint
+# is treated as a job feed (prevents nav/footer link lists matching {title, url}).
+_JOB_SIGNAL_KEYS = frozenset({
+    "company",
+    "company_name",
+    "companyname",
+    "employer",
+    "organization",
+    "org",
+    "location",
+    "locationlabel",
+    "locationhint",
+    "locations",
+    "actualcity",
+    "city",
+    "workplace",
+    "remote",
+    "salary",
+    "salaryresolved",
+    "salaryrange",
+    "salary_min",
+    "salary_max",
+    "compensation",
+    "description",
+    "descriptionplain",
+    "summary",
+    "joburl",
+    "apply_url",
+    "applyurl",
+    "hostedurl",
+    "publishedat",
+    "published_at",
+    "activefrom",
+    "posted_at",
+    "dateposted",
+    "firstseen",
+    "employment",
+    "employmenttype",
+    "contract",
+    "seniority",
+    "department",
+    "category",
+    "experience",
+    "skills",
+    "technologies",
+    "language",
+    "detectedlanguage",
+    "workmode",
+})
 
 _SPEC_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -183,6 +275,38 @@ def _extract_html_api_hints(html: str, base_url: str) -> list[str]:
         if full not in found:
             found.append(full)
     return found[:4]
+
+
+def _registrable_domain(host: str) -> str:
+    parts = [p for p in (host or "").casefold().split(".") if p]
+    if len(parts) <= 2:
+        return ".".join(parts)
+    if parts[-2] in {"co", "com", "org", "net", "gov", "ac"} and len(parts[-1]) == 2:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _is_noise_xhr_url(url: str) -> bool:
+    if _STATIC_EXT_RE.search(url):
+        return True
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").casefold()
+    if any(host == noise or host.endswith(f".{noise}") for noise in _NOISE_HOSTS):
+        return True
+    if _NOISE_PATH_RE.search(parsed.path or ""):
+        return True
+    return False
+
+
+def _looks_like_job_list(rows: list[dict[str, Any]]) -> bool:
+    """Reject cookie-consent vendor lists and nav/footer arrays that lack job fields."""
+    sample_rows = rows[:5]
+    if not sample_rows:
+        return False
+    all_keys = {str(k).casefold() for row in sample_rows for k in row.keys()}
+    if all_keys & _CMP_SCHEMA_KEYS:
+        return False
+    return bool(all_keys & _JOB_SIGNAL_KEYS)
 
 
 def _find_job_list(payload: Any, prefix: str = "", depth: int = 0) -> tuple[str, list[dict[str, Any]]] | None:
@@ -360,7 +484,8 @@ def _try_json_endpoint(
         payload = json.loads(resp.text)
     except ValueError:
         return None
-    if not _find_job_list(payload):
+    located = _find_job_list(payload)
+    if not located or not _looks_like_job_list(located[1]):
         return None
 
     # 1. Try LLM synthesis + up to 1 live-verification retry (reverse-api-engineer verify loop).
@@ -460,10 +585,7 @@ def _capture_browser_xhr_urls(target_url: str) -> list[str]:
             raw_text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
             for candidate in _HTTPS_URL_RE.findall(raw_text):
                 clean = candidate.rstrip(".,);]")
-                if _STATIC_EXT_RE.search(clean):
-                    continue
-                host = (urlparse(clean).hostname or "").casefold()
-                if any(host == noise or host.endswith(f".{noise}") for noise in _NOISE_HOSTS):
+                if _is_noise_xhr_url(clean):
                     continue
                 if clean not in urls:
                     urls.append(clean)
@@ -476,10 +598,14 @@ def _capture_browser_xhr_urls(target_url: str) -> list[str]:
                 except Exception:
                     pass
 
-    # Prioritize URLs with api/job/search/graphql keywords first.
+    target_domain = _registrable_domain(urlparse(target_url).hostname or "")
+
+    # Prioritize same-site URLs and URLs with api/job/search/graphql keywords first.
     def _rank(u: str) -> int:
         low = u.lower()
         score = 0
+        if target_domain and _registrable_domain(urlparse(u).hostname or "") == target_domain:
+            score -= 4
         if "/api" in low or "api." in low or "rest." in low:
             score -= 3
         if any(k in low for k in ("job", "search", "posting", "position", "vacanc", "graphql")):
@@ -642,7 +768,7 @@ def discover_board_api(
         captured_urls = (browser_capture or _capture_browser_xhr_urls)(probe_url)
         seen = set(json_candidates)
         for xhr_url in captured_urls:
-            if xhr_url in seen:
+            if xhr_url in seen or _is_noise_xhr_url(xhr_url):
                 continue
             seen.add(xhr_url)
             found = _try_json_endpoint(http_client, xhr_url, final_url, kw, loc, prov_factory, resolve_host)
