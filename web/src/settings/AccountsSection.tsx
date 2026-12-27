@@ -110,7 +110,7 @@ function ConnectionCard({
       // If device-code flow, start polling immediately.
       if (result.flow === "device-code") {
         cancelledRef.current = false;
-        startPolling();
+        startPolling(result.intervalSeconds);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't start sign-in.");
@@ -119,7 +119,7 @@ function ConnectionCard({
     }
   }
 
-  function startPolling() {
+  function startPolling(initialIntervalSeconds?: number | null) {
     setPolling(true);
     const poll = async () => {
       if (cancelledRef.current) return;
@@ -133,7 +133,7 @@ function ConnectionCard({
           return;
         }
         // Pending — use the returned interval if provided, otherwise fall back.
-        const intervalMs = (result.intervalSeconds ?? login?.intervalSeconds ?? 5) * 1000;
+        const intervalMs = (result.intervalSeconds ?? initialIntervalSeconds ?? 5) * 1000;
         pollTimerRef.current = window.setTimeout(poll, intervalMs);
       } catch (e) {
         if (cancelledRef.current) return;

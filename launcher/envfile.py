@@ -160,7 +160,7 @@ def set_value(env_path: Path, key: str, value: str) -> Path:
         stripped = line.strip()
         if stripped.startswith("#") or "=" not in stripped:
             continue
-        if stripped.partition("=")[0].strip() == key:
+        if _strip_export(stripped).partition("=")[0].strip() == key:
             lines[index] = f"{key}={value}"
             break
     else:

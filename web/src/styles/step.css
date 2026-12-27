@@ -564,7 +564,7 @@
 }
 
 /* Each claim branches off the spine. */
-.claim {
+.trace__list .claim {
   position: relative;
   display: flex;
   align-items: center;
@@ -579,13 +579,13 @@
   transition: border-color var(--dur-fast) var(--ease),
     transform var(--dur-fast) var(--ease);
 }
-.claim:hover {
+.trace__list .claim:hover {
   border-color: var(--ink-soft);
   transform: translateX(1px);
 }
 
 /* Branch tick from spine to card. */
-.claim::before {
+.trace__list .claim::before {
   content: "";
   position: absolute;
   left: -27px;
@@ -594,7 +594,7 @@
   border-top: 2px solid var(--attest);
 }
 /* Node dot on the spine. */
-.claim::after {
+.trace__list .claim::after {
   content: "";
   position: absolute;
   left: -31px;
@@ -606,16 +606,16 @@
   background: var(--attest);
 }
 /* Untraced claim: the link is broken until the user confirms it. */
-.claim--inferred::before {
+.trace__list .claim--inferred::before {
   border-top-style: dashed;
   border-top-color: var(--flag);
 }
-.claim--inferred::after {
+.trace__list .claim--inferred::after {
   background: var(--surface);
   border: 2px solid var(--flag);
 }
 
-.claim__text {
+.trace__list .claim__text {
   font-weight: var(--w-medium);
 }
 
@@ -649,17 +649,17 @@
     transform: scaleY(0);
     animation: trace-spine var(--dur-slow) var(--ease) 100ms forwards;
   }
-  .claim {
+  .trace__list .claim {
     opacity: 0;
     animation: trace-claim var(--dur) var(--ease) forwards;
   }
-  .claim:nth-child(2) {
+  .trace__list .claim:nth-child(2) {
     animation-delay: 260ms;
   }
-  .claim:nth-child(3) {
+  .trace__list .claim:nth-child(3) {
     animation-delay: 380ms;
   }
-  .claim:nth-child(4) {
+  .trace__list .claim:nth-child(4) {
     animation-delay: 500ms;
   }
 }

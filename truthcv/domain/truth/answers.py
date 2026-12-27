@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from truthcv.infra.storage import atomic_write_text, data_dir
+from truthcv.infra.storage import atomic_write_bytes, atomic_write_text, data_dir
 
 
 @dataclass
@@ -166,10 +166,7 @@ def register_canonical_cv(source: str | Path) -> Answers:
     if not src.is_file():
         raise FileNotFoundError(f"Canonical CV source not found: {src}")
     name = f"canonical_cv{src.suffix}"
-    dest = data_dir() / name
-    tmp = dest.with_suffix(dest.suffix + ".tmp")
-    tmp.write_bytes(src.read_bytes())
-    tmp.replace(dest)
+    atomic_write_bytes(data_dir() / name, src.read_bytes())
     answers = load()
     answers.canonical_cv_asset_id = name
     return save(answers)

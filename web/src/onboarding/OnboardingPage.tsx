@@ -122,6 +122,10 @@ export function OnboardingPage({ onComplete }: { onComplete: () => void }) {
     );
   }
 
+  if (error && !current) {
+    return <Alert severity="error">{error}</Alert>;
+  }
+
   // All steps done (onComplete already called) — nothing left to render.
   return null;
 }

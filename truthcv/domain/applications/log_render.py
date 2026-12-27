@@ -28,12 +28,11 @@ do the same.
 
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path
 
 from truthcv.domain.companyresearch.model import claim_key
 from truthcv.domain.companyresearch.store import superseded_ids
+from truthcv.infra.storage import atomic_write_text
 
 from .model import Application
 
@@ -329,23 +328,5 @@ def write_log(
             + ", ".join(unaccounted)
         )
 
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=target_path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as handle:
-            handle.write(rendered)
-        os.replace(temp_name, target_path)
-    except BaseException:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
-        raise
-    # mkstemp creates 0600 and os.replace preserves it, which would leave the
-    # log unreadable to the human it exists for — the whole point of keeping a
-    # plain-text account outside the application. 0644 matches every other file
-    # already on the data volume (applications.json, answers.yaml and the
-    # rendered documents are all 0644 root-owned), so this follows the volume's
-    # existing posture rather than making the log a special case. That posture
-    # is worth revisiting, but tightening only this file while the ledger it is
-    # rendered from sits beside it at 0644 would buy nothing.
-    os.chmod(target_path, 0o644)
+    atomic_write_text(target_path, rendered, mode=0o644)
     return target_path
