@@ -200,11 +200,11 @@ export interface LoopConfig {
   maxTurns: number;
   /** Cap on consecutive malformed-tool-call reflection retries. Defaults to 3. */
   maxConsecutiveReflections?: number;
-  /** Ceiling on any single retry backoff delay, in ms. Defaults to 60000. */
+  /** Ceiling on any single retry backoff delay, in ms. Defaults to {@link DEFAULT_MAX_RETRY_DELAY_MS} (300000). */
   maxRetryDelayMs?: number;
   /** Cap on CONSECUTIVE context-overflow compactions. Defaults to 3. */
   maxOverflowCompactions?: number;
-  /** Cap on consecutive retryable-error retries within one turn. Defaults to 8. */
+  /** Cap on consecutive retryable-error retries within one turn. Defaults to {@link DEFAULT_MAX_CONSECUTIVE_RETRIES} (12). */
   maxConsecutiveRetries?: number;
   /** Cap on CONSECUTIVE turns that returned no content and no tool calls,
    * each of which is nudged rather than ended on. Defaults to 3. */

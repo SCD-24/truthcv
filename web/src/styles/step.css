@@ -168,16 +168,6 @@
   font-size: var(--step--1);
   color: var(--ink-soft);
 }
-.group__note {
-  color: var(--ink-soft);
-  font-size: var(--step--1);
-  max-width: 60ch;
-}
-.group__items {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
 
 /* Structured review: an editable card per experience / education. */
 .exp {
@@ -254,38 +244,6 @@
   gap: var(--space-3);
   box-shadow: var(--shadow-card);
 }
-.entry__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.entry__kind {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-.entry__value {
-  width: 100%;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: var(--space-2);
-  color: var(--ink);
-  font-size: var(--step-1);
-  font-family: var(--font-body);
-}
-.entry__value:hover {
-  border-color: var(--line);
-}
-.entry__value:focus-visible {
-  border-color: var(--focus);
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
 .entry__remove {
   background: none;
   border: 0;
@@ -306,10 +264,6 @@
   gap: var(--space-2);
   align-items: center;
   margin-bottom: var(--space-2);
-}
-.btn--sm {
-  font-size: var(--step--1);
-  padding: var(--space-2) var(--space-3);
 }
 
 /* The summary is the one profile field the guardrail checks — the attest accent
@@ -398,11 +352,6 @@
   color: var(--flag);
 }
 
-.entry__meta {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
 .row {
   display: flex;
   gap: var(--space-2);
@@ -414,39 +363,6 @@
   padding: var(--space-3) var(--space-4);
   font-size: var(--step--1);
   margin-bottom: var(--space-4);
-}
-.notice--error {
-  color: var(--flag);
-  background: var(--flag-wash);
-}
-.notice--warn {
-  color: var(--flag);
-  background: var(--flag-wash);
-}
-.notice--ok {
-  color: var(--attest);
-  background: var(--attest-wash);
-}
-.field__hint {
-  color: var(--ink-soft);
-  font-size: var(--step--1);
-  line-height: 1.45;
-}
-
-/* Cover-letter section on the download step */
-.coverletter {
-  margin-top: var(--space-8);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--line);
-}
-.coverletter__title {
-  font-family: var(--font-display);
-  font-size: var(--step-2);
-  color: var(--ink);
-}
-.coverletter__lede {
-  color: var(--ink-soft);
-  margin: var(--space-2) 0 var(--space-5);
 }
 .choice-group {
   display: flex;

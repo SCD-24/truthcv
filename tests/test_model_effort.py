@@ -152,31 +152,7 @@ def client(data_dir, monkeypatch):
 
 
 class TestModelListEffortAnnotation:
-    """POST /models and GET /auth/{provider}/models return effortLevels per model."""
-
-    def test_post_models_annotates_effort(self, client, monkeypatch):
-        """Anthropic's list_models is stubbed; the route annotates effort levels."""
-        import truthcv.integrations.providers.anthropic_provider as ap
-
-        monkeypatch.setattr(
-            ap.AnthropicProvider,
-            "__init__",
-            lambda self, **kw: setattr(self, "_noop", True),
-        )
-        monkeypatch.setattr(
-            ap.AnthropicProvider,
-            "list_models",
-            lambda self: [
-                {"id": "claude-opus-4-8", "label": "Claude Opus 4"},
-                {"id": "claude-3-haiku-20240307", "label": "Haiku (legacy)"},
-            ],
-        )
-        r = client.post("/api/models", json={"activeProvider": "anthropic", "apiKey": "sk-1"})
-        assert r.status_code == 200
-        models = {m["id"]: m for m in r.json()["models"]}
-        assert models["claude-opus-4-8"]["effortLevels"] == ["low", "medium", "high"]
-        # claude-3-haiku (not in 3.5/3.7/4 family) — no effort support
-        assert models["claude-3-haiku-20240307"]["effortLevels"] == []
+    """GET /auth/{provider}/models returns effortLevels per model."""
 
     def test_get_connection_models_annotates_effort(self, client, monkeypatch):
         """GET /auth/codex/models returns effortLevels from the capability map."""

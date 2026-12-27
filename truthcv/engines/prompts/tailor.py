@@ -144,7 +144,7 @@ def cv_standard(
     )
 
 
-_CV_STANDARD = cv_standard()
+# Module-level style rules are built on demand via cv_standard()/cv_anti_tell_rules().
 
 
 def _cv_humanizer_rules() -> str:
@@ -187,7 +187,6 @@ def cv_anti_tell_rules(vocabulary: DomainVocabulary = DEFAULT_VOCABULARY) -> str
     )
 
 
-_CV_ANTI_TELL_RULES = cv_anti_tell_rules()
 
 
 def select_system(

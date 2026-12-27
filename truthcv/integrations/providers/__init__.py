@@ -12,23 +12,16 @@ from __future__ import annotations
 
 import logging
 
-from .base import LLMProvider, Message, ProviderError
+from .base import LLMProvider, ProviderError
 
 __all__ = [
-    "LLMProvider", "Message", "ProviderError",
+    "LLMProvider", "ProviderError",
     "build_connection_provider", "get_provider", "reset_provider",
 ]
 
 _cache: dict[tuple[str, str | None, str, str], LLMProvider] = {}
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-
-# The same host, one path segment shorter, and deliberately so. The OpenAI SDK
-# is given a base that already includes /v1 and appends "/chat/completions";
-# the claude CLI is given ANTHROPIC_BASE_URL and appends "/v1/messages" itself,
-# so handing it the /v1 form yields .../api/v1/v1/messages and every request
-# fails. Do not "fix" these to match.
-ANTHROPIC_COMPAT_OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 
 _log = logging.getLogger(__name__)
 

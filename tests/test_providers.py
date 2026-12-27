@@ -49,7 +49,7 @@ def test_get_provider_uses_secrets_credentials(data_dir, monkeypatch):
     from truthcv.integrations.providers import get_provider, reset_provider
 
     monkeypatch.setenv("ENCRYPTION_KEY", "h2oN5GQVeWVhciVjWNImtAmWFyPGlrWvDCq8vXuqfmo=")
-    from truthcv.adapters.http import secrets as sec
+    from truthcv.infra import secretstore as sec
 
     sec.write_secrets({"activeProvider": "anthropic", "anthropicApiKey": "sk-ant-1"})
     reset_provider()

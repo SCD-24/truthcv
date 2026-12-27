@@ -111,17 +111,6 @@ def create(fields: dict) -> Application:
     return app
 
 
-def find_by_screening(screening_id: str) -> Application | None:
-    """The first application tied to this screening_id, or None.
-
-    A plain read, no lock (mirrors ``get``). An empty ``screening_id`` never
-    matches a real record, so return None without loading anything.
-    """
-    if not screening_id:
-        return None
-    return next((a for a in load_all() if a.screening_id == screening_id), None)
-
-
 def create_for_screening(fields: dict, screening_id: str) -> tuple[Application, bool]:
     """Create an application for a screening, at most once per screening_id.
 

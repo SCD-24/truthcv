@@ -17,7 +17,6 @@ import {
   listPendingApprovals,
   listPromptPresets,
   listRejectedPage,
-  listScreenings,
   saveScreeningLetter,
   setScreeningApproval,
   setScreeningPostingText,
@@ -31,7 +30,6 @@ vi.mock("../api/client", () => ({
   listPendingApprovals: vi.fn(),
   listApprovedApplications: vi.fn(),
   listRejectedPage: vi.fn(),
-  listScreenings: vi.fn(),
   listAppliedScreenings: vi.fn(),
   listContradictions: vi.fn(),
   setScreeningApproval: vi.fn(),
@@ -1158,13 +1156,6 @@ describe("ApprovalsPage rejected tab paging", () => {
     await renderPage([]);
     clickTab(/rejected/i);
     expect(await screen.findByText(/rejected page down/)).toBeTruthy();
-  });
-
-  it("never downloads every screening", async () => {
-    await renderPage([], [], { didNotPass: agentRows(1) });
-    clickTab(/rejected/i);
-    await screen.findByText("Co 0");
-    expect(listScreenings).not.toHaveBeenCalled();
   });
 });
 

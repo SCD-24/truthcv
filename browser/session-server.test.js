@@ -320,37 +320,6 @@ test("close() during the open() reservation window is refused, not applied", asy
   assert.strictEqual(m.state().url, "https://example.com/login");
 });
 
-test("evict() during the open() reservation window is refused, not applied", async () => {
-  let resolveIdle;
-  const idlePromise = new Promise((resolve) => {
-    resolveIdle = resolve;
-  });
-  let launchCount = 0;
-  const proc = { pid: 4242, kill() { this.killed = true; }, killed: false };
-  const m = manager({
-    supervisorIdle: () => idlePromise,
-    launch: () => {
-      launchCount += 1;
-      return proc;
-    },
-  });
-
-  const openPromise = m.open("https://example.com/login");
-
-  const evictResult = m.evict();
-  assert.strictEqual(evictResult.evicting, false);
-  assert.strictEqual(evictResult.reserving, true);
-  // No deadline was stamped on the reservation.
-  assert.strictEqual(m.state().evictDeadline, null);
-
-  resolveIdle(true);
-  const openResult = await openPromise; // must not reject
-
-  assert.strictEqual(openResult.ok, true);
-  assert.strictEqual(launchCount, 1);
-  assert.strictEqual(m.state().open, true);
-});
-
 test("an evict during the reservation window is applied once the session is real", async () => {
   // The run's eviction must not be lost just because it arrived while open()
   // was still awaiting its preconditions. Dropping it costs a whole run: the

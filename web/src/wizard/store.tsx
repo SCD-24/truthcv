@@ -44,9 +44,6 @@ export type Bootstrap = "pending" | "ready" | "error";
  */
 interface WizardState {
   truth: TruthDoc;
-  posting: string;
-  /** Whether a profile PDF is already saved server-side (skip re-upload). */
-  hasProfile: boolean;
   /** First-run onboarding progress fetched at startup (null until resolved). */
   onboarding: OnboardingState | null;
   /** Resolved startup gate; "ready" once onboarding state is known. */
@@ -57,8 +54,6 @@ interface WizardState {
 
 const initialState: WizardState = {
   truth: emptyTruth,
-  posting: "",
-  hasProfile: false,
   onboarding: null,
   bootstrap: "pending",
   loading: false,
@@ -69,8 +64,6 @@ type Action =
   | { type: "loading" }
   | { type: "error"; error: string | null }
   | { type: "setTruth"; truth: TruthDoc }
-  | { type: "setPosting"; posting: string }
-  | { type: "setHasProfile"; hasProfile: boolean }
   | { type: "setOnboarding"; onboarding: OnboardingState | null }
   | { type: "setBootstrap"; bootstrap: Bootstrap };
 
@@ -82,10 +75,6 @@ function reducer(state: WizardState, action: Action): WizardState {
       return { ...state, loading: false, error: action.error };
     case "setTruth":
       return { ...state, truth: action.truth, loading: false, error: null };
-    case "setPosting":
-      return { ...state, posting: action.posting };
-    case "setHasProfile":
-      return { ...state, hasProfile: action.hasProfile };
     case "setOnboarding":
       return { ...state, onboarding: action.onboarding };
     case "setBootstrap":
@@ -97,7 +86,6 @@ function reducer(state: WizardState, action: Action): WizardState {
 
 interface WizardApi extends WizardState {
   setTruth: (truth: TruthDoc) => void;
-  setPosting: (posting: string) => void;
   /** Replace the onboarding state (e.g. after an updateOnboarding() call). */
   setOnboarding: (onboarding: OnboardingState | null) => void;
   /** Run an async task, driving loading/error and returning its result or null. */
@@ -140,7 +128,6 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     const settle = (onboarding: OnboardingState) => {
       if (!alive) return;
       dispatch({ type: "setOnboarding", onboarding });
-      dispatch({ type: "setHasProfile", hasProfile: onboarding.hasProfile });
       dispatch({ type: "setBootstrap", bootstrap: "ready" });
       if (onboarding.hasProfile) {
         // Background: populate truth for the Review step. Non-blocking — a
@@ -167,7 +154,6 @@ export function WizardProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       setTruth: (truth) => dispatch({ type: "setTruth", truth }),
-      setPosting: (posting) => dispatch({ type: "setPosting", posting }),
       setOnboarding: (onboarding) => dispatch({ type: "setOnboarding", onboarding }),
       run,
       retryBootstrap: () => loadBootstrap(),

@@ -67,7 +67,7 @@ def test_extract_route_passes_task_name(data_dir, monkeypatch):
     assert "truth_extract" in asked
 
 
-def test_routes_pass_task_names(data_dir, monkeypatch):
+def test_routes_pass_task_names(data_dir, monkeypatch, mock_render_outputs):
     """The API handlers hand get_provider their task name (patched at the
     truthcv.adapters.http.routes seam, the same one existing tests patch)."""
     asked: list[str | None] = []
@@ -110,5 +110,5 @@ def test_routes_pass_task_names(data_dir, monkeypatch):
 
     client = TestClient(app)
     r = client.post("/api/cover-letter", json={"length": "Short"})
-    assert r.status_code in (200, 500), r.text
+    assert r.status_code == 200, r.text
     assert "cover_letter" in asked

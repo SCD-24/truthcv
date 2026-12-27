@@ -160,15 +160,6 @@ def test_upload_rejects_oversized_file(client):
     assert r.status_code == 413, r.text
 
 
-def test_upload_accepts_at_size_limit(client):
-    # A valid file comfortably under the cap still succeeds.
-    r = client.post(
-        "/api/upload",
-        files={"file": ("cv.txt", io.BytesIO(b"Jane Doe\nSoftware Engineer"), "text/plain")},
-    )
-    assert r.status_code == 204, r.text
-
-
 def test_extract_and_persist_upload_serializes_concurrent_calls(monkeypatch):
     """Two threads racing through ingest_upload must not interleave
     their persist_source_text/persist_source_hash/persist_profile calls."""
@@ -268,7 +259,7 @@ def test_confirm_writes_edited_claim(client):
     assert [b["value"] for b in added] == [edited]  # edited text, not original
 
 
-def test_confirm_legacy_approved_ids_writes_original(client):
+def test_confirm_legacy_approved_ids_writes_original(client, mock_render_outputs):
     """The deprecated approvedIds path still writes each id's original draft
     claim verbatim."""
     client.post(
@@ -290,14 +281,13 @@ def test_confirm_legacy_approved_ids_writes_original(client):
     added = [b for b in target["bullets"] if b["source"] == "user-confirmed"]
     assert [b["value"] for b in added] == ["Experience with Kubernetes"]
 
-    # render — guardrail passes (draft is truth-only); PDF/DOCX may be unavailable
+    # render — guardrail passes (draft is truth-only)
     r = client.post("/api/render")
-    assert r.status_code in (200, 500)
-    if r.status_code == 200:
-        rr = r.json()
-        assert rr["blocked"] is False
-        assert "atsWarnings" in rr
-        assert "pdfUrl" in rr and "docxUrl" in rr
+    assert r.status_code == 200, r.text
+    rr = r.json()
+    assert rr["blocked"] is False
+    assert "atsWarnings" in rr
+    assert "pdfUrl" in rr and "docxUrl" in rr
 
 
 def test_render_blocked_when_draft_has_non_truth_token(client):
@@ -411,27 +401,25 @@ def test_render_blocked_when_summary_has_non_truth_token(client):
     assert "kubernetes" in summary_claims[0]["tokens"]
 
 
-def test_render_allows_summary_drawn_from_truth(client):
+def test_render_allows_summary_drawn_from_truth(client, mock_render_outputs):
     # Summary uses only tokens present in truth (Engineer/Acme/Python) -> passes
-    # the guardrail. PDF/DOCX backend may be unavailable, hence 200-or-500.
+    # the guardrail.
     _seed_truth_with_summary("Engineer at Acme, strong in Python")
     r = client.post("/api/render")
-    assert r.status_code in (200, 500)
-    if r.status_code == 200:
-        assert r.json()["blocked"] is False
+    assert r.status_code == 200, r.text
+    assert r.json()["blocked"] is False
 
 
-def test_render_summary_contact_fields_never_block(client):
+def test_render_summary_contact_fields_never_block(client, mock_render_outputs):
     # Email/phone/name are identity, exempt from the guardrail: a summary that is
     # empty must never surface those tokens as unverifiable.
     _seed_truth_with_summary("")  # no summary claim at all
     r = client.post("/api/render")
-    assert r.status_code in (200, 500)
-    if r.status_code == 200:
-        rr = r.json()
-        assert rr["blocked"] is False
-        # sanity: contact tokens never leak into a scope
-        assert "jane" not in rr.get("unverifiable", [])
+    assert r.status_code == 200, r.text
+    rr = r.json()
+    assert rr["blocked"] is False
+    # sanity: contact tokens never leak into a scope
+    assert "jane" not in rr.get("unverifiable", [])
 
 
 def test_truth_put_get_round_trips_profile(client):

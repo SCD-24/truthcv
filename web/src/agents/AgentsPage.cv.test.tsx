@@ -9,7 +9,12 @@ import {
   listConnectionModels,
   listConnections,
 } from "../api/client";
-import type { AgentConfig, ConnectionList, ProfileAnswers, Routing } from "../api/types";
+import type { ConnectionList, ProfileAnswers } from "../api/types";
+import {
+  makeAgentConfig as makeConfig,
+  makeProfileAnswers as makeAnswers,
+  makeRouting,
+} from "../test/fixtures";
 import { AgentsPage } from "./AgentsPage";
 
 /** Mirrors AgentsPage.profiles.test.tsx's boundary choice — mock the API client
@@ -29,66 +34,6 @@ vi.mock("../api/client", () => ({
   listRuns: vi.fn().mockResolvedValue({ runs: [], total: 0, limit: 5, offset: 0 }),
   getSigninQueue: vi.fn().mockResolvedValue({ sites: [] }),
 }));
-
-function makeConfig(): AgentConfig {
-  return {
-    mode: "full",
-    enabled: true,
-    blockedCompanies: [],
-    runAt: ["09:00"],
-    runDays: ["mon"],
-    runTimezone: "UTC",
-    profiles: [],
-    jobBoards: [],
-    targetCompanies: [],
-    cooldownDays: null,
-    cooldownDaysSameRole: null,
-    cooldownDaysSameCompany: null,
-    maxApplicationsPerRun: null,
-    maxPostingAgeDays: null,
-    dorkRecency: "d",
-    companyBoards: [],
-    locationRules: [],
-    acceptedRoleTypes: [],
-    rejectedRoleTypes: [],
-  };
-}
-
-function makeAnswers(overrides: Partial<ProfileAnswers> = {}): ProfileAnswers {
-  return {
-    phone: "",
-    workAuthorisation: "",
-    noticePeriod: "",
-    locationPreference: "",
-    canonicalCvAssetId: null,
-    name: "",
-    email: "",
-    linkedin: "",
-    github: "",
-    website: "",
-    workAuthorisationNote: "",
-  requiresSponsorship: "",
-    authorizedNonGermanCountry: "",
-    languages: "",
-    highestRelevantDegree: "",
-    otherDegree: "",
-    csDegree: "",
-    gpa: "",
-    gender: "",
-    yearsOfExperience: "",
-    currentRole: "",
-    howDidYouHear: "",
-    ...overrides,
-  };
-}
-
-function makeRouting(): Routing {
-  return {
-    tasks: {},
-    agent: null,
-    default: null,
-  };
-}
 
 async function renderLoaded(answers: ProfileAnswers) {
   const connections: ConnectionList = { encryptionAvailable: true, connections: [] };

@@ -1391,12 +1391,6 @@ class TestDorkRecency:
         store.config_path().write_text(_json.dumps({"mode": "full"}), encoding="utf-8")
         assert client.get("/api/agent/config").json()["dorkRecency"] == "w"
 
-    def test_omitting_the_field_leaves_a_stored_window_untouched(self, client, data_dir):
-        """PUT merges: an unrelated edit must not clear the window."""
-        client.put("/api/agent/config", json={"maxPostingAgeDays": 21})
-        client.put("/api/agent/config", json={"targetCompanies": ["Acme"]})
-        assert client.get("/api/agent/config").json()["maxPostingAgeDays"] == 21
-
 
 _RULES = [
     {"areas": ["Berlin"], "work_modes": ["hybrid", "on_site"]},

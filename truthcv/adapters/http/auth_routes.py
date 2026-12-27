@@ -61,15 +61,6 @@ def start_connection_login(provider: str) -> StartLoginResult:
     return StartLoginResult.model_validate(connections_service.start_login(provider))
 
 
-# Specific route must come BEFORE the generic /{provider}/complete to avoid
-# FastAPI matching /api/auth/claude/complete against the general pattern.
-@router.post("/auth/claude/complete", response_model=ConnectionStatus)
-def complete_claude_login_alias(body: CompleteLoginRequest) -> ConnectionStatus:
-    """Deprecated: delegates to the generic /complete handler. Retained so a
-    deployed web bundle from before this change does not break mid-deploy."""
-    return _complete_login("claude", body)
-
-
 @router.post("/auth/{provider}/complete", response_model=ConnectionStatus)
 def _complete_login(provider: str, body: CompleteLoginRequest) -> ConnectionStatus:
     connections_service.complete_login(provider, body.code)

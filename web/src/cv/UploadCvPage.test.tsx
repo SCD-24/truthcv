@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import {
   extractTruth,
   getOnboarding,
-  getProfile,
   getTruth,
   saveTruth,
   updateOnboarding,
@@ -17,7 +16,6 @@ import { UploadCvPage } from "./UploadCvPage";
 vi.mock("../api/client", () => ({
   extractTruth: vi.fn(),
   getOnboarding: vi.fn(),
-  getProfile: vi.fn(),
   getTruth: vi.fn(),
   saveTruth: vi.fn(),
   updateOnboarding: vi.fn(),
@@ -57,13 +55,11 @@ function renderPage(onDone = vi.fn()) {
 
 describe("UploadCvPage", () => {
   it("opens on Upload", async () => {
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
     renderPage();
     expect(await screen.findByText("Drop your CV here")).toBeTruthy();
   });
 
   it("accepts a DOCX file with no error", async () => {
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
     renderPage();
     await screen.findByText("Drop your CV here");
 
@@ -78,7 +74,6 @@ describe("UploadCvPage", () => {
   });
 
   it("rejects an unsupported extension with the four-format error", async () => {
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
     renderPage();
     await screen.findByText("Drop your CV here");
 
@@ -92,7 +87,6 @@ describe("UploadCvPage", () => {
   });
 
   it("shows Review after a successful upload", async () => {
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
     vi.mocked(uploadCv).mockResolvedValue(undefined);
     vi.mocked(extractTruth).mockResolvedValue(emptyTruth());
     vi.mocked(getTruth).mockResolvedValue(emptyTruth());
@@ -108,7 +102,6 @@ describe("UploadCvPage", () => {
   });
 
   it("marks the CV reviewed and calls onDone when Review is saved", async () => {
-    vi.mocked(getProfile).mockResolvedValue({ hasProfile: false });
     vi.mocked(uploadCv).mockResolvedValue(undefined);
     vi.mocked(extractTruth).mockResolvedValue(emptyTruth());
     vi.mocked(saveTruth).mockResolvedValue(undefined);

@@ -16,7 +16,6 @@ vi.mock("../api/client", () => ({
     tourSeenAt: "2024-01-01T00:00:00.000Z",
     complete: true,
   }),
-  getProfile: vi.fn().mockResolvedValue({ hasProfile: true }),
   // WizardProvider's bootstrap effect calls extractTruth() whenever
   // hasProfile is true (as it is above) — leaving it unmocked means it
   // returns undefined and `.then()` throws, producing an unhandled

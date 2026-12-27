@@ -20,44 +20,7 @@
   gap: var(--space-5);
   text-align: center;
 }
-.boot__dot {
-  position: relative;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--ink);
-}
-.boot__dot::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  width: 2px;
-  height: 40px;
-  margin-left: -1px;
-  background: var(--attest);
-  transform-origin: top center;
-}
-.boot__text {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .boot__dot::after {
-    transform: scaleY(0);
-    animation: boot-spine 900ms var(--ease) infinite alternate;
-  }
-}
-@keyframes boot-spine {
-  to {
-    transform: scaleY(1);
-  }
-}
-/* Rail is the full-height sidebar; the stage fills the main column. The
-   Settings control now lives docked at the bottom of the rail. */
+/* Rail is the full-height sidebar; the stage fills the main column. */
 .rail {
   grid-column: 1;
   grid-row: 1;
@@ -117,32 +80,6 @@
   font-size: var(--step--1);
   line-height: 1.5;
 }
-.rail__settings {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  align-self: flex-start;
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--ink-soft);
-  font: inherit;
-  font-family: var(--font-display);
-  font-weight: var(--w-medium);
-  font-size: var(--step--1);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease);
-}
-.rail__settings:hover {
-  color: var(--ink);
-  border-color: var(--ink-soft);
-}
-.rail__gear {
-  font-size: 1.05em;
-  line-height: 1;
-}
 
 /* ---- Stage ---- */
 .stage {
@@ -178,29 +115,13 @@
   flex-wrap: wrap;
 }
 
-/* Step content enters deliberately (one motion, honours reduced-motion) */
-.stage__step {
-  animation: stage-in var(--dur) var(--ease) both;
-}
-@keyframes stage-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 /* ---- Responsive: rail collapses to a top progress strip ---- */
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto 1fr;
   }
-  /* Single-column stack: rail strip on top, stage, then footer. Reset the
-     desktop row-span so the rail no longer covers the stage. */
+  /* Single-column stack: rail strip on top, stage below. */
   .rail {
     grid-column: 1;
     grid-row: 1;
@@ -208,10 +129,6 @@
   .shell > .stage {
     grid-column: 1;
     grid-row: 2;
-  }
-  .footer {
-    grid-column: 1;
-    grid-row: 3;
   }
   .rail {
     position: static;

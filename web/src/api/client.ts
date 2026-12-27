@@ -8,8 +8,6 @@ import type {
   RenderResult,
   ModelInfo,
   ModelList,
-  SettingsStatus,
-  SettingsUpdate,
   JevSettings,
   JevSettingsUpdate,
   GmailStartResult,
@@ -19,7 +17,6 @@ import type {
   GmailDismissResult,
   GmailAcceptResult,
   TestResult,
-  ProfileStatus,
   OnboardingState,
   OnboardingUpdate,
   ProfileAnswers,
@@ -38,7 +35,6 @@ import type {
   ClearRejectedResult,
   ScreeningLedgerPage,
   CoverLetterDraft,
-  CooldownStatus,
   AgentConfig,
   AgentConfigUpdate,
   AgentStatus,
@@ -63,7 +59,6 @@ import type {
   ClaimType,
   ContradictionGroup,
   RunPage,
-  RunRecord,
 } from "./types";
 import { errorDetailToMessage } from "./errorDetail";
 
@@ -243,11 +238,6 @@ export function render(
   });
 }
 
-/** Whether a profile PDF is already saved on the server. */
-export function getProfile(): Promise<ProfileStatus> {
-  return request("/api/profile");
-}
-
 /** First-run onboarding progress: provider setup, profile, CV review, tour. */
 export function getOnboarding(): Promise<OnboardingState> {
   return request("/api/onboarding");
@@ -271,39 +261,6 @@ export function getProfileAnswers(): Promise<ProfileAnswers> {
 export function saveProfileAnswers(body: ProfileAnswersUpdate): Promise<ProfileAnswers> {
   return request("/api/profile/answers", {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-/** Read non-secret provider settings status. */
-export function getSettings(): Promise<SettingsStatus> {
-  return request("/api/settings");
-}
-
-/** Save provider settings (encrypted at rest). Returns fresh status. */
-export function saveSettings(body: SettingsUpdate): Promise<SettingsStatus> {
-  return request("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-/** List the selected provider's models, pulled live from its API/SDK. Uses a
- * typed-but-unsaved key/host if present, else the saved credential. */
-export function listModels(body: SettingsUpdate): Promise<ModelInfo[]> {
-  return request<ModelList>("/api/models", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  }).then((r) => r.models);
-}
-
-/** Test the provider connection with saved/submitted credentials. */
-export function testConnection(body: SettingsUpdate): Promise<TestResult> {
-  return request("/api/settings/test", {
-    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -479,12 +436,6 @@ export function saveApplicationCoverLetter(
   });
 }
 
-/** Every job the application agent has screened, most recent first — the
- * record of what it rejected (and why) and what stays in cooldown. */
-export function listScreenings(): Promise<ScreeningRecord[]> {
-  return request("/api/screenings");
-}
-
 /** One page of the screening ledger, newest first, without posting text.
  * `blockedOnly` keeps only postings the agent could not read. */
 export function listScreeningLedgerPage(opts: {
@@ -525,11 +476,6 @@ export function listApprovedApplications(): Promise<ScreeningRecord[]> {
   return request("/api/screenings?approval=approved");
 }
 
-/** Every sourced company research finding, newest observed first. */
-export function listCompanyFindings(): Promise<CompanyFinding[]> {
-  return request("/api/company-findings");
-}
-
 /** One page of companies with their findings, sorted by display name. A
  * non-blank `q` matches a company name or any finding value; `needsReview`
  * keeps only companies with an open contradiction. */
@@ -546,11 +492,6 @@ export function listCompanyGroupsPage(opts: {
   if (opts.needsReview) params.set("needs_review", "true");
   const qs = params.toString();
   return request<CompanyGroupPage>(`/api/company-findings/companies${qs ? `?${qs}` : ""}`);
-}
-
-/** Every finding recorded for one company. */
-export function listCompanyFindingsFor(company: string): Promise<CompanyFinding[]> {
-  return request("/api/company-findings/" + encodeURIComponent(company));
 }
 
 /** Open contradiction groups; narrowed to one company, or across all of them. */
@@ -754,13 +695,6 @@ export function bulkDeleteScreenings(
   });
 }
 
-/** Whether `company` (optionally narrowed by `role`) is currently in cooldown. */
-export function getCooldown(company: string, role?: string): Promise<CooldownStatus> {
-  const params = new URLSearchParams({ company });
-  if (role) params.set("role", role);
-  return request(`/api/cooldown?${params.toString()}`);
-}
-
 /** Read the agent configuration. */
 export function getAgentConfig(): Promise<AgentConfig> {
   return request("/api/agent/config");
@@ -800,11 +734,6 @@ export function listRuns(limit?: number, offset?: number): Promise<RunPage> {
   if (offset) params.set("offset", String(offset));
   const qs = params.toString();
   return request<RunPage>(`/api/runs${qs ? `?${qs}` : ""}`);
-}
-
-/** A single run record, or throws (404) if no run with this id was recorded. */
-export function getRun(id: string): Promise<RunRecord> {
-  return request(`/api/runs/${encodeURIComponent(id)}`);
 }
 
 /** Stop a running run: signals it through the supervisor when it is live
@@ -854,12 +783,6 @@ export function pollLogin(provider: string): Promise<PollLoginResult> {
   return request(`/api/auth/${provider}/poll`, { method: "POST" });
 }
 
-/** @deprecated Use completeLogin('claude', code) instead. Retained so call sites
- * that haven't migrated still work against the /api/auth/claude/complete alias. */
-export function completeClaudeLogin(code: string): Promise<ConnectionStatus> {
-  return completeLogin("claude", code);
-}
-
 /** Save an API key or base URL for a provider and fetch available models. */
 export function saveConnectionKey(
   provider: string,
@@ -907,7 +830,6 @@ export function updateRouting(body: RoutingUpdate): Promise<Routing> {
   });
 }
 
-/** Sites the agent could not get past a sign-in wall on. */
 /** Whether an API-backed job board has a key saved. The key is never returned. */
 export function getJobBoardKey(source: string): Promise<JobBoardKeyStatus> {
   return request(`/api/job-boards/${encodeURIComponent(source)}/key`);
@@ -1070,11 +992,6 @@ export function savePromptPreset(preset: Omit<PromptPreset, "seeded">): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(preset),
   });
-}
-
-/** Delete a prompt preset from the library. */
-export function deletePromptPreset(id: string): Promise<void> {
-  return request(`/api/prompt-presets/${id}`, { method: "DELETE" });
 }
 
 /** Mark a preset as the default used when no presetId is passed to generation. */

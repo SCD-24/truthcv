@@ -219,7 +219,7 @@ export interface RegisteredTool {
 }
 
 /**
- * The synthetic server identity for the harness's one built-in tool. It is not
+ * The synthetic server identity for the harness's built-in tools. It is not
  * an MCP server: no entry in `mcp.json`, no client in the pool. The label only
  * populates {@link RegisteredTool.serverName} so the shape is uniform; the
  * allow-list ({@link isToolAllowed}) never grants this label, because the
