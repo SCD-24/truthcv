@@ -10,7 +10,7 @@ describe('harvestPostings result budget', () => {
     const big = '- generic "filler": some results text here\n'.repeat(1000);
     const call: BrowserToolCall = async (name) => ({ content: name === 'browser_snapshot' ? big : 'ok', isError: false });
     const boards = Array.from({ length: BOARD_COUNT }, (_, i) => ({ board: `b${i}`, url: `https://b${i}.example/jobs` }));
-    const result = await harvestPostings({ boards }, call, false, undefined, undefined, BUDGET);
+    const result = await harvestPostings({ boards }, call, BUDGET);
     expect(result.content.length).toBeLessThanOrEqual(BUDGET);
     expect(JSON.parse(result.content).results).toHaveLength(BOARD_COUNT);
   });

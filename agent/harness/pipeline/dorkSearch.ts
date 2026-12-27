@@ -88,7 +88,7 @@ function isConsentPage(url: string): boolean {
 
 /** Harvest one dork; harvest tool errors are pushed to `errors`. */
 async function harvestOne(req: HarvestBoardRequest, call: BrowserToolCall, errors: string[]): Promise<HarvestBoardResult | undefined> {
-  const res = await harvestPostings({ boards: [req] }, call, false);
+  const res = await harvestPostings({ boards: [req] }, call);
   if (res.isError) errors.push(res.content);
   return res.isError ? undefined : parseResults(res.content)[0];
 }

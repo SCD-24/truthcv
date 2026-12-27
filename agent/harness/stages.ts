@@ -45,7 +45,7 @@ export const STAGE_REGISTRY = [
       'Both documents go up — the CV **and** the letter, but never at the CV\'s cost',
       '6. The approve/deny boundary',
     ],
-    promptSections: ['Apply session', 'Your tools', 'The approve/deny boundary', 'Autonomy mode'],
+    promptSections: ['Apply session', 'Apply tools', 'The approve/deny boundary'],
   },
   { name: 'screening', fallback: 'apply' },
   { name: 'extract', fallback: 'screening' },
@@ -117,17 +117,4 @@ export function resolveStageRoutes(
     resolved[name] = { ...base, ...definedFields(overrides[name]) };
   }
   return resolved as ResolvedRoutes;
-}
-
-/**
- * Resolve a single stage's route (override > own route > fallback chain > main).
- * `main` is the apply stage's base when the routes document has no apply route.
- */
-export function resolveStageRoute(
-  stage: StageName,
-  routes: RoutesDocument,
-  overrides: RouteOverrides = {},
-  main: StageRoute = { token: '', model: '', baseUrl: '', provider: 'claude', wire: 'anthropic-messages' },
-): StageRoute {
-  return resolveStageRoutes(routes, main, overrides)[stage];
 }

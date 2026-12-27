@@ -22,7 +22,6 @@ describe('settle wiring', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/x', searchUrl: 'https://acme.example/search?q={keywords}', keywords: 'go' }] },
       call,
-      false,
     );
     expect(JSON.parse(result.content).results[0].outcome).toBe('searched');
   });

@@ -100,18 +100,8 @@ preflight() {
 }
 
 # --- The run -----------------------------------------------------------------
-# All prompt construction, the MCP config flag and the tool allow-list live
-# in daily-apply.sh, along with the run log file - this just marks the run's
-# boundaries so `docker logs` shows them and propagates its exit code.
-do_run() {
-  local stamp rc
-  stamp="$(date +%Y-%m-%d_%H%M)"
-  log "=== run $stamp starting ==="
-  "$DAILY_APPLY"
-  rc=$?
-  log "=== run $stamp finished rc=$rc ==="
-  return $rc
-}
+# Scheduling and run execution live in supervisor.js; keep this section header
+# as the boundary marker above scheduling helpers.
 
 # --- Scheduling --------------------------------------------------------------
 # RUN_AT is a LIST of times, not a single one: find the smallest positive
@@ -197,10 +187,5 @@ preflight || exit 1
 
 if [[ "${RUN_ONCE:-0}" == "1" ]]; then
   log "RUN_ONCE set - delegating to supervisor.js for full run accounting"
-  exec node /app/agent/supervisor.js
 fi
-
-# Hand scheduling and the control-server HTTP surface over to supervisor.js.
-# All environment variables are inherited; supervisor.js mirrors the
-# seconds_until_next_slot / refresh_schedule logic from this script.
 exec node /app/agent/supervisor.js

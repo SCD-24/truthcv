@@ -78,26 +78,6 @@ export const THIN_SETTLE_ATTEMPTS = 4;
 /** Seconds to wait before each thin-page retry. */
 export const THIN_SETTLE_SECONDS = 2;
 
-/** Whole-line header markers and column-0 header fields of a Playwright MCP snapshot. */
-const HEADER_LINE_RE = /^(?:(?:### Page|### Snapshot|```\w*)\s*$|- (?:Page URL|Page Title|Console):)/;
-
-/**
- * The posting body of a Playwright MCP snapshot: header lines (`### Page`,
- * `### Snapshot`, page URL/title/console lines, code fences) dropped, every
- * `[ref=…]` token stripped, whitespace collapsed. Role/name text is kept.
- *
- * @param snapshot Raw snapshot text.
- */
-export function postingBodyText(snapshot: string): string {
-  return snapshot
-    .split('\n')
-    .filter((line) => !HEADER_LINE_RE.test(line))
-    .join('\n')
-    .replace(/\[ref=[^\]]*\]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /** Line opening LinkedIn's job-details region (localized across common EU locales). */
 const PRIMARY_CONTENT_RE = /^(\s*)-\s*region "(?:Primary content|Hauptinhalt|Contenu principal|Contenido principal|Hoofdinhoud|Contenuto principale)"/i;
 

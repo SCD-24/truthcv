@@ -558,33 +558,88 @@ process.on("SIGINT", () => handleShutdownSignal("SIGINT"));
 // ---------------------------------------------------------------------------
 // Schedule fetching
 // ---------------------------------------------------------------------------
+const DAY_NUM = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
+
+/** Fetch /api/agent/config directly in one HTTP GET; returns parsed object or null. */
+function fetchConfigFromApp() {
+  return new Promise((resolve) => {
+    if (!TRUTHCV_MCP_URL) return resolve(null);
+    let u;
+    try {
+      u = new URL(TRUTHCV_MCP_URL.replace(/\/mcp\/?$/, "") + "/api/agent/config");
+    } catch {
+      return resolve(null);
+    }
+    const mod = u.protocol === "https:" ? https : http;
+    const req = mod.get(u, { timeout: 5000 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return resolve(null);
+      }
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        try {
+          const parsed = JSON.parse(body);
+          resolve(parsed && typeof parsed === "object" ? parsed : null);
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(null);
+    });
+  });
+}
+
 async function refreshSchedule() {
   const now = Date.now();
   if (now - scheduleRefreshedAt < 300_000) return; // within 300 s window
 
-  function fetchField(field) {
-    return new Promise((resolve) => {
-      execFile(
-        "node",
-        [AGENT_CONFIG_JS, field],
-        { encoding: "utf8", timeout: 6000 },
-        (err, stdout) => {
-          if (!err && stdout && stdout.trim()) {
-            resolve(stdout.trim());
-          } else {
-            resolve(null);
-          }
-        },
-      );
-    });
-  }
+  let at = null;
+  let days = null;
+  let zone = null;
+  let enabled = null;
 
-  const [at, days, zone, enabled] = await Promise.all([
-    fetchField("run_at"),
-    fetchField("run_days"),
-    fetchField("run_timezone"),
-    fetchField("enabled"),
-  ]);
+  if (process.env.AGENT_CONFIG_JS) {
+    function fetchField(field) {
+      return new Promise((resolve) => {
+        execFile(
+          "node",
+          [AGENT_CONFIG_JS, field],
+          { encoding: "utf8", timeout: 6000 },
+          (err, stdout) => {
+            if (!err && stdout && stdout.trim()) {
+              resolve(stdout.trim());
+            } else {
+              resolve(null);
+            }
+          },
+        );
+      });
+    }
+    [at, days, zone, enabled] = await Promise.all([
+      fetchField("run_at"),
+      fetchField("run_days"),
+      fetchField("run_timezone"),
+      fetchField("enabled"),
+    ]);
+  } else {
+    const cfg = await fetchConfigFromApp();
+    if (cfg) {
+      if (Array.isArray(cfg.runAt)) at = cfg.runAt.join(",") || null;
+      if (Array.isArray(cfg.runDays)) {
+        days = cfg.runDays.map((d) => DAY_NUM[d]).filter(Boolean).join(",") || null;
+      }
+      if (typeof cfg.runTimezone === "string" && cfg.runTimezone.trim()) {
+        zone = cfg.runTimezone.trim();
+      }
+      if (typeof cfg.enabled === "boolean") enabled = String(cfg.enabled);
+    }
+  }
 
   scheduleRunAt = at || RUN_AT_DEFAULT;
   scheduleRunDays = days || RUN_DAYS_DEFAULT;
