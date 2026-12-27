@@ -320,7 +320,7 @@ async function harvestDirects(
 ): Promise<DorkOutcome[]> {
   const outcomes: DorkOutcome[] = [];
   for (const entry of directs) {
-    const res = await lock(() => harvestPostings({ boards: [entry.request] }, call, false));
+    const res = await lock(() => harvestPostings({ boards: [entry.request] }, call));
     if (res.isError) errors.push(res.content);
     const r = res.isError ? undefined : parseResults(res.content)[0];
     outcomes.push({ r });

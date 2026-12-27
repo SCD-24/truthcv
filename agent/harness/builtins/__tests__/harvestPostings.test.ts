@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { harvestPostings, harvestPostingsTool, type BrowserToolCall, type BrowserToolResult } from '../harvestPostings.js';
-import { McpClientPool, type ClientConnector } from '../../mcp/client.js';
-import { BrowserSessionPool } from '../../mcp/sessionPool.js';
 
 /** A greenhouse-shaped posting link line, as `browser_snapshot` might render it. */
 const GREENHOUSE_LINK =
@@ -51,69 +49,8 @@ function board(name: string, url: string): { board: string; url: string } {
  * upfront tab-listing probe. */
 function singleTabHandlers(snapshotContent: string): Record<string, BrowserToolResult> {
   return {
-    browser_tab_new: { content: '[0]', isError: false },
-    browser_tab_list: { content: '[0] about:blank', isError: false },
-    browser_tab_select: { content: 'ok', isError: false },
     browser_navigate: { content: 'ok', isError: false },
     browser_snapshot: { content: snapshotContent, isError: false },
-    browser_tab_close: { content: 'ok', isError: false },
-  };
-}
-
-/** One tab in {@link fakeTabBrowser}'s in-memory model. */
-interface FakeTab {
-  index: number;
-  url: string;
-}
-
-/** Build a stateful fake tab-managing browser, recording every call made.
- * `renderTab` controls the tab-listing line format, so the same fake can
- * exercise both the legacy `[N]` shape and the pinned
- * `@playwright/mcp@0.0.79` `- N: (current) [Title] (https://…)` shape.
- * `snapshotFor` returns the snapshot content for the tab currently selected.
- * Seeded with ONE pre-existing tab (index 0) before any board is harvested,
- * mirroring a real browser session, which always has at least its default
- * tab open — an upfront tab-listing probe against a genuinely EMPTY list
- * would otherwise be indistinguishable from an unparseable one. */
-function fakeTabBrowser(
-  calls: { toolName: string; args: Record<string, unknown> }[],
-  snapshotFor: (tab: FakeTab) => string,
-  renderTab: (tab: FakeTab) => string = (t) => `[${t.index}] ${t.url}`,
-): BrowserToolCall {
-  let tabs: FakeTab[] = [{ index: 0, url: 'about:blank' }];
-  let current: number | undefined;
-  let nextIndex = 1;
-  return async (toolName, args) => {
-    calls.push({ toolName, args });
-    if (toolName === 'browser_tab_new') {
-      const index = nextIndex++;
-      tabs.push({ index, url: 'about:blank' });
-      return { content: `[${index}]`, isError: false };
-    }
-    if (toolName === 'browser_tab_list') {
-      return { content: tabs.map(renderTab).join('\n'), isError: false };
-    }
-    if (toolName === 'browser_tab_select') {
-      const idx = args.index as number;
-      if (!tabs.some((t) => t.index === idx)) return { content: 'no such tab', isError: true };
-      current = idx;
-      return { content: 'ok', isError: false };
-    }
-    if (toolName === 'browser_navigate') {
-      const tab = tabs.find((t) => t.index === current);
-      if (tab) tab.url = args.url as string;
-      return { content: 'ok', isError: false };
-    }
-    if (toolName === 'browser_snapshot') {
-      const tab = tabs.find((t) => t.index === current);
-      return { content: tab ? snapshotFor(tab) : 'no tab selected', isError: false };
-    }
-    if (toolName === 'browser_tab_close') {
-      const idx = args.index as number;
-      tabs = tabs.filter((t) => t.index !== idx);
-      return { content: 'ok', isError: false };
-    }
-    return { content: 'ok', isError: false };
   };
 }
 
@@ -548,35 +485,32 @@ describe('harvestPostings: search box typing', () => {
     expect(results[0].outcome).toBe('searched');
   });
 
-  it('classifies on the POST-search snapshot even when the search submit changes the first path segment', async () => {
-    // https://careers.acme.com/jobs whose search submits to
-    // https://careers.acme.com/search?q=... — a URL-prefix tab resolution
-    // would lose this tab entirely; carrying the resolved tab INDEX through
-    // the whole sequence must not.
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
+  it('classifies on the POST-search snapshot when search submit navigates to a different path', async () => {
     const preSearchSnapshot = ['- searchbox "Search jobs" [ref=e5]', UNKNOWN_LINK].join('\n');
-    const inner = fakeTabBrowser(calls, (tab) => (tab.url.includes('/search') ? GREENHOUSE_LINK : preSearchSnapshot));
-    // Override browser_type to simulate a client-side submit that navigates
-    // the CURRENT tab to a different first path segment.
-    const withSubmit: BrowserToolCall = async (toolName, args) => {
-      if (toolName === 'browser_type') {
-        calls.push({ toolName, args });
-        await inner('browser_navigate', { url: 'https://careers.acme.com/search?q=backend' });
+    let currentUrl = '';
+    const call: BrowserToolCall = async (toolName, args) => {
+      if (toolName === 'browser_navigate') {
+        currentUrl = String(args.url ?? '');
         return { content: 'ok', isError: false };
       }
-      return inner(toolName, args);
+      if (toolName === 'browser_type') {
+        currentUrl = 'https://careers.acme.com/search?q=backend';
+        return { content: 'ok', isError: false };
+      }
+      if (toolName === 'browser_snapshot') {
+        return { content: currentUrl.includes('/search') ? GREENHOUSE_LINK : preSearchSnapshot, isError: false };
+      }
+      return { content: 'ok', isError: false };
     };
 
     const result = await harvestPostings(
       { boards: [{ board: 'Acme Careers', url: 'https://careers.acme.com/jobs', keywords: 'backend' }] },
-      withSubmit,
+      call,
     );
 
     const { results } = JSON.parse(result.content);
     expect(results[0].outcome).toBe('searched');
     expect(results[0].postings.some((p: { ats: string }) => p.ats === 'greenhouse')).toBe(true);
-    // No leak: the created tab (index 1 — index 0 is the pre-seeded default) was closed.
-    expect(calls.some((c) => c.toolName === 'browser_tab_close' && c.args.index === 1)).toBe(true);
   });
 
   it('a submit that never visibly changes the page (even after waiting) classifies needs_review, noting the search was never confirmed submitted', async () => {
@@ -700,233 +634,7 @@ describe('harvestPostings: search box typing', () => {
   });
 });
 
-describe('harvestPostings: tab re-resolution never collides across a path boundary', () => {
-  it('never misattributes postings between two boards sharing an origin and a path prefix (acme vs acme-eu)', async () => {
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const postingBySlug: Record<string, string> = {
-      acme: '- link "EU-less role" [ref=e1]: https://boards.greenhouse.io/acme/jobs/1001',
-      'acme-eu': '- link "EU role" [ref=e1]: https://boards.greenhouse.io/acme-eu/jobs/2002',
-    };
-    const call = fakeTabBrowser(calls, (tab) => {
-      const slug = tab.url.split('/')[3] ?? '';
-      return postingBySlug[slug] ?? 'no postings here';
-    });
-    const boards = [
-      board('Acme', 'https://boards.greenhouse.io/acme/jobs'),
-      board('Acme EU', 'https://boards.greenhouse.io/acme-eu/jobs'),
-    ];
-
-    const result = await harvestPostings({ boards }, call);
-
-    const { results } = JSON.parse(result.content);
-    const acme = results.find((r: { board: string }) => r.board === 'Acme');
-    const acmeEu = results.find((r: { board: string }) => r.board === 'Acme EU');
-    expect(acme.outcome).toBe('searched');
-    expect(acmeEu.outcome).toBe('searched');
-    expect(acme.postings.every((p: { url: string }) => p.url.includes('/acme/'))).toBe(true);
-    expect(acmeEu.postings.every((p: { url: string }) => p.url.includes('/acme-eu/'))).toBe(true);
-  });
-});
-
-describe('harvestPostings: no tab ever leaks', () => {
-  it('closes the tab of a board whose browser_tab_new succeeded but browser_navigate failed (dead URL)', async () => {
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = stubBrowserCall(
-      {
-        browser_tab_list: { content: '[0] about:blank', isError: false },
-        browser_tab_new: { content: '[0]', isError: false },
-        browser_tab_select: { content: 'ok', isError: false },
-        browser_navigate: { content: 'net::ERR_CONNECTION_REFUSED', isError: true },
-        browser_tab_close: { content: 'ok', isError: false },
-      },
-      calls,
-    );
-
-    const result = await harvestPostings({ boards: [board('Dead Board', 'https://dead.example/jobs')] }, call);
-
-    const { results } = JSON.parse(result.content);
-    expect(results[0].outcome).toBe('blocked');
-    expect(results[0].blockKind).toBe('unreachable');
-    // The tab created for this board — even though it never navigated
-    // successfully and stayed at about:blank — is still closed.
-    expect(calls.filter((c) => c.toolName === 'browser_tab_close')).toHaveLength(1);
-  });
-});
-
-describe('harvestPostings: several boards harvest concurrently over tabs', () => {
-  it('harvests every board, opening one tab each and closing every tab only once all boards finished', async () => {
-    const boards = ['One', 'Two', 'Three', 'Four', 'Five'].map((name, i) => board(name, `https://board${i}.example/jobs`));
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = fakeTabBrowser(calls, () => GREENHOUSE_LINK);
-
-    const result = await harvestPostings({ boards }, call);
-
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(5);
-    expect(results.every((r: { outcome: string }) => r.outcome === 'searched')).toBe(true);
-    expect(calls.filter((c) => c.toolName === 'browser_tab_new')).toHaveLength(5);
-    // 5 created tabs closed; the pre-seeded default tab (index 0) is left untouched.
-    expect(calls.filter((c) => c.toolName === 'browser_tab_close')).toHaveLength(5);
-    expect(calls.some((c) => c.toolName === 'browser_tab_close' && c.args.index === 0)).toBe(false);
-    // No tab closes until every board's own snapshot has already been taken.
-    const lastSnapshot = calls.map((c) => c.toolName).lastIndexOf('browser_snapshot');
-    const firstClose = calls.findIndex((c) => c.toolName === 'browser_tab_close');
-    expect(firstClose).toBeGreaterThan(lastSnapshot);
-  });
-
-  it('reports a board unable to open a tab as blocked rather than crashing the rest', async () => {
-    let tabNewCalls = 0;
-    const call = stubBrowserCall({
-      browser_tab_new: () => {
-        tabNewCalls += 1;
-        return tabNewCalls === 1 ? { content: 'no more tabs', isError: true } : { content: '[1]', isError: false };
-      },
-      browser_tab_list: { content: '[1] https://b.example', isError: false },
-      browser_tab_select: { content: 'ok', isError: false },
-      browser_navigate: { content: 'ok', isError: false },
-      browser_snapshot: { content: GREENHOUSE_LINK, isError: false },
-      browser_tab_close: { content: 'ok', isError: false },
-    });
-
-    const result = await harvestPostings({ boards: [board('A', 'https://a.example'), board('B', 'https://b.example')] }, call);
-
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(2);
-    expect(results.some((r: { outcome: string; note: string }) => r.outcome === 'blocked' && r.note.includes('tab'))).toBe(
-      true,
-    );
-  });
-
-  it('closes every created tab correctly despite in-order-close renumbering, never misattributing a board\'s postings', async () => {
-    // Simulates a real in-order-close renumbering browser: three boards each
-    // get their own tab; browser_tab_close removes an entry and shifts every
-    // later index down by one — exactly the hazard closeAllOpenedTabs's
-    // descending-order close exists to defend against. All three share one
-    // HOST (boards.greenhouse.io), distinguished only by path.
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const companies = ['alpha', 'beta', 'gamma'];
-    const boards = companies.map((name, i) => board(`Board${i}`, `https://boards.greenhouse.io/${name}/jobs`));
-    const postingByCompany: Record<string, string> = {
-      alpha: '- link "Engineer at Alpha" [ref=e1]: https://boards.greenhouse.io/alpha/jobs/1001',
-      beta: '- link "Engineer at Beta" [ref=e1]: https://boards.greenhouse.io/beta/jobs/2002',
-      gamma: '- link "Engineer at Gamma" [ref=e1]: https://boards.greenhouse.io/gamma/jobs/3003',
-    };
-    let tabs: FakeTab[] = [{ index: 0, url: 'about:blank' }];
-    let current: number | undefined;
-    let nextRawIndex = 1;
-    const call: BrowserToolCall = async (toolName, args) => {
-      calls.push({ toolName, args });
-      if (toolName === 'browser_tab_new') {
-        const index = nextRawIndex++;
-        tabs.push({ index, url: 'about:blank' });
-        return { content: `[${index}]`, isError: false };
-      }
-      if (toolName === 'browser_tab_list') {
-        return { content: tabs.map((t) => `[${t.index}] ${t.url}`).join('\n'), isError: false };
-      }
-      if (toolName === 'browser_tab_select') {
-        const idx = args.index as number;
-        if (!tabs.some((t) => t.index === idx)) return { content: 'no such tab', isError: true };
-        current = idx;
-        return { content: 'ok', isError: false };
-      }
-      if (toolName === 'browser_navigate') {
-        const tab = tabs.find((t) => t.index === current);
-        if (tab) tab.url = args.url as string;
-        return { content: 'ok', isError: false };
-      }
-      if (toolName === 'browser_snapshot') {
-        const tab = tabs.find((t) => t.index === current);
-        const company = tab?.url.split('/')[3] ?? '';
-        return { content: postingByCompany[company] ?? 'no postings here', isError: false };
-      }
-      if (toolName === 'browser_tab_close') {
-        const idx = args.index as number;
-        // A real in-order-close renumbering browser: remove, then renumber
-        // every SURVIVING tab sequentially from 0 — closing descending
-        // (highest first) is what keeps every not-yet-closed tracked index
-        // valid despite this.
-        tabs = tabs.filter((t) => t.index !== idx).map((t, i) => ({ ...t, index: i }));
-        return { content: 'ok', isError: false };
-      }
-      return { content: 'ok', isError: false };
-    };
-
-    const result = await harvestPostings({ boards }, call);
-
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(3);
-    for (let i = 0; i < results.length; i += 1) {
-      expect(results[i].outcome).toBe('searched');
-      for (const posting of results[i].postings) {
-        expect(posting.url).toContain(`/${companies[i]}/`);
-      }
-    }
-    // Every created tab was actually closed; only the pre-existing default
-    // tab (renumbered to index 0) survives.
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0].url).toBe('about:blank');
-  });
-});
-
-describe('harvestPostings: the tab-listing text format is probed at runtime, never assumed', () => {
-  it('parses the pinned @playwright/mcp@0.0.79 tab-listing format ("- N: (current) [Title] (https://…)")', async () => {
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const render079 = (t: FakeTab) => `- ${t.index}: ${t.index === 0 ? '(current) ' : ''}[Board ${t.index}] (${t.url})`;
-    const call = fakeTabBrowser(calls, () => GREENHOUSE_LINK, render079);
-    const boards = [board('One', 'https://board1.example/jobs'), board('Two', 'https://board2.example/jobs')];
-    const stderrLines: string[] = [];
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
-      stderrLines.push(String(chunk));
-      return true;
-    });
-
-    const result = await harvestPostings({ boards }, call);
-
-    const { results } = JSON.parse(result.content);
-    expect(results.every((r: { outcome: string }) => r.outcome === 'searched')).toBe(true);
-    expect(calls.filter((c) => c.toolName === 'browser_tab_new')).toHaveLength(2);
-    expect(calls.filter((c) => c.toolName === 'browser_tab_close')).toHaveLength(2);
-    expect(stderrLines.some((line) => line.includes('"mode":"concurrent-tabs"'))).toBe(true);
-  });
-
-  it('degrades to serial, still harvesting every board, when the tab listing is entirely unrecognised', async () => {
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = stubBrowserCall(
-      {
-        browser_tab_list: { content: 'Currently open pages:\nHome page, no index shown here.', isError: false },
-        browser_navigate: { content: 'ok', isError: false },
-        browser_snapshot: { content: GREENHOUSE_LINK, isError: false },
-      },
-      calls,
-    );
-    const boards = ['One', 'Two', 'Three'].map((name, i) => board(name, `https://board${i}.example/jobs`));
-    const stderrLines: string[] = [];
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
-      stderrLines.push(String(chunk));
-      return true;
-    });
-
-    const result = await harvestPostings({ boards }, call);
-
-    expect(result.isError).toBe(false);
-    const { results, degradedReason } = JSON.parse(result.content);
-    expect(results).toHaveLength(3);
-    expect(results.every((r: { outcome: string; tier: string }) => r.outcome === 'searched' && r.tier === 'harvest')).toBe(
-      true,
-    );
-    expect(typeof degradedReason).toBe('string');
-    expect(degradedReason.length).toBeGreaterThan(0);
-    // Only the probe's own browser_tab_list call is made; no other tab tool at all.
-    expect(calls.filter((c) => c.toolName === 'browser_tab_list')).toHaveLength(1);
-    expect(calls.some((c) => c.toolName.startsWith('browser_tab_') && c.toolName !== 'browser_tab_list')).toBe(false);
-    expect(stderrLines.some((line) => line.includes('"mode":"serial"') && line.includes('tab-list-unparseable'))).toBe(
-      true,
-    );
-  });
-});
-
-describe('harvestPostings: degraded serial mode when tab tools are unavailable', () => {
+describe('harvestPostings: serial harvesting over the single shared tab', () => {
   it('harvests every board serially in the single shared tab, calling no tab tool, with the same result shape', async () => {
     const boards = ['One', 'Two', 'Three'].map((name, i) => board(name, `https://board${i}.example/jobs`));
     const calls: { toolName: string; args: Record<string, unknown> }[] = [];
@@ -943,7 +651,7 @@ describe('harvestPostings: degraded serial mode when tab tools are unavailable',
       calls,
     );
 
-    const result = await harvestPostings({ boards }, call, false);
+    const result = await harvestPostings({ boards }, call);
     stderrSpy.mockRestore();
 
     expect(result.isError).toBe(false);
@@ -952,7 +660,7 @@ describe('harvestPostings: degraded serial mode when tab tools are unavailable',
     expect(results.every((r: { outcome: string; tier: string }) => r.outcome === 'searched' && r.tier === 'harvest')).toBe(
       true,
     );
-    // No tab tool is ever called in the degraded path.
+    // No tab tool is ever called.
     expect(calls.some((c) => c.toolName.startsWith('browser_tab_'))).toBe(false);
     expect(calls.filter((c) => c.toolName === 'browser_navigate')).toHaveLength(3);
     // The mode is logged, without any page content in the line.
@@ -970,7 +678,7 @@ describe('harvestPostings: degraded serial mode when tab tools are unavailable',
       return { content: GREENHOUSE_LINK, isError: false };
     };
 
-    const result = await harvestPostings({ boards }, call, false);
+    const result = await harvestPostings({ boards }, call);
 
     expect(result.isError).toBe(false);
     const { results } = JSON.parse(result.content);
@@ -982,34 +690,6 @@ describe('harvestPostings: degraded serial mode when tab tools are unavailable',
     // tool failure, not a signal read from the page.
     expect(results[1].blockKind).toBeUndefined();
     expect(results[2].outcome).toBe('searched');
-  });
-});
-
-describe('harvestPostings: concurrent per-board failure containment', () => {
-  it('confines one board\'s thrown error to that board even in the concurrent tab-per-board path', async () => {
-    const boards = [board('Good', 'https://good.example/jobs'), board('Bad', 'https://bad.example/jobs')];
-    const call: BrowserToolCall = async (toolName, args) => {
-      if (toolName === 'browser_navigate' && JSON.stringify(args).includes('bad.example')) {
-        throw new Error('transport exploded');
-      }
-      if (toolName === 'browser_tab_new') return { content: '[0]', isError: false };
-      if (toolName === 'browser_tab_list') return { content: '[0] about:blank', isError: false };
-      if (toolName === 'browser_tab_select') return { content: 'ok', isError: false };
-      if (toolName === 'browser_navigate') return { content: 'ok', isError: false };
-      if (toolName === 'browser_snapshot') return { content: GREENHOUSE_LINK, isError: false };
-      return { content: 'ok', isError: false };
-    };
-
-    const result = await harvestPostings({ boards }, call);
-
-    expect(result.isError).toBe(false);
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(2);
-    const good = results.find((r: { board: string }) => r.board === 'Good');
-    const bad = results.find((r: { board: string }) => r.board === 'Bad');
-    expect(good.outcome).toBe('searched');
-    expect(bad.outcome).toBe('blocked');
-    expect(bad.note).toContain('transport exploded');
   });
 });
 
@@ -1049,7 +729,7 @@ describe('harvestPostings: argument validation and error handling', () => {
       throw new Error('mcp connection lost');
     };
 
-    const result = await harvestPostings({ boards: [board('Acme', 'https://acme.example')] }, call, false);
+    const result = await harvestPostings({ boards: [board('Acme', 'https://acme.example')] }, call);
 
     // The degraded serial path still confines the failure per-board rather
     // than surfacing it as a whole-call isError, since harvestOneBoardSafely
@@ -1112,7 +792,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1136,7 +815,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1150,7 +828,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1164,7 +841,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Germany' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1177,7 +853,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Germany' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1196,7 +871,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Germany' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1209,7 +883,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1228,7 +901,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Germany' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1255,7 +927,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1280,7 +951,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1304,7 +974,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1322,7 +991,6 @@ describe('harvestPostings: location field control-search flow', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'eng', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1331,134 +999,15 @@ describe('harvestPostings: location field control-search flow', () => {
   });
 });
 
-describe('harvestPostings: dispatch precedence (sessions > tabs > serial)', () => {
-  /** A `BrowserSessionPool` of `sessionCount` fake sessions, every board on
-   * every session resolving to the same GREENHOUSE_LINK snapshot — these
-   * tests only care WHICH path ran, not per-board content. */
-  function fakeSessionPool(sessionCount: number): BrowserSessionPool {
-    const connector: ClientConnector = async () => ({
-      listTools: async () => ({ tools: [] }),
-      callTool: async (params) => {
-        if (params.name === 'browser_snapshot') {
-          return { content: [{ type: 'text', text: GREENHOUSE_LINK }], isError: false };
-        }
-        return { content: [{ type: 'text', text: 'ok' }], isError: false };
-      },
-      close: async () => {},
-    });
-    const mcpPool = new McpClientPool([{ name: 'browser', url: 'http://browser' }], connector);
-    return new BrowserSessionPool(mcpPool, { AGENT_BROWSER_SESSIONS: String(sessionCount) });
-  }
-
-  it('prefers the session-per-worker path when at least two sessions are available, never touching the tab/serial call', async () => {
-    const boards = [board('One', 'https://one.example'), board('Two', 'https://two.example')];
-    const call = vi.fn();
-    const sessionPool = fakeSessionPool(2);
-
-    const result = await harvestPostings({ boards }, call as unknown as BrowserToolCall, true, sessionPool);
-
-    expect(result.isError).toBe(false);
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(2);
-    expect(results.every((r: { outcome: string }) => r.outcome === 'searched')).toBe(true);
-    expect(call).not.toHaveBeenCalled();
-  });
-
-  it('falls back to the existing tab-per-board path when fewer than two sessions are available', async () => {
-    const boards = [board('One', 'https://one.example')];
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = stubBrowserCall(singleTabHandlers(GREENHOUSE_LINK), calls);
-    const sessionPool = fakeSessionPool(1);
-
-    const result = await harvestPostings({ boards }, call, true, sessionPool);
-
-    expect(result.isError).toBe(false);
-    const { results } = JSON.parse(result.content);
-    expect(results[0].outcome).toBe('searched');
-    // The tab path ran via `call`, not the session pool.
-    expect(calls.some((c) => c.toolName === 'browser_tab_new')).toBe(true);
-  });
-
-  it('fills boards a dead session pool never claimed via a serial fallback on the shared call, after the sessions each attempted have their own failure result', async () => {
-    // Every session's first navigate throws, so both workers die on the
-    // very first board each claims and neither can lease a replacement —
-    // with 2 sessions and 3 boards, the third board is never claimed by
-    // the sessions path at all.
-    const boardsReq = [board('One', 'https://one.example'), board('Two', 'https://two.example'), board('Three', 'https://three.example')];
-    const deadConnector: ClientConnector = async () => ({
-      listTools: async () => ({ tools: [] }),
-      callTool: async (params) => {
-        if (params.name === 'browser_navigate') throw new Error('transport exploded');
-        return { content: [{ type: 'text', text: 'ok' }], isError: false };
-      },
-      close: async () => {},
-    });
-    const mcpPool = new McpClientPool([{ name: 'browser', url: 'http://browser' }], deadConnector);
-    const sessionPool = new BrowserSessionPool(mcpPool, { AGENT_BROWSER_SESSIONS: '2' });
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = stubBrowserCall(
-      { browser_navigate: { content: 'ok', isError: false }, browser_snapshot: { content: GREENHOUSE_LINK, isError: false } },
-      calls,
-    );
-
-    const result = await harvestPostings({ boards: boardsReq }, call, true, sessionPool);
-
-    expect(result.isError).toBe(false);
-    const { results } = JSON.parse(result.content);
-    expect(results).toHaveLength(3);
-    const blocked = results.filter((r: { outcome: string }) => r.outcome === 'blocked');
-    const searched = results.filter((r: { outcome: string }) => r.outcome === 'searched');
-    // The two boards the dead sessions actually attempted carry their own
-    // failure result; the never-attempted remainder came back genuinely
-    // harvested via the serial fallback on the shared `call`.
-    expect(blocked).toHaveLength(2);
-    expect(searched).toHaveLength(1);
-    expect(calls.some((c) => c.toolName === 'browser_navigate')).toBe(true);
-  });
-
-  it('falls back to serial when zero sessions are available and tab tools are unavailable', async () => {
-    const boards = [board('One', 'https://one.example')];
-    const call = stubBrowserCall({
-      browser_navigate: { content: 'ok', isError: false },
-      browser_snapshot: { content: GREENHOUSE_LINK, isError: false },
-    });
-    const sessionPool = fakeSessionPool(0);
-
-    const result = await harvestPostings({ boards }, call, false, sessionPool);
-
-    expect(result.isError).toBe(false);
-    const { results } = JSON.parse(result.content);
-    expect(results[0].outcome).toBe('searched');
-  });
-});
-
 describe('harvestPostings: templated searchUrl boards', () => {
   const TEMPLATE = 'https://www.adzuna.de/search?q={keywords}&w={location}';
 
-  it('navigates the built, encoded URL and never calls browser_type — single-shared-tab path', async () => {
+  it('navigates the built, encoded URL and never calls browser_type', async () => {
     const calls: { toolName: string; args: Record<string, unknown> }[] = [];
     const call = stubBrowserCall(
       { browser_navigate: { content: 'ok', isError: false }, browser_snapshot: { content: GREENHOUSE_LINK, isError: false } },
       calls,
     );
-
-    const result = await harvestPostings(
-      { boards: [{ board: 'Adzuna', url: 'https://www.adzuna.de/search', searchUrl: TEMPLATE, keywords: 'backend dev', location: 'Berlin' }] },
-      call,
-      false,
-    );
-
-    const { results } = JSON.parse(result.content);
-    expect(results[0].outcome).toBe('searched');
-    expect(results[0].url).toBe('https://www.adzuna.de/search?q=backend%20dev&w=Berlin');
-    const navigateCall = calls.find((c) => c.toolName === 'browser_navigate');
-    expect(navigateCall?.args.url).toBe('https://www.adzuna.de/search?q=backend%20dev&w=Berlin');
-    expect(calls.some((c) => c.toolName === 'browser_type')).toBe(false);
-  });
-
-  it('navigates the built, encoded URL and never calls browser_type — tab-per-board path', async () => {
-    const calls: { toolName: string; args: Record<string, unknown> }[] = [];
-    const call = stubBrowserCall(singleTabHandlers(GREENHOUSE_LINK), calls);
 
     const result = await harvestPostings(
       { boards: [{ board: 'Adzuna', url: 'https://www.adzuna.de/search', searchUrl: TEMPLATE, keywords: 'backend dev', location: 'Berlin' }] },
@@ -1506,7 +1055,6 @@ describe('harvestPostings: templated searchUrl boards', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Adzuna', url: 'https://www.adzuna.de/search', searchUrl: 'https://www.adzuna.de/search?q={keywords}', keywords: 'backend', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1522,7 +1070,6 @@ describe('harvestPostings: templated searchUrl boards', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Adzuna', url: 'https://www.adzuna.de/search', searchUrl: 'https://www.adzuna.de/search?q={keywords}', keywords: 'backend', location: 'Berlin' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1546,7 +1093,6 @@ describe('harvestPostings: templated searchUrl boards', () => {
         ],
       },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);
@@ -1592,7 +1138,6 @@ describe('harvestPostings: templated searchUrl boards', () => {
     const result = await harvestPostings(
       { boards: [{ board: 'Acme', url: 'https://acme.example/jobs', keywords: 'backend' }] },
       call,
-      false,
     );
 
     const { results } = JSON.parse(result.content);

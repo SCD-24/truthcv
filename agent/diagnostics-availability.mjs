@@ -46,7 +46,6 @@ export function createDiagnosticsAvailability(stream, { monotonic = () => perfor
       sequence = message.sequence;
       state = message.health;
     }
-    if (buffer.length > MAX_FRAME_BYTES) invalidate();
   });
   return {
     invalidate,

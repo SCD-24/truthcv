@@ -290,6 +290,27 @@ type back the string it returns, verbatim.** Never invent, round, or
 otherwise compute a salary number yourself — that number is the tool's job,
 not yours.
 
+## Apply tools
+
+Your only route to the operator's facts, their CV, their letter-writing, and their application history is this tool surface:
+
+- `get_profile_answers` — returns the operator's canonical screening answers. Always call it with `company` when filling a form so `email` is the per-company `+tcv_` tracking address. Type returned values verbatim; never construct an email address by hand.
+- `get_canonical_cv` — returns the stored canonical CV asset to attach. Never attach a cover letter through a control that already holds the CV unless the page visibly accumulates files; replacing the CV is worse than sending no letter (see `agent/RUNBOOK.md` §5 "Both documents go up").
+- `generate_cover_letter` — produces a guardrailed, per-role cover letter as text (paste into the form; only an operator-approved queue item carries a pre-rendered file to upload).
+- `recommend_salary` — returns the operator's clamped salary ask for the matched profile. **When an ATS asks for a salary expectation, you MUST call `recommend_salary` with the matched profile and a derived figure, then type back its returned string verbatim.**
+- `get_job_profiles` — returns configured job profiles and criteria.
+- `check_cooldown` — checks whether a company/role is in cooldown.
+- `get_company_findings` — returns stored company findings and `open_contradictions` (do not apply while contradictions are open).
+- `record_company_finding` — records one sourced, dated company finding (`claim`: `employment_entity`, `employer_rating`, or `other` with `claim_label`; `as_of` empty if unknown).
+- `record_company_board` — records a verified employer careers URL and ATS.
+- `get_approved_applications` — read-only list of operator-approved queue items.
+- `record_application` — records a submitted application and its confirmation evidence (always pass `run_id`).
+- `report_apply_failure` — records why an approved application could not be completed (item stays queued for next run).
+- `record_run_note` — leaves a free-text note on the run record.
+- `finish_application` — call when finished with this posting (whether submitted, blocked, or failed).
+
+Do not fabricate facts, cover letters, or salary numbers outside these tools.
+
 ## Apply session
 
 **This section overrides any run-lifecycle instructions elsewhere in this

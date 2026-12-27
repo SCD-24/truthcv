@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchPosting, linkedInJobReady, linkedInSignedOut, postingBodyText, xingJobReady, xingSignedOut } from '../fetchPosting.js';
+import { fetchPosting, linkedInJobReady, linkedInSignedOut, xingJobReady, xingSignedOut } from '../fetchPosting.js';
 import type { BrowserToolCall } from '../../builtins/harvestTypes.js';
 
 type Snap = { content: string; isError: boolean };
@@ -169,19 +169,6 @@ describe('linkedInSignedOut', () => {
   });
   it.each(['https://www.linkedin.com/login-help', 'https://www.linkedin.com/jobs/view/123', 'https://www.linkedin.com/signups-closed'])('does not flag %s', (u) => {
     expect(linkedInSignedOut(`- Page URL: ${u}\n- main`)).toBe(false);
-  });
-});
-
-describe('postingBodyText', () => {
-  it('strips header, fences and ref tokens but keeps headings', () => {
-    const out = postingBodyText(SHELL + '\n- heading "Electrical Design Engineer" [ref=e9]');
-    expect(out).toBe('- generic : - region "Notifications (F8)" - heading "Electrical Design Engineer"');
-    expect(out).not.toContain('ref=');
-    expect(out).not.toContain('Page URL');
-    expect(out).not.toContain('```');
-  });
-  it('keeps body lines that only start like a header marker', () => {
-    expect(postingBodyText('### Page Designer\n  - text: ### Snapshot tools')).toBe('### Page Designer - text: ### Snapshot tools');
   });
 });
 

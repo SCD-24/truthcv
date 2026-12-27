@@ -221,29 +221,13 @@ function createSessionManager(deps) {
     const reservation = { url, proc: null, startedAt: null, evictDeadline: null, reserved: true };
     session = reservation;
 
-    // `close()`/`evict()` refuse a proc-less (reserved-but-not-launched)
-    // session rather than clearing it — see close()'s own comment — so
-    // nothing in the current design can replace `session` while this
-    // reservation is live. This check is the difference between relying on
-    // that invariant and enforcing it: getting it wrong orphans a live
-    // Chromium untracked AND throws a TypeError mutating a null session
-    // (which, uncaught, used to take the whole server down) — bad enough to
-    // verify explicitly at every mutation point rather than trust.
-    function stillReserved() {
-      return session === reservation;
-    }
-
     let idle;
     try {
       idle = await supervisorIdle();
     } catch {
-      // Fail closed. daily-apply.sh already treats an unreachable config API
-      // as "do not run" rather than assuming a safe state; the same rule
-      // applies here, in the other direction.
-      if (stillReserved()) session = null;
+      session = null;
       return { ok: false, reason: "agent_unreachable" };
     }
-    if (!stillReserved()) return { ok: false, reason: "cancelled" };
     if (!idle) {
       session = null;
       return { ok: false, reason: "agent_running" };
@@ -253,35 +237,16 @@ function createSessionManager(deps) {
     try {
       busy = await profileInUse();
     } catch (err) {
-      // Fail closed here too: an unreadable process table is not evidence
-      // the profile is free — it means the probe itself is broken (procps
-      // missing, /proc unmounted, exec failure) — and reading it as "free"
-      // would launch a second Chromium onto a profile that may already be
-      // held.
-      if (stillReserved()) session = null;
+      session = null;
       log(`profile probe failed: ${err.message}`);
       return { ok: false, reason: "probe_failed" };
     }
-    if (!stillReserved()) return { ok: false, reason: "cancelled" };
     if (busy) {
       session = null;
       return { ok: false, reason: "profile_busy" };
     }
 
     const result = await launchAndConfirm(url);
-    if (!stillReserved()) {
-      // The reservation is gone. Nothing is tracking whatever just happened,
-      // so a successful launch here must not be left running untracked —
-      // that is the exact orphan this whole check exists to prevent.
-      if (result.ok && result.proc && typeof result.proc.kill === "function") {
-        try {
-          result.proc.kill("SIGTERM");
-        } catch (err) {
-          log(`kill of an abandoned launch failed: ${err.message}`);
-        }
-      }
-      return { ok: false, reason: "cancelled" };
-    }
     if (!result.ok) {
       session = null;
       return result;
@@ -585,7 +550,6 @@ const REFUSAL_STATUS = {
   profile_busy: 409,
   probe_failed: 503,
   launch_failed: 500,
-  cancelled: 409,
 };
 
 function createServer(manager) {

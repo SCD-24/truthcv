@@ -105,6 +105,28 @@ function parseHeadings(lines: string[]): Heading[] {
  * @param runbookPath Absolute path to the RUNBOOK.md file to read.
  * @returns The section text, or an error message, with `isError` set.
  */
+/** Extract one named `##` / `###` section from already-loaded markdown text. */
+export function extractSectionFromMarkdown(raw: string, section: string): RunbookToolResult {
+  const lines = raw.split('\n');
+  const headings = parseHeadings(lines);
+  const wanted = section.trim().toLowerCase();
+
+  const idx = headings.findIndex((h) => h.text.toLowerCase() === wanted);
+  if (idx === -1) {
+    const valid = headings.map((h) => h.text).join(', ');
+    return {
+      content: `Unknown section '${section}'. Valid sections: ${valid}`,
+      isError: true,
+    };
+  }
+
+  const start = headings[idx];
+  const next = headings.find((h, j) => j > idx && h.level <= start.level);
+  const endLine = next ? next.lineIndex : lines.length;
+  const content = lines.slice(start.lineIndex, endLine).join('\n').replace(/\s+$/, '');
+  return { content, isError: false };
+}
+
 export async function readRunbookSection(
   args: { section: string },
   runbookPath: string,
@@ -119,26 +141,5 @@ export async function readRunbookSection(
       isError: true,
     };
   }
-
-  const lines = raw.split('\n');
-  const headings = parseHeadings(lines);
-  const wanted = args.section.trim().toLowerCase();
-
-  const idx = headings.findIndex((h) => h.text.toLowerCase() === wanted);
-  if (idx === -1) {
-    const valid = headings.map((h) => h.text).join(', ');
-    return {
-      content: `Unknown section '${args.section}'. Valid sections: ${valid}`,
-      isError: true,
-    };
-  }
-
-  const start = headings[idx];
-  // The section ends at the next heading of the same-or-shallower level (so a
-  // `##` section keeps its `###` subsections), or at end-of-file.
-  const next = headings.find((h, j) => j > idx && h.level <= start.level);
-  const endLine = next ? next.lineIndex : lines.length;
-  const content = lines.slice(start.lineIndex, endLine).join('\n').replace(/\s+$/, '');
-
-  return { content, isError: false };
+  return extractSectionFromMarkdown(raw, args.section);
 }

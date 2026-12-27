@@ -736,9 +736,6 @@ async function runOnce(
   const pool = await tryBuildPool(config, env, d, emit);
   if (typeof pool === 'number') return pool;
   try {
-    // Discovered once per adapter, directly from its own provider — the main
-    // and screening adapters can target different providers/models, so each
-    // gets its own discovery call rather than sharing one figure.
     const mainWindow = await d.discoverContextWindow({
       provider: config.provider,
       wire: config.wire,
@@ -747,23 +744,22 @@ async function runOnce(
       token: config.token,
       authType: config.authType,
     });
-    const screeningWindow = await d.discoverContextWindow({
-      provider: config.screeningProvider,
-      wire: config.screeningWire,
-      model: config.screeningModel,
-      baseUrl: config.screeningBaseUrl,
-      token: config.screeningToken,
-      authType: config.screeningAuthType,
-    });
     const adapter = d.createAdapter(adapterOptions(config, mainWindow.window));
-    // Built via the SAME plain factory as the main adapter, from a separate
-    // options object (a separate, cheaper model by default) — createProviderAdapter
-    // holds no shared mutable state, so this instance never disturbs the main
-    // loop's. Threaded explicitly through runAgent -> runLoop -> executeToolCall's
-    // screen_posting branch (never a module-level setter), so which adapter a
-    // call dispatches to never depends on load order or leaks into a later run
-    // in the same process.
-    const screeningAdapter = d.createAdapter(screeningAdapterOptions(config, screeningWindow.window));
+    // Apply sessions deny all screening tools (APPLY_SESSION_DENIED_TOOLS), so
+    // skip the wasted screening discoverContextWindow() call and adapter setup.
+    const isApplySession = config.finishToolName === 'finish_application';
+    let screeningAdapter: ProviderAdapter | undefined;
+    if (!isApplySession) {
+      const screeningWindow = await d.discoverContextWindow({
+        provider: config.screeningProvider,
+        wire: config.screeningWire,
+        model: config.screeningModel,
+        baseUrl: config.screeningBaseUrl,
+        token: config.screeningToken,
+        authType: config.screeningAuthType,
+      });
+      screeningAdapter = d.createAdapter(screeningAdapterOptions(config, screeningWindow.window));
+    }
     const outcome = await runAgent(adapter, screeningAdapter, pool, config, env, d, emit, tokens, mainWindow);
     if (typeof outcome === 'number') return outcome;
     return report(outcome.result, config, d, emit, tokens, outcome.getFailureDetail);
@@ -833,7 +829,7 @@ export function resolveCompactionConfig(window: number): CompactionConfig {
  */
 async function runAgent(
   adapter: ProviderAdapter,
-  screeningAdapter: ProviderAdapter,
+  screeningAdapter: ProviderAdapter | undefined,
   pool: McpClientPool,
   config: CliConfig,
   env: NodeJS.ProcessEnv,

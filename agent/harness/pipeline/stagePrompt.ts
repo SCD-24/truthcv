@@ -1,15 +1,14 @@
 /**
- * Compose a stage's STATIC system prompt from prompt.md sections plus RUNBOOK
- * sections named in stages.ts. Deliberately contains no date, run id or
- * counts, so the text is byte-identical across runs and prompt-cacheable.
+ * Compose a stage's static system prompt from prompt.md and RUNBOOK.md sections
+ * named in stages.ts (byte-identical across runs for prompt caching).
  */
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRunbookSection } from '../builtins/readRunbook.js';
+import { extractSectionFromMarkdown } from '../builtins/readRunbook.js';
 import { STAGES, type StageName } from '../stages.js';
 
-/** Separator between composed sections. */
 const SECTION_SEPARATOR = '\n\n';
 
 /** Locate the agent directory (the one holding RUNBOOK.md), from src or dist. */
@@ -22,26 +21,22 @@ export function defaultAgentDir(): string {
   return resolve(here, '../..');
 }
 
-/** Fetch named sections from one markdown file; throws on an unknown heading. */
+/** Read one markdown file once and extract its requested sections. */
 async function sectionsFrom(path: string, names: readonly string[]): Promise<string[]> {
-  const out: string[] = [];
-  for (const section of names) {
-    const res = await readRunbookSection({ section }, path);
+  if (names.length === 0) return [];
+  const raw = await readFile(path, 'utf8');
+  return names.map((section) => {
+    const res = extractSectionFromMarkdown(raw, section);
     if (res.isError) throw new Error(`stage prompt section '${section}' not found in ${path}`);
-    out.push(res.content);
-  }
-  return out;
+    return res.content;
+  });
 }
 
-/**
- * Build the static system prompt for `stage`.
- *
- * @param stage Registered stage name.
- * @param agentDir Directory holding prompt.md and RUNBOOK.md.
- */
 export async function composeStagePrompt(stage: StageName, agentDir: string = defaultAgentDir()): Promise<string> {
   const def = STAGES[stage];
-  const prompt = await sectionsFrom(join(agentDir, 'prompt.md'), def.promptSections ?? []);
-  const runbook = await sectionsFrom(join(agentDir, 'RUNBOOK.md'), def.runbookSections ?? []);
+  const [prompt, runbook] = await Promise.all([
+    sectionsFrom(join(agentDir, 'prompt.md'), def.promptSections ?? []),
+    sectionsFrom(join(agentDir, 'RUNBOOK.md'), def.runbookSections ?? []),
+  ]);
   return [...prompt, ...runbook].join(SECTION_SEPARATOR);
 }

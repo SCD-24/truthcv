@@ -44,11 +44,7 @@ JEV_REJECT_THRESHOLD = 0.8
 
 
 def _saved_key() -> str:
-    """The saved Jev API key, or "" if none is configured.
-
-    Resolution (secrets.enc, then the JEV_API_KEY env var) is handled by
-    secretstore.get_connection itself.
-    """
+    """The saved Jev API key, or "" if none is configured."""
     import truthcv.infra.secretstore as secretstore
 
     key = secretstore.get_connection("jev").get("apiKey", "")
@@ -56,16 +52,14 @@ def _saved_key() -> str:
 
 
 def enabled() -> bool:
-    """Whether Jev cross-checking should run for screening.
-
-    True only when a key is available AND the operator has opted in via the
-    ``useForScreening`` toggle — a saved key alone does not turn this on.
-    """
+    """True only when a Jev API key is saved AND ``useForScreening`` is enabled."""
     import truthcv.infra.secretstore as secretstore
 
-    if not _saved_key():
+    conn = secretstore.get_connection("jev")
+    key = conn.get("apiKey", "")
+    if not (isinstance(key, str) and key.strip()):
         return False
-    return secretstore.get_connection("jev").get("useForScreening") is True
+    return conn.get("useForScreening") is True
 
 
 def _post(

@@ -156,27 +156,6 @@ const BROWSER_OPTIONAL_TOOL_NAMES = ['browser_tab_list', 'browser_tab_new', 'bro
  */
 const BROWSER_ALLOWED_TOOL_NAMES = [...BROWSER_REQUIRED_TOOL_NAMES, ...BROWSER_OPTIONAL_TOOL_NAMES] as const;
 
-/**
- * Tools explicitly denied even if the allow-list would grant them.
- *
- * Empty today — there is nothing to explicitly deny yet — but the choke point
- * checks it after the allow decision so a deny-list can be added later without
- * restructuring {@link isToolAllowed}.
- */
-const DENY_LIST: readonly string[] = [];
-
-/**
- * The default cap, in characters, on a SINGLE tool result's content.
- *
- * Applied at INSERTION — the moment {@link executeToolCall} produces a fresh
- * result — so one oversized MCP response (a full-page browser snapshot, a long
- * file read) cannot dominate the context window or blow up the Anthropic
- * prompt-cache prefix cost by shoving everything after it past the cached
- * boundary. This is only a default: callers (loop.ts, and eventually cli.ts's
- * config) may override it by passing an explicit `maxContentChars`. It is NEVER
- * read from `process.env` inside this file — the cap is a plain parameter so
- * its value is always visible at the call site.
- */
 export const DEFAULT_MAX_TOOL_RESULT_CHARS = 24000;
 
 /**
@@ -414,41 +393,10 @@ export function checkAdvertisedBrowserTools(mcpTools: ReturnType<McpClientPool['
  * @returns True if the tool may be called.
  */
 export function isToolAllowed(serverName: string, toolName: string): boolean {
-  if (DENY_LIST.includes(toolName)) return false;
   if (serverName === BROWSER_SERVER_NAME) return (BROWSER_ALLOWED_TOOL_NAMES as readonly string[]).includes(toolName);
-  const truthcvAllowed = (TRUTHCV_ALLOWED_TOOL_NAMES as readonly string[]).includes(toolName);
-  return serverName === TRUTHCV_SERVER_NAME && truthcvAllowed;
+  return serverName === TRUTHCV_SERVER_NAME && (TRUTHCV_ALLOWED_TOOL_NAMES as readonly string[]).includes(toolName);
 }
 
-/**
- * Whether a bare BROWSER tool name may be called at all, reproducing the
- * exact {@link isToolAllowed} decision and refusal wording {@link browserToolCall}
- * uses. Exported for the dormant session-per-worker helper's tests; production
- * harvest only calls through {@link browserToolCall} on the primary connection.
- *
- * @param toolName The tool's own (un-namespaced) name.
- * @returns The refusal message when the tool is not permitted; `undefined`
- *   when it is.
- */
-export function isBrowserToolCallPermitted(toolName: string): string | undefined {
-  return isToolAllowed(BROWSER_SERVER_NAME, toolName) ? undefined : `Tool '${toolName}' is not permitted by the allow-list.`;
-}
-
-/**
- * Build the {@link BrowserToolCall} closure `harvest_postings` drives the
- * browser through.
- *
- * Every call it makes is re-checked against {@link isToolAllowed} exactly as
- * every other browser call is, and resolved to the CURRENT live namespaced
- * name via `registry` (rebuilt fresh each turn by loop.ts's
- * `refreshRegistry`) rather than a name guessed at here \u2014 an unrecognised or
- * not-yet-advertised browser tool name is refused with an isError result,
- * never dispatched blind.
- *
- * @param pool The MCP client pool to dispatch allowed browser calls through.
- * @param registry The current tool registry, for resolving namespaced names.
- * @returns A closure `harvest_postings` can call by bare browser tool name.
- */
 function browserToolCall(pool: McpClientPool, registry: RegisteredTool[]): BrowserToolCall {
   return async (toolName, args) => {
     if (!isToolAllowed(BROWSER_SERVER_NAME, toolName)) {
@@ -558,7 +506,7 @@ export async function executeToolCall(
   // settings. The browserToolCall closure re-checks the allow-list and resolves
   // the current namespaced name on every underlying browser call.
   if (tool.namespacedName === HARVEST_POSTINGS_TOOL.namespacedName) {
-    const result = await harvestPostings(call.arguments, browserToolCall(pool, registry), false, undefined, undefined, maxContentChars);
+    const result = await harvestPostings(call.arguments, browserToolCall(pool, registry), maxContentChars);
     return {
       toolCallId: call.id,
       content: capToolResultContent(result.content, maxContentChars),

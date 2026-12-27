@@ -96,7 +96,12 @@ def seniority_prefixes() -> tuple[str, ...]:
     return tuple(out)
 
 
-def _is_junk_token(keyword: str) -> bool:
+def _is_junk_token(
+    keyword: str,
+    *,
+    arrangements: tuple[str, ...] | None = None,
+    prefixes: tuple[str, ...] | None = None,
+) -> bool:
     """True when a keyword is a location/arrangement/title, not a real skill.
 
     Deterministic safety net behind the tightened extraction prompt: even if the
@@ -105,9 +110,9 @@ def _is_junk_token(keyword: str) -> bool:
     so genuine skills are never dropped.
     """
     low = keyword.lower()
-    if any(word in low for word in arrangement_words()):
+    if any(word in low for word in (arrangement_words() if arrangements is None else arrangements)):
         return True
-    return low.startswith(seniority_prefixes())
+    return low.startswith(seniority_prefixes() if prefixes is None else prefixes)
 
 
 def _parse_keyword_item(item: Any) -> tuple[str, list[str]]:
@@ -165,13 +170,15 @@ def extract_keywords_with_aliases(
         prompts.keywords_system(), [{"role": "user", "content": posting}], _SCHEMA
     )
     raw = result.get("keywords", []) if isinstance(result, dict) else []
+    arrangements = arrangement_words()
+    prefixes = seniority_prefixes()
     seen: set[str] = set()
     terms: list[str] = []
     aliases: dict[str, list[str]] = {}
     for item in raw:
         term, raw_aliases = _parse_keyword_item(item)
         low = term.lower()
-        if not term or low in seen or _is_junk_token(term):
+        if not term or low in seen or _is_junk_token(term, arrangements=arrangements, prefixes=prefixes):
             continue
         seen.add(low)
         terms.append(term)

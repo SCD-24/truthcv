@@ -12,7 +12,6 @@ set -uo pipefail
 
 RUN_LOG_DIR="${RUN_LOG_DIR:-/app/runs}"
 RUNBOOK="${RUNBOOK:-/app/agent/RUNBOOK.md}"
-PROMPT_FILE="${PROMPT_FILE:-/app/agent/prompt.md}"
 MCP_CONFIG="${MCP_CONFIG:-/app/agent/mcp.json}"
 # The provider-neutral agent harness (agent/harness, compiled to
 # dist/harness/cli.js by agent/package.json's `build`) is what actually drives
@@ -314,15 +313,7 @@ fi
 # zero-enabled-profiles case aborted above) or does not set the field - the
 # same config-first/env-fallback precedence agent/entrypoint.sh and
 # agent/supervisor.js already use for RUN_AT/RUN_DAYS.
-CONFIG_CAP=""
-if [[ -n "$JOB_CONFIG" ]]; then
-  # No stderr suppression, matching the jq calls above: jq is a checked
-  # precondition, so a jq failure here means malformed config and must be
-  # visible in the run log. `.maxApplicationsPerRun` renders as the literal
-  # string "null" when the field is JSON null, which the regex below rejects
-  # same as any other non-positive-integer value.
-  CONFIG_CAP="$(jq -r '.maxApplicationsPerRun' <<<"$JOB_CONFIG")"
-fi
+CONFIG_CAP="$(jq -r '.maxApplicationsPerRun' <<<"$JOB_CONFIG")"
 if [[ "$CONFIG_CAP" =~ ^[1-9][0-9]*$ ]]; then
   APPLY_CAP="$CONFIG_CAP"
 else
@@ -490,7 +481,6 @@ local extra=()
 [[ -n "${AGENT_SCREENING_BASE_URL:-}" ]] && extra+=(--screening-base-url "$AGENT_SCREENING_BASE_URL")
 [[ -n "${AGENT_SCREENING_AUTH_TYPE:-}" ]] && extra+=(--screening-auth-type "$AGENT_SCREENING_AUTH_TYPE")
 (
-  export AGENT_LLM_API_KEY="$AGENT_LLM_API_KEY"
   if [[ -n "${AGENT_SCREENING_API_KEY:-}" ]]; then
     export AGENT_SCREENING_API_KEY="$AGENT_SCREENING_API_KEY"
   else

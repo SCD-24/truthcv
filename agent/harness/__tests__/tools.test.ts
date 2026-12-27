@@ -405,12 +405,6 @@ describe('executeToolCall dispatching harvest_postings', () => {
   }
 
   it.each([{ omit: [] as string[] }, { omit: ['browser_tab_close'] }])('serializes full board sequences with optional tab tools omitted: $omit', async ({ omit }) => {
-    const previous = process.env.AGENT_BROWSER_SESSIONS;
-    process.env.AGENT_BROWSER_SESSIONS = '8';
-    // Any attempt to add a connection must fail the test, not silently fall back.
-    const extraClient = vi.spyOn(LiveMcpClientPool.prototype, 'connectExtra').mockImplementation(() => {
-      throw new Error('extra browser client forbidden');
-    });
     let releaseFirst: (() => void) | undefined;
     const firstSnapshot = new Promise<void>((resolve) => { releaseFirst = resolve; });
     const calls: string[] = [];
@@ -433,7 +427,7 @@ describe('executeToolCall dispatching harvest_postings', () => {
       }
       return { content: 'ok', isError: false };
     });
-    const pool = { callTool, connectExtra: vi.fn(() => { throw new Error('extra client'); }) } as unknown as McpClientPool;
+    const pool = { callTool } as unknown as McpClientPool;
     const call: ToolCall = {
       id: 'call-1', name: 'harvest_postings',
       arguments: { boards: [
@@ -443,8 +437,6 @@ describe('executeToolCall dispatching harvest_postings', () => {
     };
     try {
       const resultPromise = executeToolCall(pool, call, registryWithBrowserTools(omit));
-      // The first snapshot is held: no navigation, tab switch, or second board
-      // may begin until the first board's type + final snapshot have finished.
       for (let i = 0; i < 100 && callTool.mock.calls.length < 2; i++) await Promise.resolve();
       expect(callTool).toHaveBeenCalledTimes(2);
       expect(calls).toEqual([
@@ -466,13 +458,8 @@ describe('executeToolCall dispatching harvest_postings', () => {
         'browser__browser_type:second',
         'browser__browser_snapshot:https://example.com/second',
       ]);
-      expect(extraClient).not.toHaveBeenCalled();
-      expect((pool as unknown as { connectExtra: ReturnType<typeof vi.fn> }).connectExtra).not.toHaveBeenCalled();
     } finally {
       releaseFirst?.();
-      if (previous === undefined) delete process.env.AGENT_BROWSER_SESSIONS;
-      else process.env.AGENT_BROWSER_SESSIONS = previous;
-      extraClient.mockRestore();
     }
   });
 
