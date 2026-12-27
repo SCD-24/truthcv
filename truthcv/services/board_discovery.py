@@ -36,7 +36,6 @@ from truthcv.domain.jobfeeds.api_spec import (
     HostResolver,
     api_spec_error,
     assert_public_url,
-    extract_path,
     safe_request,
 )
 from truthcv.domain.jobfeeds.custom_api import DEFAULT_USER_AGENT, detect_waf, probe_api_spec
@@ -516,15 +515,14 @@ def _check_browser_interlock() -> str | None:
         sup = supervisor_service.forward_to_supervisor("/status")
         if sup.get("running"):
             return "An agent run is currently active — try Discover API again once it finishes."
-    except (Unavailable, Exception):
-        # If supervisor isn't reachable (e.g. local dev without agent container),
-        # only gate on session-server if it is reachable.
+    except Exception:
+        # Supervisor may be unreachable in local dev without the agent container.
         pass
     try:
         sess = browser_service.forward_to_session_server("/session")
         if sess.get("open"):
             return "An attended browser sign-in session is currently open — close it before running browser API discovery."
-    except (Unavailable, UpstreamRefused, Exception):
+    except Exception:
         pass
     return None
 

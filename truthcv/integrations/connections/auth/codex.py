@@ -15,6 +15,14 @@ import time
 
 import httpx
 
+from .oauth_common import (
+    EXPIRY_SKEW_S as _EXPIRY_SKEW_S,
+    INVALID_GRANT as _INVALID_GRANT,
+    AuthError,
+    refresh_error_code as _refresh_error_code,
+    store_oauth_record,
+)
+
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 USERCODE_URL = "https://auth.openai.com/api/accounts/deviceauth/usercode"
 DEVICE_TOKEN_URL = "https://auth.openai.com/api/accounts/deviceauth/token"
@@ -22,18 +30,7 @@ TOKEN_URL = "https://auth.openai.com/oauth/token"
 VERIFICATION_URI = "https://auth.openai.com/codex/device"
 DEVICE_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
 DEVICE_TIMEOUT_S = 900
-_EXPIRY_SKEW_S = 300
-_INVALID_GRANT = "invalid_grant"
 _RECONNECT_MSG = "ChatGPT token refresh failed — reconnect the subscription in Settings."
-
-
-class AuthError(RuntimeError):
-    """Login/refresh failed or the connection is absent."""
-
-    def __init__(self, message: str, *, reconnect_required: bool = False) -> None:
-        super().__init__(message)
-        self.reconnect_required = reconnect_required
-
 
 _pending: dict | None = None
 _refresh_lock = threading.Lock()
@@ -72,18 +69,7 @@ def _parse_interval(value: float | str | None) -> float:
 
 def _store_record(payload: dict, old_refresh: str | None = None) -> dict:
     """Persist an OAuth token record to secretstore under the codex card."""
-    from truthcv.infra.secretstore import set_connection
-
-    record = {
-        "accessToken": payload["access_token"],
-        "refreshToken": payload.get("refresh_token") or old_refresh or "",
-        "expiresAt": time.time() + float(payload.get("expires_in", 3600)),
-        "scope": payload.get("scope", ""),
-        "connectedAt": time.time(),
-        "reauthRequired": False,
-    }
-    set_connection("codex", {"oauth": record, "authMode": "subscription"})
-    return record
+    return store_oauth_record("codex", payload, old_refresh=old_refresh)
 
 
 def start_login() -> dict:
@@ -201,16 +187,6 @@ def poll_login() -> dict:
         return {"status": "pending", "intervalSeconds": new_interval}
 
     raise AuthError(f"Device auth error: {error_code}")
-
-
-def _refresh_error_code(resp: httpx.Response) -> str:
-    """OAuth ``error`` code from a failed refresh, or "" if the body has none."""
-    try:
-        body = resp.json()
-    except ValueError:
-        return ""
-    code = body.get("error") if isinstance(body, dict) else None
-    return code if isinstance(code, str) else ""
 
 
 def _raise_refresh_failure(resp: httpx.Response, record: dict) -> None:

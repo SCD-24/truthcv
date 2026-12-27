@@ -15,26 +15,19 @@ route and lifespan; this module has no FastAPI route of its own.
 
 from __future__ import annotations
 
-import asyncio
 import hmac
-import inspect
-import json
 import os
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-
-from mcp import types
-from mcp.server import Server
-from mcp.server.transport_security import TransportSecuritySettings
 
 import truthcv.domain.applications.store as _applications_store
 import truthcv.domain.gmailsync.store as _gmailsync_store
 import truthcv.domain.runs.store as _runs_store
 import truthcv.domain.screening.store as _screening_store
 import truthcv.infra.secretstore as secretstore
-from truthcv.infra.mcpschema import input_schema
 from truthcv.adapters.http.agent_diagnostics import get_agent_status, get_run_events
 from truthcv.adapters.http.agent_run_logs import get_run_logs
+from truthcv.adapters.http.mcp_bridge import build_mcp_http_app
 from truthcv.adapters.http.diagnostics_paging import (  # noqa: F401
     _DEFAULT_LIST_LIMIT,
     _MAX_LIST_LIMIT,
@@ -239,93 +232,13 @@ _DIAG_TOOL_REGISTRY = {
 }
 
 
-# Build a second MCP Server app for the diagnostics streamable-HTTP JSON-RPC
-# endpoint. Mirrors the construction of the operational server in
-# truthcv/adapters/http/main.py: same transport security relaxation (this endpoint is reached
-# over the compose network / a tunnel, not a browser, so the SDK's
-# DNS-rebinding guard would otherwise 421 legitimate requests whose Host
-# header isn't 127.0.0.1), same JSON-response, stateless-http streamable-HTTP
-# app.
-_diag_mcp_server = Server(name="truthcv-diagnostics")
-_diag_mcp_http_app = _diag_mcp_server.streamable_http_app(
-    # Must match the path this app is reached at — the /mcp/diagnostics route
-    # in truthcv/adapters/http/main.py forwards the request scope verbatim, so scope["path"] is
-    # still "/mcp/diagnostics".
-    streamable_http_path="/mcp/diagnostics",
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=False,
-    ),
-    json_response=True,
-    stateless_http=True,
-)
-
-
-async def _handle_diag_list_tools(ctx, params) -> types.ListToolsResult:
-    """Return the list of available diagnostics tools.
-
-    The SDK dispatches request handlers as ``handler(ctx, params)``; both
-    arguments are unused here because the tool list is static.
-    """
-    tools = [
-        types.Tool(
-            name=name,
-            description=description,
-            inputSchema=input_schema(fn),
-        )
-        for name, (fn, description) in _DIAG_TOOL_REGISTRY.items()
-    ]
-    return types.ListToolsResult(tools=tools)
-
-
-async def _handle_diag_call_tool(ctx, params) -> types.CallToolResult:
-    """Call a registered diagnostics tool by name.
-
-    The SDK dispatches request handlers as ``handler(ctx, params)``, where
-    ``params`` carries the tool name and arguments.
-    """
-    if params.name not in _DIAG_TOOL_REGISTRY:
-        return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text",
-                    text=f"Unknown tool '{params.name}'.",
-                )
-            ],
-            isError=True,
-        )
-
-    fn, _ = _DIAG_TOOL_REGISTRY[params.name]
-    try:
-        if inspect.iscoroutinefunction(fn):
-            result = await fn(**(params.arguments or {}))
-        else:
-            result = await asyncio.to_thread(fn, **(params.arguments or {}))
-        return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text",
-                    # Output goes to a model client: whitespace is spent tokens.
-                    text=json.dumps(result, ensure_ascii=False, separators=(",", ":")),
-                )
-            ]
-        )
-    except Exception:
-        return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text",
-                    text="Diagnostics tool failed.",
-                )
-            ],
-            isError=True,
-        )
-
-
-_diag_mcp_server.add_request_handler(
-    "tools/list", types.PaginatedRequestParams, _handle_diag_list_tools
-)
-_diag_mcp_server.add_request_handler(
-    "tools/call", types.CallToolRequestParams, _handle_diag_call_tool
+_diag_mcp_server, _diag_mcp_http_app, _handle_diag_list_tools, _handle_diag_call_tool = (
+    build_mcp_http_app(
+        name="truthcv-diagnostics",
+        path="/mcp/diagnostics",
+        registry=_DIAG_TOOL_REGISTRY,
+        generic_error_text="Diagnostics tool failed.",
+    )
 )
 
 

@@ -94,24 +94,41 @@ export interface PromptPreset {
  * but healthy call aborts and is misreported as an unreachable server. */
 const REQUEST_TIMEOUT_MS = 120_000;
 
-/** Thrown by request() instead of a plain Error when a 422's detail carries
- * blockedClaims — i.e. the truthfulness guardrail blocked a generation. Carries
- * the structured data (claims, the paragraphs that were validated, and the
- * block reason) a caller needs to offer an approve/deny UI, while `message`
- * stays exactly what a plain Error would have said, so any caller that only
- * reads `.message` is unaffected by this type existing. */
-export class GuardrailBlockedError extends Error {
+/** HTTP error thrown by request(), carrying the response status and raw detail. */
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+
+  constructor(status: number, message: string, detail?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/** Thrown by request() instead of ApiError when a 422's detail carries
+ * blockedClaims — i.e. the truthfulness guardrail blocked a generation. */
+export class GuardrailBlockedError extends ApiError {
   claims: BlockedClaim[];
   paragraphs: unknown[];
   blockedReason: string;
 
   constructor(message: string, claims: BlockedClaim[], paragraphs: unknown[], blockedReason: string) {
-    super(message);
+    super(422, message, { blockedClaims: claims, paragraphs, blockedReason });
     this.name = "GuardrailBlockedError";
     this.claims = claims;
     this.paragraphs = paragraphs;
     this.blockedReason = blockedReason;
   }
+}
+
+export function jsonRequest<T>(path: string, method: "POST" | "PUT" | "PATCH", body: unknown): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -167,7 +184,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       };
       throw new GuardrailBlockedError(message, d.blockedClaims, d.paragraphs ?? [], d.blockedReason ?? "");
     }
-    throw new Error(message);
+    throw new ApiError(res.status, message, detail);
   }
   // Some routes (render download links) still return JSON; callers that expect
   // no body pass T = void and ignore the result.
@@ -609,19 +626,19 @@ export function setScreeningPostingText(
   });
 }
 
-/** The stored draft, or null when none has been generated yet.
- *
- * `request`'s errors are plain `Error`s carrying only a message (see its
- * definition above) — no status code survives the throw. The 404 route
- * (truthcv/adapters/http/routes.py get_screening_letter) always sends the same detail string,
- * so that string is what distinguishes "no draft yet" from a real failure. */
+/** The stored draft, or null when none has been generated yet (HTTP 404). */
 export async function getScreeningLetter(id: string): Promise<CoverLetterDraft | null> {
   try {
     return await request<CoverLetterDraft>(
       "/api/screenings/" + encodeURIComponent(id) + "/letter",
     );
   } catch (e) {
-    if (e instanceof Error && e.message === "No cover letter drafted yet.") return null;
+    if (
+      (e instanceof ApiError && e.status === 404) ||
+      (e instanceof Error && e.message === "No cover letter drafted yet.")
+    ) {
+      return null;
+    }
     throw e;
   }
 }
@@ -921,42 +938,28 @@ export class BrowserSessionError extends Error {
   }
 }
 
-/** Open an attended sign-in session at a URL.
- *
- * Deliberately does not go through `request`: this is the one call whose
- * status code the caller must branch on (409 = a run is in progress). */
+/** Open an attended sign-in session at a URL. Maps HTTP 409 / network errors to BrowserSessionError. */
 export async function openBrowserSession(url: string): Promise<BrowserSession> {
-  let res: Response;
   try {
-    res = await fetch("/api/browser/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-  } catch {
-    throw new BrowserSessionError(0, "Can't reach the server. Check that TruthCV is running, then try again.");
-  }
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    const detail = errorDetailToMessage(body);
-    const rawDetail =
-      body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
-    const reason =
-      rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { reason?: unknown }).reason === "string"
-        ? ((rawDetail as { reason: string }).reason as BrowserSessionRefusalReason)
-        : null;
-    const conflictUrl =
-      rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { url?: unknown }).url === "string"
-        ? ((rawDetail as { url: string }).url)
-        : null;
+    return await jsonRequest<BrowserSession>("/api/browser/session", "POST", { url });
+  } catch (e) {
+    if (e instanceof ApiError) {
+      const rawDetail = e.detail;
+      const reason =
+        rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { reason?: unknown }).reason === "string"
+          ? ((rawDetail as { reason: string }).reason as BrowserSessionRefusalReason)
+          : null;
+      const conflictUrl =
+        rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { url?: unknown }).url === "string"
+          ? (rawDetail as { url: string }).url
+          : null;
+      throw new BrowserSessionError(e.status, e.message, reason, conflictUrl);
+    }
     throw new BrowserSessionError(
-      res.status,
-      detail || `That didn't work (error ${res.status}).`,
-      reason,
-      conflictUrl,
+      0,
+      e instanceof Error ? e.message : "Can't reach the server. Check that TruthCV is running, then try again.",
     );
   }
-  return (await res.json()) as BrowserSession;
 }
 
 /** Every prompt fragment in the library. */

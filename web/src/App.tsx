@@ -137,30 +137,42 @@ function BootError({ onRetry }: { onRetry: () => void }) {
 
 const BADGE_MIN_INTERVAL_MS = 15_000;
 
-/** Hook: pending-approvals badge count, refreshed on navigation once the app is
- * ready (throttled across rapid navigations unless leaving /approvals). */
-function usePendingApprovalsBadge(pathname: string, enabled: boolean): number {
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+/** Navigation-driven badge counter, throttled across rapid navigations unless
+ * entering or leaving one of `freshRoutes`. */
+function useNavBadge(
+  pathname: string,
+  enabled: boolean,
+  freshRoutes: readonly string[],
+  fetchCount: () => Promise<number>,
+): number {
+  const [count, setCount] = useState(0);
   const seqRef = useRef(0);
   const prevPathRef = useRef<string | null>(null);
   const lastFetchedAtRef = useRef(0);
+  const fetchRef = useRef(fetchCount);
+  const routesRef = useRef(freshRoutes);
+  fetchRef.current = fetchCount;
+  routesRef.current = freshRoutes;
 
   useEffect(() => {
     if (!enabled) return;
     const prevPath = prevPathRef.current;
     prevPathRef.current = pathname;
     const now = Date.now();
-    const leavingSource = prevPath === ROUTES.approvals || pathname === ROUTES.approvals;
-    if (lastFetchedAtRef.current > 0 && !leavingSource && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
+    const relevant =
+      routesRef.current.includes(pathname) ||
+      (prevPath !== null && routesRef.current.includes(prevPath));
+    if (lastFetchedAtRef.current > 0 && !relevant && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
       return;
     }
     let alive = true;
     const seq = ++seqRef.current;
-    listPendingApprovals()
-      .then((rows) => {
+    fetchRef
+      .current()
+      .then((next) => {
         if (!alive || seq !== seqRef.current) return;
         lastFetchedAtRef.current = Date.now();
-        setPendingApprovals(rows.length);
+        setCount(next);
       })
       .catch(() => {});
     return () => {
@@ -168,44 +180,22 @@ function usePendingApprovalsBadge(pathname: string, enabled: boolean): number {
     };
   }, [pathname, enabled]);
 
-  return pendingApprovals;
+  return count;
 }
 
-/** Hook: sign-in-queue badge count, refreshed on navigation once the app is
- * ready (throttled across rapid navigations unless leaving sign-in pages). */
+const APPROVALS_BADGE_ROUTES = [ROUTES.approvals] as const;
+const SIGNIN_BADGE_ROUTES = [ROUTES.jobBoards, ROUTES.browserSession] as const;
+
+function usePendingApprovalsBadge(pathname: string, enabled: boolean): number {
+  return useNavBadge(pathname, enabled, APPROVALS_BADGE_ROUTES, () =>
+    listPendingApprovals().then((rows) => rows.length),
+  );
+}
+
 function useSigninQueueBadge(pathname: string, enabled: boolean): number {
-  const [signinSites, setSigninSites] = useState(0);
-  const seqRef = useRef(0);
-  const prevPathRef = useRef<string | null>(null);
-  const lastFetchedAtRef = useRef(0);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const prevPath = prevPathRef.current;
-    prevPathRef.current = pathname;
-    const now = Date.now();
-    const relevantRoute =
-      prevPath === ROUTES.jobBoards ||
-      prevPath === ROUTES.browserSession ||
-      pathname === ROUTES.jobBoards;
-    if (lastFetchedAtRef.current > 0 && !relevantRoute && now - lastFetchedAtRef.current < BADGE_MIN_INTERVAL_MS) {
-      return;
-    }
-    let alive = true;
-    const seq = ++seqRef.current;
-    getSigninQueue()
-      .then((queue) => {
-        if (!alive || seq !== seqRef.current) return;
-        lastFetchedAtRef.current = Date.now();
-        setSigninSites(queue.sites.length);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [pathname, enabled]);
-
-  return signinSites;
+  return useNavBadge(pathname, enabled, SIGNIN_BADGE_ROUTES, () =>
+    getSigninQueue().then((queue) => queue.sites.length),
+  );
 }
 
 /** 404 view for any route this app doesn't recognize — offers a way back in

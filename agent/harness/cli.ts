@@ -332,55 +332,10 @@ function resolveMaxTurns(flag: string | undefined, envVal: string | undefined): 
   return Number.parseInt(raw, 10);
 }
 
-/**
- * Parse `--max-tool-result-chars`/`AGENT_MAX_TOOL_RESULT_CHARS`, defaulting when
- * unset; NaN if invalid. CLI flag wins over env var wins over the default,
- * matching resolveMaxTurns.
- */
-function resolveMaxToolResultChars(flag: string | undefined, envVal: string | undefined): number {
+/** Parse a non-negative integer flag/env setting (digits only), defaulting when unset; NaN if invalid. */
+function resolveUnsignedInt(flag: string | undefined, envVal: string | undefined, fallback: number): number {
   const raw = (flag || envVal || '').trim();
-  if (!raw) return DEFAULT_MAX_TOOL_RESULT_CHARS;
-  // Digits only, deliberately. parseInt stops at the first non-digit and
-  // keeps what it has, so a stray "24000k" or "0x10" validates as a
-  // plausible-looking positive integer instead of the NaN it should be.
-  if (!/^\d+$/.test(raw)) return Number.NaN;
-  return Number.parseInt(raw, 10);
-}
-
-/**
- * Parse `--max-tool-concurrency`/`AGENT_MAX_TOOL_CONCURRENCY`, defaulting to
- * loop.ts's `DEFAULT_TOOL_CONCURRENCY` when unset; NaN if invalid. Same shape
- * as resolveMaxToolResultChars, so an operator-supplied 0 or negative value is
- * caught here by validateConfig rather than reaching runPool, which only
- * clamps a value it receives — it cannot tell a deliberate 0 from a bug.
- */
-function resolveMaxToolConcurrency(flag: string | undefined, envVal: string | undefined): number {
-  const raw = (flag || envVal || '').trim();
-  if (!raw) return DEFAULT_TOOL_CONCURRENCY;
-  if (!/^\d+$/.test(raw)) return Number.NaN;
-  return Number.parseInt(raw, 10);
-}
-
-/**
- * Parse `--max-retries`/`AGENT_MAX_RETRIES`, defaulting to loop.ts's
- * `DEFAULT_MAX_RETRIES` when unset; NaN if invalid. CLI flag wins over env var
- * wins over the default, matching resolveMaxTurns.
- */
-function resolveMaxRetries(flag: string | undefined, envVal: string | undefined): number {
-  const raw = (flag || envVal || '').trim();
-  if (!raw) return DEFAULT_MAX_RETRIES;
-  if (!/^\d+$/.test(raw)) return Number.NaN;
-  return Number.parseInt(raw, 10);
-}
-
-/**
- * Parse `--max-retry-delay-ms`/`AGENT_MAX_RETRY_DELAY_MS`, defaulting to
- * loop.ts's `DEFAULT_MAX_RETRY_DELAY_MS` when unset; NaN if invalid. CLI flag
- * wins over env var wins over the default, matching resolveMaxTurns.
- */
-function resolveMaxRetryDelayMs(flag: string | undefined, envVal: string | undefined): number {
-  const raw = (flag || envVal || '').trim();
-  if (!raw) return DEFAULT_MAX_RETRY_DELAY_MS;
+  if (!raw) return fallback;
   if (!/^\d+$/.test(raw)) return Number.NaN;
   return Number.parseInt(raw, 10);
 }
@@ -509,10 +464,10 @@ export async function resolveConfig(
     mcpConfigPath: f['mcp-config'] ?? env.MCP_CONFIG_PATH ?? 'mcp.json',
     maxTurns: resolveMaxTurns(f['max-turns'], env.AGENT_MAX_TURNS),
     finishToolName: resolveFinishToolName(f['finish-tool'], env.AGENT_FINISH_TOOL),
-    maxToolResultChars: resolveMaxToolResultChars(f['max-tool-result-chars'], env.AGENT_MAX_TOOL_RESULT_CHARS),
-    maxToolConcurrency: resolveMaxToolConcurrency(f['max-tool-concurrency'], env.AGENT_MAX_TOOL_CONCURRENCY),
-    maxConsecutiveRetries: resolveMaxRetries(f['max-retries'], env.AGENT_MAX_RETRIES),
-    maxRetryDelayMs: resolveMaxRetryDelayMs(f['max-retry-delay-ms'], env.AGENT_MAX_RETRY_DELAY_MS),
+    maxToolResultChars: resolveUnsignedInt(f['max-tool-result-chars'], env.AGENT_MAX_TOOL_RESULT_CHARS, DEFAULT_MAX_TOOL_RESULT_CHARS),
+    maxToolConcurrency: resolveUnsignedInt(f['max-tool-concurrency'], env.AGENT_MAX_TOOL_CONCURRENCY, DEFAULT_TOOL_CONCURRENCY),
+    maxConsecutiveRetries: resolveUnsignedInt(f['max-retries'], env.AGENT_MAX_RETRIES, DEFAULT_MAX_RETRIES),
+    maxRetryDelayMs: resolveUnsignedInt(f['max-retry-delay-ms'], env.AGENT_MAX_RETRY_DELAY_MS, DEFAULT_MAX_RETRY_DELAY_MS),
     promptCache: resolvePromptCache(f['prompt-cache'], env.AGENT_PROMPT_CACHE),
     outputFile: f['output-file'] || undefined,
     reasonFile: f['reason-file'] || undefined,

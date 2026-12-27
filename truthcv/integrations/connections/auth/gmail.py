@@ -6,8 +6,6 @@ read Gmail later without keeping browser-visible tokens anywhere.
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import logging
 import os
 import threading
@@ -17,32 +15,25 @@ from urllib.parse import urlencode
 import httpx
 
 from truthcv.infra.secretstore import get_connection, set_connection
+from .oauth_common import (
+    EXPIRY_SKEW_S as _EXPIRY_SKEW_S,
+    INVALID_GRANT as _INVALID_GRANT,
+    AuthError,
+    generate_pkce_state,
+    refresh_error_code as _refresh_error_code,
+    store_oauth_record,
+)
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-_EXPIRY_SKEW_S = 300
 _HTTP_OK = 200
-_INVALID_GRANT = "invalid_grant"
 
 logger = logging.getLogger(__name__)
 
-
-class AuthError(RuntimeError):
-    """Login/refresh failed or Gmail needs to be reconnected."""
-
-    def __init__(self, message: str, *, reconnect_required: bool = False) -> None:
-        super().__init__(message)
-        self.reconnect_required = reconnect_required
-
-
 _pending: dict[str, dict[str, str]] = {}
 _refresh_lock = threading.Lock()
-
-
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
 def _client_id() -> str:
@@ -74,9 +65,7 @@ def _require_client_config() -> tuple[str, str]:
 
 def start_login(redirect_uri: str) -> dict:
     client_id, _ = _require_client_config()
-    verifier = _b64url(os.urandom(32))
-    challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
-    state = _b64url(os.urandom(32))
+    verifier, challenge, state = generate_pkce_state()
     _pending[state] = {"verifier": verifier, "redirect_uri": redirect_uri}
     query = urlencode(
         {
@@ -122,18 +111,14 @@ def _store_record(
     connected_at: float | None = None,
 ) -> dict:
     now = time.time()
-    record = {
-        "accessToken": payload["access_token"],
-        "refreshToken": payload.get("refresh_token") or old_refresh or "",
-        "expiresAt": now + float(payload.get("expires_in", 3600)),
-        "scope": payload.get("scope", SCOPE),
-        "connectedAt": connected_at or now,
-        "email": email,
-        "refreshExpiresAt": _refresh_expires_at(payload, now),
-        "reauthRequired": False,
-    }
-    set_connection("gmail", {"oauth": record, "authMode": "subscription"})
-    return record
+    return store_oauth_record(
+        "gmail",
+        payload,
+        old_refresh=old_refresh,
+        default_scope=SCOPE,
+        connected_at=connected_at,
+        extra={"email": email, "refreshExpiresAt": _refresh_expires_at(payload, now)},
+    )
 
 
 def complete_login(code: str, state: str) -> dict:
@@ -177,16 +162,6 @@ def mark_reconnect_required() -> None:
         }
     )
     set_connection("gmail", {"oauth": oauth, "authMode": "subscription"})
-
-
-def _refresh_error_code(resp: httpx.Response) -> str:
-    """Google's OAuth ``error`` code from a failed refresh, or "" if the body has none."""
-    try:
-        body = resp.json()
-    except ValueError:
-        return ""
-    code = body.get("error") if isinstance(body, dict) else None
-    return code if isinstance(code, str) else ""
 
 
 def _raise_refresh_failure(resp: httpx.Response) -> None:
