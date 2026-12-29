@@ -35,6 +35,13 @@ SOURCE = "remoterocketship"
 # "Remote Rocketship returned HTTP 308" and never reaches the handler.
 API_URL = "https://www.remoterocketship.com/api/openclaw/jobs/"
 
+# API per-filter caps documented at https://www.remoterocketship.com/api-docs.
+# Remote Rocketship rejects `keywordFilters` without `jobTitleFilters` or
+# `companyFilters` ("Keyword searches need a job title or company").
+MAX_JOB_TITLE_FILTERS = 25
+MAX_KEYWORD_FILTERS = 10
+MAX_EXCLUDED_KEYWORD_FILTERS = 10
+
 # The board's own per-request ceiling (docs: "clamped to 1..50"). Asking for
 # more is silently clamped, so ask for exactly the ceiling.
 ITEMS_PER_PAGE = 50
@@ -126,11 +133,14 @@ def filters_for_profile(
 
     Rejected role types (``excludedKeywordFilters``) come from ``shared``.
 
-    Keywords go to ``keywordFilters`` rather than ``jobTitleFilters``: the
-    latter is a closed enum of 207 titles, and a profile's keywords are
-    free text the operator typed. The docs say unrecognised values are
-    ignored or normalised, so a location that is not one of the board's 245
-    known ones costs nothing — it just does not narrow the search.
+    Title keywords go to ``jobTitleFilters`` (up to ``MAX_JOB_TITLE_FILTERS``),
+    with any additional non-title keywords sent in ``keywordFilters`` (up to
+    ``MAX_KEYWORD_FILTERS``). When a profile has no separate ``title_keywords``,
+    its leading ``keywords`` go directly to ``jobTitleFilters`` instead of
+    ``keywordFilters``: Remote Rocketship rejects ``keywordFilters`` without a
+    ``jobTitleFilters`` or ``companyFilters`` context (HTTP 400 "Keyword
+    searches need a job title or company"), and normalises/ignores unrecognised
+    title values automatically.
 
     Posting age is deliberately NOT expressed here. The API has no date
     filter; ``sortBy: DateAdded`` gives newest-first and the window is applied
@@ -147,13 +157,20 @@ def filters_for_profile(
     modes = rule.work_modes if rule is not None else _DEFAULT_MODES
     filters.update({flag: mode in modes for mode, flag in _MODE_FLAGS.items()})
 
+    title_keywords = [t.strip() for t in profile.title_keywords if t.strip()]
     keywords = [k.strip() for k in profile.keywords if k.strip()]
-    if keywords:
-        filters["keywordFilters"] = keywords
+    if title_keywords:
+        filters["jobTitleFilters"] = title_keywords[:MAX_JOB_TITLE_FILTERS]
+        seen_titles = {t.casefold() for t in title_keywords}
+        extra = [k for k in keywords if k.casefold() not in seen_titles]
+        if extra:
+            filters["keywordFilters"] = extra[:MAX_KEYWORD_FILTERS]
+    elif keywords:
+        filters["jobTitleFilters"] = keywords[:MAX_JOB_TITLE_FILTERS]
 
     excluded = [t.strip() for t in shared.rejected_role_types if t.strip()]
     if excluded:
-        filters["excludedKeywordFilters"] = excluded
+        filters["excludedKeywordFilters"] = excluded[:MAX_EXCLUDED_KEYWORD_FILTERS]
 
     locations = [loc.strip() for loc in (rule.areas if rule is not None else []) if loc.strip()]
     if locations:
@@ -520,7 +537,12 @@ def fetch_postings(
 
     # One unit per (profile, rule): each rule is its own request series and its
     # own share of the fetch-wide request/posting budget.
-    eligible = [(p, rule) for p in profiles if p.enabled and p.keywords for rule in _rules_to_fetch(shared)]
+    eligible = [
+        (p, rule)
+        for p in profiles
+        if p.enabled and (p.title_keywords or p.keywords)
+        for rule in _rules_to_fetch(shared)
+    ]
 
     deadline = deadline if deadline is not None else time.monotonic() + BUDGET_SECONDS
     moment = now or datetime.now(timezone.utc)

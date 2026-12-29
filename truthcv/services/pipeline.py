@@ -18,12 +18,18 @@ def _strip_fragment(url: str) -> str:
     return url.split("#", 1)[0].strip()
 
 
-def filter_unscreened_urls(urls: list[str]) -> dict:
+def filter_unscreened_urls(
+    urls: list[str], profiles: list[str] | None = None
+) -> dict:
     """Given candidate posting URLs, return only those not already screened,
     in input order, without duplicates. URL fragments are ignored when
     comparing. LinkedIn search/listing pages (linkedin.com URLs that are not
     /jobs/view/<id>) are not postings and are dropped; the same LinkedIn job
     on any subdomain counts as one posting.
+
+    When ``profiles`` is supplied and non-empty, a posting counts as screened
+    once every profile in ``profiles`` is covered; otherwise it checks all
+    enabled profiles from the agent config.
 
     Exists so the agent can check a batch of candidates in one call before it
     opens any of them, instead of screening each posting twice. The filter
@@ -31,12 +37,17 @@ def filter_unscreened_urls(urls: list[str]) -> dict:
     candidates are still filtered against what can be read, never rejected
     wholesale.
     """
+    wanted = [p.strip() for p in (profiles or []) if isinstance(p, str) and p.strip()]
+    resolved_profiles: list[str] | None = wanted or None
+    if resolved_profiles is None:
+        try:
+            resolved_profiles = [
+                p.name for p in _agent_config_load().profiles if p.enabled
+            ]
+        except Exception:
+            resolved_profiles = None  # fail open: today's any-record behaviour
     try:
-        profiles = [p.name for p in _agent_config_load().profiles if p.enabled]
-    except Exception:
-        profiles = None  # fail open: today's any-record behaviour
-    try:
-        screened = _screening_store.screened_dedupe_keys(profiles)
+        screened = _screening_store.screened_dedupe_keys(resolved_profiles)
     except Exception:
         screened = set()
     seen: dict[str, str] = {}  # posting key -> first bare URL

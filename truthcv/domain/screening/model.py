@@ -149,6 +149,11 @@ class Screening:
     # the agent's own honest report of "I could not read this", made at
     # record_screening time, not a grant of approval or a routing decision.
     screening_blocker: str = ""
+    # Consecutive unread-blocker attempts (not_found/expired/unreadable) on
+    # this posting. Managed solely by store.create_or_get (NOT in EDITABLE):
+    # once a posting hits MAX_UNREAD_RETRIES consecutive unreadable failures it
+    # stops being retried forever on every run.
+    unread_attempts: int = 0
     # Lease state: which run currently holds this item and until when. Set
     # only by get_approved_applications' hand-out (truthcv.domain.screening.store.claim_for_run)
     # and cleared on release/retire — like approval, this is NOT in EDITABLE,

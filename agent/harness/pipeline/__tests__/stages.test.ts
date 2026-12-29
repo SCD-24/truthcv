@@ -201,4 +201,44 @@ describe('screenCandidates', () => {
     // Candidate 1: at most one pass recorded (first actionable profile wins).
     expect(res.passes.filter((p) => p.url.endsWith('/1')).length).toBeLessThanOrEqual(1);
   });
+
+  it('pauses a host after 5 consecutive HTTP fetch errors without affecting other hosts', async () => {
+    const adzunaCands = Array.from({ length: 8 }, (_, i) => ({
+      url: `https://www.adzuna.de/land/ad/${i + 1}`,
+      title: `Job ${i + 1}`,
+      channel: 'direct' as const,
+      profiles: ['P1'],
+      sources: [{ source: 'adzuna', channel: 'direct' as const }],
+    }));
+    const otherCand = {
+      url: 'https://other.test/jobs/1',
+      title: 'Other Job',
+      channel: 'direct' as const,
+      profiles: ['P1'],
+      sources: [{ source: 'other', channel: 'direct' as const }],
+    };
+    const fetched: string[] = [];
+    const res = await screenCandidates([...adzunaCands, otherCand], {
+      runId: 'r',
+      criteria: { P1: 'c1' },
+      concurrency: 1,
+      fetch: async (url) => {
+        fetched.push(url);
+        if (url.includes('adzuna.de')) {
+          return { failed: true, reason: 'navigation failed: net::ERR_HTTP_RESPONSE_CODE_FAILURE' };
+        }
+        return { text: 'Valid job description text for other host.' };
+      },
+      extractAdapter: textAdapter('{"role":"Engineer","company":"OtherCo"}'),
+      screeningAdapter: textAdapter(JSON.stringify({ verdict: 'passed' })),
+      record: async () => ({ content: JSON.stringify({ id: 'i', created: true, verdict: 'passed' }) }),
+    });
+    expect(fetched.filter((u) => u.includes('adzuna.de'))).toHaveLength(5);
+    expect(fetched).toContain('https://other.test/jobs/1');
+    expect(res.passes).toHaveLength(1);
+    expect(res.outcomes).toHaveLength(9);
+    // 5 individual fetch errors + 1 summary error for the 3 skipped adzuna candidates.
+    expect(res.errors).toHaveLength(6);
+    expect(res.errors[5]).toContain('www.adzuna.de: skipped 3 remaining candidates');
+  });
 });

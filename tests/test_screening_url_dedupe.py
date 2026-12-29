@@ -190,6 +190,47 @@ class TestScreenedDedupeKeys:
         variant_key = posting_dedupe_key(url + "/apply?utm_source=alert")
         assert variant_key in store.screened_dedupe_keys()
 
+    def test_adzuna_session_params_and_details_collapse_to_one_key(self):
+        a = "https://www.adzuna.de/land/ad/5929344832?se=aaa&title=Foo&v=111"
+        b = "https://www.adzuna.de/land/ad/5929344832?se=bbb&title=Bar&v=222"
+        c = "https://adzuna.de/details/5929344832?utm_source=api"
+        uk = "https://www.adzuna.co.uk/land/ad/5929344832?se=aaa"
+        assert posting_dedupe_key(a) == "https://www.adzuna.de/land/ad/5929344832"
+        assert posting_dedupe_key(b) == posting_dedupe_key(a)
+        assert posting_dedupe_key(c) == posting_dedupe_key(a)
+        assert posting_dedupe_key(uk) == "https://www.adzuna.co.uk/land/ad/5929344832"
+        assert posting_dedupe_key(uk) != posting_dedupe_key(a)
+
+    def test_unread_placeholder_retries_cap_after_max_attempts(self):
+        url = "https://www.adzuna.de/land/ad/9990001?se=s1&v=v1"
+        key = posting_dedupe_key(url)
+        for attempt in range(1, store.MAX_UNREAD_RETRIES):
+            rec, created = store.create_or_get(
+                {
+                    "company": "adzuna.de",
+                    "role": "AI Engineer",
+                    "url": f"https://www.adzuna.de/land/ad/9990001?se=s{attempt}&v=v{attempt}",
+                    "verdict": "",
+                    "screening_blocker": "unreadable",
+                }
+            )
+            assert created is True
+            assert rec.unread_attempts == attempt
+            assert key not in store.screened_dedupe_keys()
+
+        rec, created = store.create_or_get(
+            {
+                "company": "adzuna.de",
+                "role": "AI Engineer",
+                "url": "https://www.adzuna.de/land/ad/9990001?se=final&v=final",
+                "verdict": "",
+                "screening_blocker": "unreadable",
+            }
+        )
+        assert created is True
+        assert rec.unread_attempts == store.MAX_UNREAD_RETRIES
+        assert key in store.screened_dedupe_keys()
+
 
 class TestPerProfileRecords:
     URL = "https://x.example.com/j/abc"
