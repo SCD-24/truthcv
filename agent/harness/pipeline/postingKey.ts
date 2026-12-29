@@ -8,6 +8,8 @@
 
 const LINKEDIN_HOST = 'linkedin.com';
 const LINKEDIN_JOB_PATH = /^\/jobs\/view\/(?:[^/]+-)?(\d+)\/?$/;
+const ADZUNA_HOST = /^(?:www\.)?(adzuna\.[a-z]{2,}(?:\.[a-z]{2})?)$/i;
+const ADZUNA_JOB_PATH = /^\/(?:land\/ad|details)\/(\d+)\/?$/i;
 const APPLICATION_SEGMENTS = new Set(['apply', 'application', 'applications', 'apply-now']);
 const TRACKING_PARAMS = new Set(['gh_src', 'lever-origin', 'lever-source', 'ref', 'referrer', 'source', 'src', 'trk', 'trackingid']);
 
@@ -44,6 +46,11 @@ export function postingKey(url: string): string {
   if (host === LINKEDIN_HOST || host.endsWith(`.${LINKEDIN_HOST}`)) {
     const m = LINKEDIN_JOB_PATH.exec(u.pathname);
     if (m) return `https://www.linkedin.com/jobs/view/${m[1]}`;
+  }
+  const adzHost = ADZUNA_HOST.exec(host);
+  if (adzHost) {
+    const m = ADZUNA_JOB_PATH.exec(u.pathname);
+    if (m) return `https://www.${adzHost[1].toLowerCase()}/land/ad/${m[1]}`;
   }
   const query = cleanQuery(u);
   return `${u.protocol}//${u.host}${cleanPath(u.pathname)}${query ? `?${query}` : ''}`;

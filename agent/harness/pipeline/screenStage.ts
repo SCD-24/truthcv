@@ -23,6 +23,27 @@ export const SCREEN_CONCURRENCY = 3;
 /** Consecutive extract/screening provider failures that mark the provider as unavailable. */
 export const PROVIDER_OUTAGE_THRESHOLD = 5;
 
+/** Consecutive HTTP-error navigation failures on one host before pausing further fetches to it for this run. */
+export const HOST_HTTP_ERROR_TRIP = 5;
+
+const HTTP_BLOCK_ERROR_RE = /ERR_HTTP_RESPONSE_CODE_FAILURE|\bHTTP\s+(?:403|429|503)\b/i;
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+interface HostCircuit {
+  consecutive: Map<string, number>;
+  tripped: Set<string>;
+  skipped: Map<string, number>;
+}
+
+type StageFetchResult = FetchedPosting | { failed: true; reason: string; skippedHost: string };
+
 /** A posting that passed screening and awaits an apply session. */
 export interface ActionablePass {
   url: string;
@@ -188,10 +209,20 @@ async function screenProfiles(d: ScreenStageDeps, c: Candidate, text: string, me
 export const MIN_INLINE_DESCRIPTION_CHARS = 400;
 
 /** Process one candidate end to end. */
-async function processCandidate(d: ScreenStageDeps, fetchOne: ScreenStageDeps['fetch'], c: Candidate, res: ScreenStageResult, h: ProviderHealth): Promise<void> {
+async function processCandidate(
+  d: ScreenStageDeps,
+  fetchOne: (url: string) => Promise<StageFetchResult>,
+  c: Candidate,
+  res: ScreenStageResult,
+  h: ProviderHealth,
+): Promise<void> {
   const inline = c.description?.trim() ?? '';
-  const fetched: FetchedPosting = inline.length >= MIN_INLINE_DESCRIPTION_CHARS ? { text: inline } : await fetchOne(c.url);
+  const fetched: StageFetchResult = inline.length >= MIN_INLINE_DESCRIPTION_CHARS ? { text: inline } : await fetchOne(c.url);
   if ('failed' in fetched) {
+    if ('skippedHost' in fetched) {
+      res.outcomes.push({ url: c.url, outcome: 'failed', detail: fetched.reason });
+      return;
+    }
     failOutcome(res, c, `${c.url}: posting could not be loaded: ${fetched.reason}`);
     return;
   }
@@ -220,8 +251,26 @@ export async function screenCandidates(candidates: Candidate[] | CandidateQueue,
   const queue = Array.isArray(candidates) ? new CandidateQueue(candidates, false) : candidates;
   const perCandidate: ScreenStageResult[] = [];
   const health: ProviderHealth = { consecutive: 0, systemicErrors: [] };
+  const hosts: HostCircuit = { consecutive: new Map(), tripped: new Set(), skipped: new Map() };
   const exclusive = createMutex();
-  const fetchOne = (url: string): Promise<FetchedPosting> => exclusive(() => d.fetch(url));
+  const fetchOne = (url: string): Promise<StageFetchResult> => exclusive(async () => {
+    const host = hostOf(url);
+    if (host && hosts.tripped.has(host)) {
+      hosts.skipped.set(host, (hosts.skipped.get(host) ?? 0) + 1);
+      return { failed: true, skippedHost: host, reason: `host ${host} paused after ${HOST_HTTP_ERROR_TRIP} consecutive HTTP errors` };
+    }
+    const fetched = await d.fetch(url);
+    if (host) {
+      if ('failed' in fetched && HTTP_BLOCK_ERROR_RE.test(fetched.reason)) {
+        const count = (hosts.consecutive.get(host) ?? 0) + 1;
+        hosts.consecutive.set(host, count);
+        if (count >= HOST_HTTP_ERROR_TRIP) hosts.tripped.add(host);
+      } else {
+        hosts.consecutive.set(host, 0);
+      }
+    }
+    return fetched;
+  });
   const worker = async (): Promise<void> => {
     for (let c = await queue.take(); c; c = await queue.take()) {
       const res: ScreenStageResult = { passes: [], blockers: 0, errors: [], outcomes: [], systemicErrors: [] };
@@ -238,10 +287,13 @@ export async function screenCandidates(candidates: Candidate[] | CandidateQueue,
   const cap = d.concurrency ?? SCREEN_CONCURRENCY;
   const width = Math.max(1, queue.isOpen ? cap : Math.min(cap, queue.size));
   await Promise.all(Array.from({ length: width }, worker));
+  const hostPauseErrors = [...hosts.skipped.entries()].map(
+    ([host, count]) => `${host}: skipped ${count} remaining candidates after ${HOST_HTTP_ERROR_TRIP} consecutive HTTP fetch errors`,
+  );
   return {
     passes: perCandidate.flatMap((r) => r.passes),
     blockers: perCandidate.reduce((n, r) => n + r.blockers, 0),
-    errors: perCandidate.flatMap((r) => r.errors),
+    errors: [...perCandidate.flatMap((r) => r.errors), ...hostPauseErrors],
     outcomes: perCandidate.flatMap((r) => r.outcomes),
     systemicErrors: health.systemicErrors,
   };

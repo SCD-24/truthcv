@@ -14,8 +14,14 @@ function setup() {
 }
 
 describe('postingKey', () => {
-  it('collapses linkedin subdomains and tracking params', () => {
+  it('collapses linkedin subdomains, adzuna sessions, and tracking params', () => {
     expect(postingKey('https://de.linkedin.com/jobs/view/123')).toBe(postingKey('https://www.linkedin.com/jobs/view/123/'));
+    expect(postingKey('https://www.adzuna.de/land/ad/5929344832?se=aaa&title=Foo&v=111'))
+      .toBe('https://www.adzuna.de/land/ad/5929344832');
+    expect(postingKey('https://www.adzuna.de/land/ad/5929344832?se=bbb&title=Bar&v=222'))
+      .toBe(postingKey('https://adzuna.de/details/5929344832'));
+    expect(postingKey('https://www.adzuna.co.uk/land/ad/5929344832?se=aaa'))
+      .toBe('https://www.adzuna.co.uk/land/ad/5929344832');
     expect(postingKey('https://x.test/j/1/apply?utm_a=1&b=2&a=1#f')).toBe(postingKey('https://X.test/j/1?a=1&b=2'));
     expect(postingKey('not a url')).toBe('');
   });
@@ -50,5 +56,30 @@ describe('createIntake', () => {
     await intake.push([cand('https://a.test/1', ['A'])]);
     expect(queue.size).toBe(1);
     expect(intake.dropped).toEqual([]);
+  });
+
+  it('passes shared profiles to filter_unscreened_urls and re-checks dropped URLs for a new profile', async () => {
+    const mcp = vi.fn(async (_t: string, a: Record<string, unknown>) => {
+      const profiles = (a.profiles as string[] | undefined) ?? [];
+      if (profiles.includes('A')) {
+        return {
+          content: JSON.stringify({
+            unscreened: [],
+            dropped: [{ url: 'https://a.test/1', reason: 'previously_screened' }],
+          }),
+          isError: false,
+        };
+      }
+      return { content: JSON.stringify({ unscreened: a.urls, dropped: [] }), isError: false };
+    });
+    const queue = new CandidateQueue();
+    const intake = createIntake(mcp, queue);
+    await intake.push([cand('https://a.test/1', ['A'])]);
+    expect(queue.size).toBe(0);
+    expect(mcp).toHaveBeenNthCalledWith(1, 'filter_unscreened_urls', { urls: ['https://a.test/1'], profiles: ['A'] });
+    await intake.push([cand('https://a.test/1', ['B'])]);
+    expect(mcp).toHaveBeenNthCalledWith(2, 'filter_unscreened_urls', { urls: ['https://a.test/1'], profiles: ['B'] });
+    queue.close();
+    expect(await queue.take()).toMatchObject({ url: 'https://a.test/1', profiles: ['B'] });
   });
 });

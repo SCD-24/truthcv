@@ -52,6 +52,10 @@ QUEUEING_BLOCKERS = ("login_required",)
 # would otherwise blacklist a live posting that nobody ever sees again. See
 # `_is_unread_placeholder`.
 UNREAD_BLOCKERS = ("not_found", "expired", "unreadable")
+# Consecutive unread-blocker attempts before a posting stops being re-queued
+# on every run. Lets a transient 404 or slow page retry a couple of runs while
+# preventing permanently unreadable aggregator pages from looping forever.
+MAX_UNREAD_RETRIES = 3
 
 # Bounds for `rejected_page`: the page size is clamped into this range.
 REJECTED_PAGE_MIN_LIMIT = 1
@@ -331,6 +335,28 @@ def _blocking_record(
     return real[0] if real and not profile else None
 
 
+def screened_groups() -> tuple[dict[str, list[Screening]], set[str]]:
+    """Group non-placeholder screenings by dedupe key and find unread-exhausted keys.
+
+    A posting whose unread-blocker attempts have reached ``MAX_UNREAD_RETRIES``
+    (across in-place supersedes via ``unread_attempts`` or historical duplicate
+    rows that now collapse to the same key) is returned in ``exhausted`` so it
+    stops looping on every run.
+    """
+    real_by_key: dict[str, list[Screening]] = {}
+    unread_counts: dict[str, int] = {}
+    for s in load_all():
+        key = posting_dedupe_key(s.url)
+        if not key:
+            continue
+        if _is_unread_placeholder(s):
+            unread_counts[key] = unread_counts.get(key, 0) + max(1, s.unread_attempts)
+        else:
+            real_by_key.setdefault(key, []).append(s)
+    exhausted = {k for k, count in unread_counts.items() if count >= MAX_UNREAD_RETRIES}
+    return real_by_key, exhausted
+
+
 def screened_dedupe_keys(enabled_profiles: Iterable[str] | None = None) -> set[str]:
     """Dedupe keys of every posting already screened, for filtering a feed.
 
@@ -338,19 +364,17 @@ def screened_dedupe_keys(enabled_profiles: Iterable[str] | None = None) -> set[s
     record, or — when ``enabled_profiles`` is non-empty — records covering
     every enabled profile. Without profiles, any real record counts.
 
-    Excludes unread placeholders (`_is_unread_placeholder`): those hold no
+    Excludes fresh unread placeholders (`_is_unread_placeholder`): those hold no
     judgement and `create_or_get` overwrites them in place, so a posting
     behind one has not actually been screened and the agent should still see
-    it in the feed rather than have it silently dropped as "already done".
+    it in the feed rather than have it silently dropped as "already done". Once
+    a posting hits ``MAX_UNREAD_RETRIES`` consecutive unread-blocker attempts,
+    it is included here so permanently unreadable pages stop being hammered.
     A screening whose url has no resolvable dedupe key contributes nothing.
     """
     wanted = {_profile_key(p) for p in enabled_profiles or [] if p and p.strip()}
-    by_key: dict[str, list[Screening]] = {}
-    for s in load_all():
-        key = posting_dedupe_key(s.url)
-        if key and not _is_unread_placeholder(s):
-            by_key.setdefault(key, []).append(s)
-    return {k for k, recs in by_key.items() if _covers(recs, wanted)}
+    by_key, exhausted = screened_groups()
+    return exhausted | {k for k, recs in by_key.items() if _covers(recs, wanted)}
 
 
 def _covers(records: list[Screening], wanted: set[str]) -> bool:
@@ -479,9 +503,13 @@ def create_or_get(fields: dict) -> tuple[Screening, bool]:
                 screening.id = existing.id
                 screening.created_at = existing.created_at
                 screening.run_id = screening.run_id or existing.run_id
+                if _is_unread_placeholder(screening):
+                    screening.unread_attempts = max(1, existing.unread_attempts) + 1
                 screenings[screenings.index(existing)] = screening
                 _write_all(screenings)
                 return screening, True
+        if _is_unread_placeholder(screening):
+            screening.unread_attempts = 1
         screenings.append(screening)
         _write_all(screenings)
     return screening, True

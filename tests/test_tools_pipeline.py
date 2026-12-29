@@ -38,6 +38,21 @@ def test_filter_unscreened_urls_rejected_for_one_profile_only(data_dir):
         {"company": "Acme", "role": "E", "url": url, "verdict": "rejected", "profile": "A"}
     )
     assert filter_unscreened_urls([url])["unscreened"] == [url]
+    assert filter_unscreened_urls([url], profiles=["A"])["unscreened"] == []
+    assert filter_unscreened_urls([url], profiles=["B"])["unscreened"] == [url]
+
+
+def test_filter_unscreened_urls_collapses_adzuna_sessions(data_dir):
+    u1 = "https://www.adzuna.de/land/ad/6017441481?se=session1&title=AI_Eng&v=111"
+    u2 = "https://www.adzuna.de/land/ad/6017441481?se=session2&title=AI_Eng&v=222"
+    got = filter_unscreened_urls([u1, u2])
+    assert got["unscreened"] == [u1]
+    assert got["dropped"] == [{"url": u2, "reason": "duplicate", "duplicate_of": u1}]
+
+    screening_store.create_or_get(
+        {"company": "Acme", "role": "AI Eng", "url": u1, "verdict": "rejected", "profile": "A"}
+    )
+    assert filter_unscreened_urls([u2], profiles=["A"])["unscreened"] == []
 
 
 def test_filter_unscreened_urls_pass_under_one_profile_is_screened(data_dir):

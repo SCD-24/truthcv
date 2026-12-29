@@ -66,10 +66,23 @@ def mock_http(monkeypatch):
 # --- filters mapping -------------------------------------------------------
 
 
-def test_keywords_go_to_keyword_filters_not_the_closed_title_enum():
+def test_keywords_go_to_job_title_filters_when_no_title_keywords():
     filters = rr.filters_for_profile(_profile(keywords=["platform engineer", "SRE"]), shared=NO_SHARED)
-    assert filters["keywordFilters"] == ["platform engineer", "SRE"]
-    assert "jobTitleFilters" not in filters
+    assert filters["jobTitleFilters"] == ["platform engineer", "SRE"]
+    assert "keywordFilters" not in filters
+
+
+def test_title_keywords_pair_with_remaining_keywords_and_respect_caps():
+    titles = [f"Title {i}" for i in range(30)]
+    extra = [f"Skill {i}" for i in range(15)]
+    rejected = [f"No {i}" for i in range(15)]
+    filters = rr.filters_for_profile(
+        _profile(title_keywords=titles, keywords=["title 0", *extra]),
+        shared=SharedCriteria(rejected_role_types=tuple(rejected)),
+    )
+    assert filters["jobTitleFilters"] == titles[: rr.MAX_JOB_TITLE_FILTERS]
+    assert filters["keywordFilters"] == extra[: rr.MAX_KEYWORD_FILTERS]
+    assert filters["excludedKeywordFilters"] == rejected[: rr.MAX_EXCLUDED_KEYWORD_FILTERS]
 
 
 def test_rejected_role_types_become_excluded_keywords():
@@ -106,7 +119,7 @@ def _exact(rule_flags: tuple[bool, bool, bool], **extra) -> dict:
         "showRemoteJobs": remote,
         "showHybridJobs": hybrid,
         "showOnsiteJobs": onsite,
-        "keywordFilters": ["platform engineer"],
+        "jobTitleFilters": ["platform engineer"],
         **extra,
     }
 
@@ -730,7 +743,7 @@ def test_last_profile_reclaims_budget_earlier_empty_profiles_did_not_spend(mock_
 
     def handler(request):
         filters = json.loads(request.content)["filters"]
-        keyword, page = filters["keywordFilters"][0], filters["page"]
+        keyword, page = filters["jobTitleFilters"][0], filters["page"]
         if keyword != "kw-d":
             return httpx.Response(200, json={"jobOpenings": []})
         openings = [_opening(url=f"https://acme.example/d/{page}-{i}") for i in range(rr.ITEMS_PER_PAGE)]
@@ -783,7 +796,7 @@ def test_second_profile_is_still_requested_when_first_could_fill_the_budget_alon
 
     def handler(request):
         filters = json.loads(request.content)["filters"]
-        keyword = filters["keywordFilters"][0]
+        keyword = filters["jobTitleFilters"][0]
         calls_by_keyword[keyword] += 1
         page = filters["page"]
         # An inexhaustible board: every page, for every profile, comes back
@@ -816,7 +829,7 @@ def test_stall_check_is_scoped_to_the_current_profiles_own_pages(mock_http, monk
 
     def handler(request):
         filters = json.loads(request.content)["filters"]
-        keyword, page = filters["keywordFilters"][0], filters["page"]
+        keyword, page = filters["jobTitleFilters"][0], filters["page"]
         if keyword == "kw-a":
             return httpx.Response(200, json={"jobOpenings": shared if page == 1 else []})
         # profile b's page 1 exactly duplicates profile a's page 1; its page 2

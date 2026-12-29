@@ -14,6 +14,8 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 _LINKEDIN_HOST = "linkedin.com"
 _LINKEDIN_JOB_PATH = re.compile(r"^/jobs/view/(?:[^/]+-)?(\d+)/?$")
+_ADZUNA_HOST = re.compile(r"^(?:www\.)?(adzuna\.[a-z]{2,}(?:\.[a-z]{2})?)$", re.I)
+_ADZUNA_JOB_PATH = re.compile(r"^/(?:land/ad|details)/(\d+)/?$", re.I)
 
 _APPLICATION_SEGMENTS = frozenset(
     {"apply", "application", "applications", "apply-now"}
@@ -128,6 +130,28 @@ def linkedin_job_id(url: str) -> str | None:
     return match.group(1) if match else None
 
 
+def adzuna_job_identity(url: str) -> tuple[str, str] | None:
+    """Return ``(bare_host, numeric_ad_id)`` for an Adzuna job URL, or ``None``.
+
+    Adzuna appends per-search-session ``se``/``v``/``title`` query parameters
+    to every ``/land/ad/<id>`` link; ignoring them lets repeated sightings of
+    the same Adzuna ad across runs and searches collapse to one posting.
+    Never raises.
+    """
+    try:
+        parsed = urlparse(url.strip())
+        host = parsed.hostname or ""
+    except (ValueError, AttributeError):
+        return None
+    host_match = _ADZUNA_HOST.match(host)
+    if not host_match:
+        return None
+    path_match = _ADZUNA_JOB_PATH.match(parsed.path)
+    if not path_match:
+        return None
+    return host_match.group(1).lower(), path_match.group(1)
+
+
 def is_posting_url(url: str) -> bool:
     """False only for a LinkedIn URL that names no job (search/listing page).
 
@@ -181,6 +205,11 @@ def posting_dedupe_key(url: str) -> str:
     job_id = linkedin_job_id(stripped)
     if job_id:
         return f"https://www.linkedin.com/jobs/view/{job_id}"
+
+    adzuna = adzuna_job_identity(stripped)
+    if adzuna:
+        adz_host, adz_id = adzuna
+        return f"https://www.{adz_host}/land/ad/{adz_id}"
 
     path = parsed.path
     if path.endswith("/"):
