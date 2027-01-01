@@ -19,6 +19,11 @@ from truthcv.services.runs import reconcile_orphaned_runs
 from truthcv.services.errors import ServiceError
 from truthcv.infra.storage import data_dir
 
+from .applications_mcp import (
+    applications_mcp_app,
+    applications_session_manager,
+    applications_token_ok,
+)
 from .config import cors_origins, port, public_url, static_dir
 from .diagnostics_mcp import (
     diagnostics_mcp_app,
@@ -104,7 +109,8 @@ async def lifespan(app: FastAPI):
 
     async with _mcp_server.session_manager.run():
         async with diagnostics_session_manager.run():
-            yield
+            async with applications_session_manager.run():
+                yield
 
 app = FastAPI(title="TruthCV", version="1.0.0", lifespan=lifespan)
 
@@ -162,6 +168,20 @@ async def mcp_diagnostics_json_rpc_endpoint(request: Request):
     if scheme.lower() != "bearer" or not diagnostics_token_ok(token.strip()):
         raise HTTPException(status_code=404)
     return await forward_to_asgi(diagnostics_mcp_app, request)
+
+
+@app.api_route(
+    "/mcp/applications",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE"],
+    include_in_schema=False,
+)
+async def mcp_applications_json_rpc_endpoint(request: Request):
+    """Scoped external-agent applications MCP endpoint (404 when unauthenticated)."""
+    auth_header = request.headers.get("authorization", "")
+    scheme, _, token = auth_header.partition(" ")
+    if scheme.lower() != "bearer" or not applications_token_ok(token.strip()):
+        raise HTTPException(status_code=404)
+    return await forward_to_asgi(applications_mcp_app, request)
 
 
 # Only rendered/uploaded CV and cover-letter documents may be fetched via

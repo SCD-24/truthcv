@@ -28,6 +28,7 @@ def no_session_managers(monkeypatch):
 
     monkeypatch.setattr(main_mod._mcp_server.session_manager, "run", _noop)
     monkeypatch.setattr(main_mod.diagnostics_session_manager, "run", _noop)
+    monkeypatch.setattr(main_mod.applications_session_manager, "run", _noop)
 
 
 def _rec(rid, blocker="", approval="", verdict=""):
