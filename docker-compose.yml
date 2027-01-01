@@ -18,6 +18,8 @@ services:
       - AGENT_API_TOKEN=${AGENT_API_TOKEN:-}
       # Bearer token guarding read-only /mcp/diagnostics (404 when unset).
       - DIAGNOSTICS_MCP_TOKEN=${DIAGNOSTICS_MCP_TOKEN:-}
+      # Bearer token guarding scoped external-agent /mcp/applications (404 when unset).
+      - APPLICATIONS_MCP_TOKEN=${APPLICATIONS_MCP_TOKEN:-}
       - AGENT_CONTROL_PORT=${AGENT_CONTROL_PORT:-9099}
       # Fixed in-container path matching the volume mount target below.
       - DATA_DIR=/app/data

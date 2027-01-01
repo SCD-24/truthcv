@@ -343,6 +343,7 @@ def record_application(
     confirmation=None,
     screening=None,
     attachments: list | None = None,
+    dedupe_by_url: bool = False,
 ):
     """Write one submitted application and its evidence; return ``(app, created)``.
 
@@ -355,9 +356,10 @@ def record_application(
 
     ``truthcv.domain.applications.store.create`` only accepts ``Application.EDITABLE`` fields,
     so the editable record is created (or, for a ``screening_id`` that already
-    has a row, patched) first, and each structured field is then persisted
-    through its own ``save_*`` helper in ``truthcv.domain.applications.store``. With a
-    ``screening_id`` the approved queue item is retired, and an application
+    has a row — or a matching canonical ``application_url`` when
+    ``dedupe_by_url=True`` — patched) first, and each structured field is then
+    persisted through its own ``save_*`` helper in ``truthcv.domain.applications.store``.
+    With a ``screening_id`` the approved queue item is retired, and an application
     for an item this ``run_id`` did not hold is counted as an over-cap write.
     """
     backfilled = _backfill_from_screening(fields, screening_id)
@@ -368,6 +370,10 @@ def record_application(
             # fields so the re-record improves the record instead of being
             # silently dropped. Use `fields`, not `backfilled`, so inherited
             # values the caller did not actually send are not reintroduced.
+            app = update_application_record(app.id, fields) or app
+    elif dedupe_by_url:
+        app, created = _apps_store.create_or_get_by_url(backfilled)
+        if not created:
             app = update_application_record(app.id, fields) or app
     else:
         app = create_application_record(backfilled)

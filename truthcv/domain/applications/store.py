@@ -14,7 +14,8 @@ import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from truthcv.infra.storage import data_dir
+from truthcv.infra.identity.url import posting_dedupe_key
+from truthcv.infra.storage import atomic_write_text, data_dir, locked
 
 from .model import (
     Application,
@@ -25,9 +26,6 @@ from .model import (
     FieldSubmitted,
     new_id,
 )
-
-
-from truthcv.infra.storage import atomic_write_text, locked
 
 
 def applications_path() -> Path:
@@ -132,6 +130,34 @@ def create_for_screening(fields: dict, screening_id: str) -> tuple[Application, 
         if existing is not None:
             return existing, False
         fields = {**fields, "screening_id": screening_id}
+        app = _create_locked(fields, apps)
+    return app, True
+
+
+def create_or_get_by_url(fields: dict) -> tuple[Application, bool]:
+    """Create an application, deduplicating by canonical ``application_url``.
+
+    Uses ``posting_dedupe_key`` so cosmetic differences (host case, trailing
+    slash, trailing ``/apply``, tracking params, LinkedIn subdomains, Adzuna
+    session params) collapse to one record while job-identifying query params
+    (e.g. ``?gh_jid=``) remain distinct. When ``application_url`` has no
+    resolvable dedupe key (blank or non-http(s)), falls back to an
+    unconditional ``create`` and returns ``(app, True)``.
+
+    The lookup and append run under one ``locked(applications_path())`` block
+    so concurrent retries cannot both create a row.
+    """
+    key = posting_dedupe_key(str(fields.get("application_url") or ""))
+    if not key:
+        return create(fields), True
+    with locked(applications_path()):
+        apps = load_all()
+        existing = next(
+            (a for a in apps if posting_dedupe_key(a.application_url) == key),
+            None,
+        )
+        if existing is not None:
+            return existing, False
         app = _create_locked(fields, apps)
     return app, True
 
