@@ -56,25 +56,40 @@ def forward_to_session_server(path: str, method: str = "GET", body: dict | None 
         raise Unavailable("Browser service unreachable") from exc
 
 
+def open_assisted_session(url: str, screening_id: str) -> dict:
+    """Register an assisted-apply viewport session without spawning a second Chromium."""
+    return forward_to_session_server(
+        "/session/assisted",
+        method="POST",
+        body={"url": url, "screeningId": screening_id},
+    )
+
+
+def resume_assisted_session(action: str = "continue") -> dict:
+    """Signal the paused assisted-apply agent to continue or cancel."""
+    return forward_to_session_server(
+        "/session/assisted/resume",
+        method="POST",
+        body={"action": action},
+    )
+
+
 def close_session() -> dict:
     """Close the attended session and release the browser.
 
-    Exists so the route only shapes the response. When closing a session,
-    re-arm any login-blocked items whose host matches the closed session's URL,
-    so they re-enter the queue for the next run. Returns closed, closing,
-    reserving and signins_cleared.
+    Exists so the route only shapes the response. When closing a standalone
+    sign-in session, re-arm any login-blocked items whose host matches the
+    closed session's URL, so they re-enter the queue for the next run. Assisted
+    apply sessions do not clear unrelated host sign-in blockers on close.
     """
-    # Read the current session URL before closing it
     session_data = forward_to_session_server("/session")
     session_url = session_data.get("url", "")
+    is_assisted = session_data.get("mode") == "assisted"
 
-    # Forward the close request
     data = forward_to_session_server("/session/close", method="POST")
 
     signins_cleared = 0
-    # Only clear blockers if the session existed and the close was accepted
-    if session_url and (data.get("closed", False) or data.get("closing", False)):
-        # Clear login blockers for this host
+    if not is_assisted and session_url and (data.get("closed", False) or data.get("closing", False)):
         host = _screenings.host_of(session_url)
         if host:
             signins_cleared = _screenings.clear_login_blockers_for_host(host)

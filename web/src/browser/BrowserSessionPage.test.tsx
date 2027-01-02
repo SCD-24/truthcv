@@ -486,4 +486,193 @@ describe("BrowserSessionPage", () => {
       expect(errorSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe("assisted apply mode", () => {
+    function renderAssisted(screeningId = "scr-1") {
+      return render(
+        <MemoryRouter initialEntries={[`/browser-session?assisted=${encodeURIComponent(screeningId)}`]}>
+          <BrowserSessionPage />
+        </MemoryRouter>,
+      );
+    }
+
+    it("starts an assisted apply run, pauses for operator handoff, and resumes on Continue", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const startedSession = {
+        open: true,
+        url: "https://jobs.example.com/role",
+        startedAt: "2027-01-02T12:00:00Z",
+        evictDeadline: null,
+        mode: "assisted",
+        screeningId: "scr-1",
+        phase: "filling",
+        reason: null,
+        prompt: null,
+      };
+      const pausedSession = {
+        ...startedSession,
+        phase: "waiting_for_operator",
+        reason: "captcha_required",
+        prompt: "Complete the hCaptcha and click Submit.",
+      };
+      const resumingSession = {
+        ...startedSession,
+        phase: "resuming",
+        reason: null,
+        prompt: null,
+      };
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/api/screenings/scr-1/assisted-apply") && init?.method === "POST") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              started: true,
+              screeningId: "scr-1",
+              url: startedSession.url,
+              session: startedSession,
+            }),
+          };
+        }
+        if (path.endsWith("/api/browser/session/assisted/resume") && init?.method === "POST") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => resumingSession,
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => pausedSession,
+        };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      renderAssisted("scr-1");
+
+      await vi.waitFor(() => {
+        expect(screen.getByText("Assisted Apply: jobs.example.com")).toBeTruthy();
+        expect(screen.getByText(/agent is filling out the form/i)).toBeTruthy();
+      });
+
+      // Next 2s poll picks up the waiting_for_operator handoff prompt.
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.waitFor(() => {
+        expect(screen.getByText("Complete the hCaptcha and click Submit.")).toBeTruthy();
+      });
+
+      const continueBtn = screen.getByRole("button", { name: /continue \/ confirm submitted/i });
+      fireEvent.click(continueBtn);
+
+      await vi.waitFor(() => {
+        expect(screen.getByText(/agent is checking the page and recording your application/i)).toBeTruthy();
+      });
+      const resumeCall = fetchMock.mock.calls.find(([u]) =>
+        String(u).endsWith("/api/browser/session/assisted/resume"),
+      );
+      expect(resumeCall).toBeTruthy();
+      expect(JSON.parse(String((resumeCall?.[1] as RequestInit)?.body))).toEqual({
+        action: "continue",
+      });
+      vi.useRealTimers();
+    });
+
+    it("re-attaches to an already open assisted session for the same screening", async () => {
+      const existingSession = {
+        open: true,
+        url: "https://jobs.example.com/role",
+        startedAt: "2027-01-02T12:00:00Z",
+        evictDeadline: null,
+        mode: "assisted",
+        screeningId: "scr-1",
+        phase: "waiting_for_operator",
+        reason: "login_required",
+        prompt: "Sign in to JOIN.",
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = String(input);
+          if (path.endsWith("/api/screenings/scr-1/assisted-apply") && init?.method === "POST") {
+            return {
+              ok: false,
+              status: 409,
+              json: async () => ({
+                detail: { reason: "session_open", url: existingSession.url },
+              }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => existingSession,
+          };
+        }),
+      );
+
+      renderAssisted("scr-1");
+
+      await waitFor(() => {
+        expect(screen.getByText("Assisted Apply: jobs.example.com")).toBeTruthy();
+        expect(screen.getByText("Sign in to JOIN.")).toBeTruthy();
+      });
+    });
+
+    it("cancels assisted apply and shows post-close navigation on Cancel & Close", async () => {
+      const startedSession = {
+        open: true,
+        url: "https://jobs.example.com/role",
+        startedAt: "2027-01-02T12:00:00Z",
+        evictDeadline: null,
+        mode: "assisted",
+        screeningId: "scr-1",
+        phase: "filling",
+        reason: null,
+        prompt: null,
+      };
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/api/screenings/scr-1/assisted-apply") && init?.method === "POST") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              started: true,
+              screeningId: "scr-1",
+              url: startedSession.url,
+              session: startedSession,
+            }),
+          };
+        }
+        if (path.endsWith("/api/browser/session/assisted/resume") && init?.method === "POST") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ open: false, url: null, startedAt: null, evictDeadline: null }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => startedSession };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      renderAssisted("scr-1");
+      const cancelBtn = await screen.findByRole("button", { name: /cancel & close/i });
+      fireEvent.click(cancelBtn);
+
+      await waitFor(() => {
+        expect(screen.getByText(/assisted apply session ended/i)).toBeTruthy();
+        expect(screen.getByRole("button", { name: /view applications/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /back to approvals/i })).toBeTruthy();
+      });
+      const resumeCall = fetchMock.mock.calls.find(([u]) =>
+        String(u).endsWith("/api/browser/session/assisted/resume"),
+      );
+      expect(JSON.parse(String((resumeCall?.[1] as RequestInit)?.body))).toEqual({
+        action: "cancel",
+      });
+    });
+  });
 });

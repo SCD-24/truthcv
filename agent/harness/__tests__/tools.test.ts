@@ -616,5 +616,10 @@ describe('checkAdvertisedBrowserTools', () => {
     expect(names).not.toContain('harvest_postings');
     expect(names).not.toContain('screen_posting');
     expect(names).not.toContain('screen_and_record_posting');
+    expect(names).not.toContain('pause_for_operator');
+
+    // Only exposed when assistedMode is explicitly enabled.
+    const assistedRegistry = buildToolRegistry(mcpTools, sessionDeniedTools('finish_application'), true);
+    expect(assistedRegistry.map((t) => t.toolName)).toContain('pause_for_operator');
   });
 });

@@ -18,7 +18,7 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import { AppLink } from "../components/AppLink";
-import { ROUTES } from "../routes";
+import { ROUTES, assistedApplySessionPath } from "../routes";
 import {
   bulkDeleteScreenings,
   bulkSetApproval,
@@ -256,9 +256,20 @@ function ApprovedRow({
           ) : null}
         </Box>
         <Stack spacing={1} sx={{ flexShrink: 0 }}>
+          {record.url ? (
+            <Button
+              component={AppLink}
+              to={assistedApplySessionPath(record.id)}
+              variant="contained"
+              size="small"
+              disabled={busy}
+            >
+              Assisted Apply
+            </Button>
+          ) : null}
           {record.applyBlocker ? (
             <Button
-              variant="contained"
+              variant="outlined"
               size="small"
               disabled={busy}
               onClick={() => onRetryApply(record.id)}

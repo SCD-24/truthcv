@@ -441,14 +441,19 @@ def _already_submitted_this_run(run_id: str) -> int:
         return 0
 
 
-def get_approved_applications(run_id: str = "", limit: int = 0) -> list[dict]:
+def get_approved_applications(
+    run_id: str = "",
+    limit: int = 0,
+    screening_id: str = "",
+) -> list[dict]:
     """The approved items a run should apply to, claimed for ``run_id`` up to its cap.
 
     The workflow behind the agent's ``get_approved_applications`` tool, whose
     docstring states the full contract: per-run cap (``limit``, else
     ``maxApplicationsPerRun``), the claim-lease, the blocked-reason guards, and
-    the rendered cover-letter file for an item that is actually going out. It
-    lives here so the tool is a thin adapter over it.
+    the rendered cover-letter file for an item that is actually going out.
+    When ``screening_id`` is provided (Assisted Apply), returns only that
+    specific approved item without being crowded out by earlier queue items.
     """
     cap = 0
     if limit and limit > 0:
@@ -462,7 +467,10 @@ def get_approved_applications(run_id: str = "", limit: int = 0) -> list[dict]:
     # are agent-only, since only the agent claims work.
     items = []
     claimed_count = _already_submitted_this_run(run_id) if run_id else 0
-    for entry in gather_approvable_screenings():
+    entries = gather_approvable_screenings()
+    if screening_id:
+        entries = [e for e in entries if e["screening"].id == screening_id]
+    for entry in entries:
         s = entry["screening"]
         blocked_reason = entry["blocked_reason"]
 

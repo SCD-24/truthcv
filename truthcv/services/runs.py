@@ -147,7 +147,7 @@ def guard_finish(run_id: str, status: str, turns_remaining: int) -> None:
     if _normalized_status(status) != "completed":
         return
     record = _runs_store.get(run_id)
-    if record is None:
+    if record is None or record.trigger == "assisted":
         return
     shortfall = _coverage_shortfall(record, channels=("feed", "direct", "dork"))
     if not shortfall:

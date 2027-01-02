@@ -115,12 +115,23 @@ function createSessionManager(deps) {
   let session = null;
 
   function state() {
-    return {
+    const base = {
       open: session !== null,
       url: session ? session.url : null,
       startedAt: session ? session.startedAt : null,
       evictDeadline: session ? session.evictDeadline : null,
     };
+    if (session && session.mode === "assisted") {
+      return {
+        ...base,
+        mode: "assisted",
+        screeningId: session.screeningId,
+        phase: session.phase,
+        reason: session.reason || "",
+        prompt: session.prompt || "",
+      };
+    }
+    return base;
   }
 
   function validUrl(url) {
@@ -271,6 +282,70 @@ function createSessionManager(deps) {
     return { ok: true };
   }
 
+  async function openAssisted(url, screeningId) {
+    if (!validUrl(url)) return { ok: false, reason: "bad_url" };
+    if (!screeningId || typeof screeningId !== "string") return { ok: false, reason: "bad_request" };
+    if (session) return { ok: false, reason: "session_open", url: session.url };
+
+    const reservation = {
+      mode: "assisted",
+      url,
+      screeningId,
+      phase: "filling",
+      reason: "",
+      prompt: "",
+      proc: null,
+      startedAt: null,
+      evictDeadline: null,
+      reserved: true,
+    };
+    session = reservation;
+
+    let idle;
+    try {
+      idle = await supervisorIdle();
+    } catch {
+      session = null;
+      return { ok: false, reason: "agent_unreachable" };
+    }
+    if (!idle) {
+      session = null;
+      return { ok: false, reason: "agent_running" };
+    }
+
+    session.startedAt = now().toISOString();
+    delete session.reserved;
+    log(`assisted session opened for screening ${screeningId} at ${url}`);
+    return { ok: true };
+  }
+
+  function pauseAssisted(reason, prompt) {
+    if (!session || session.mode !== "assisted" || session.reserved) {
+      return { ok: false, reason: "no_assisted_session" };
+    }
+    session.phase = "waiting_for_operator";
+    session.reason = typeof reason === "string" ? reason : "";
+    session.prompt = typeof prompt === "string" ? prompt : "";
+    log(`assisted session paused (${session.reason || "handoff"}): ${session.prompt}`);
+    return { ok: true };
+  }
+
+  function resumeAssisted(action = "continue") {
+    if (!session || session.mode !== "assisted" || session.reserved) {
+      return { ok: false, reason: "no_assisted_session" };
+    }
+    if (action === "cancel") {
+      log(`assisted session cancelled for screening ${session.screeningId}`);
+      session = null;
+      return { ok: true, action: "cancel", closed: true };
+    }
+    session.phase = "resuming";
+    session.reason = "";
+    session.prompt = "";
+    log(`assisted session resumed by operator for screening ${session.screeningId}`);
+    return { ok: true, action: "continue" };
+  }
+
   function close() {
     if (!session) return { closed: false };
     if (session.reserved) {
@@ -280,6 +355,11 @@ function createSessionManager(deps) {
       // and (pre-fix) a TypeError that took the whole server down. Refuse;
       // the caller can close it once the launch actually completes.
       return { closed: false, reserving: true };
+    }
+    if (session.mode === "assisted") {
+      log(`assisted session closed for screening ${session.screeningId}`);
+      session = null;
+      return { closed: true };
     }
     if (session.closing) {
       // Already signalled and waiting (or escalating) — a repeat close must
@@ -367,7 +447,7 @@ function createSessionManager(deps) {
     session = null;
   }
 
-  return { state, open, close, evict, tick, onBrowserExit };
+  return { state, open, openAssisted, pauseAssisted, resumeAssisted, close, evict, tick, onBrowserExit };
 }
 
 // ---------------------------------------------------------------------------
@@ -544,6 +624,8 @@ function readJson(req) {
 
 const REFUSAL_STATUS = {
   bad_url: 400,
+  bad_request: 400,
+  no_assisted_session: 409,
   session_open: 409,
   agent_running: 409,
   agent_unreachable: 503,
@@ -569,6 +651,30 @@ function createServer(manager) {
       if (req.method === "POST" && req.url === "/session") {
         const body = await readJson(req);
         const result = await manager.open(body.url);
+        if (!result.ok) {
+          return jsonReply(res, REFUSAL_STATUS[result.reason] || 409, result);
+        }
+        return jsonReply(res, 200, { ...result, ...manager.state() });
+      }
+      if (req.method === "POST" && req.url === "/session/assisted") {
+        const body = await readJson(req);
+        const result = await manager.openAssisted(body.url, body.screeningId);
+        if (!result.ok) {
+          return jsonReply(res, REFUSAL_STATUS[result.reason] || 409, result);
+        }
+        return jsonReply(res, 200, { ...result, ...manager.state() });
+      }
+      if (req.method === "POST" && req.url === "/session/assisted/pause") {
+        const body = await readJson(req);
+        const result = manager.pauseAssisted(body.reason, body.prompt);
+        if (!result.ok) {
+          return jsonReply(res, REFUSAL_STATUS[result.reason] || 409, result);
+        }
+        return jsonReply(res, 200, { ...result, ...manager.state() });
+      }
+      if (req.method === "POST" && req.url === "/session/assisted/resume") {
+        const body = await readJson(req);
+        const result = manager.resumeAssisted(body.action);
         if (!result.ok) {
           return jsonReply(res, REFUSAL_STATUS[result.reason] || 409, result);
         }

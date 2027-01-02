@@ -60,6 +60,9 @@ const TRUTHCV_MCP_URL = process.env.TRUTHCV_MCP_URL || "";
 const HEARTBEAT_INTERVAL_MS =
   parseInt(process.env.AGENT_HEARTBEAT_INTERVAL_MS || String(DEFAULT_HEARTBEAT_INTERVAL_MS), 10) ||
   DEFAULT_HEARTBEAT_INTERVAL_MS;
+const SESSION_SERVER_HOST = process.env.BROWSER_SESSION_HOST || "browser";
+const SESSION_SERVER_PORT = parseInt(process.env.SESSION_SERVER_PORT || "8932", 10);
+const SAFE_SCREENING_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 // ---------------------------------------------------------------------------
 // Running state
@@ -98,6 +101,8 @@ let currentChild = null;
 let currentHealth = null;
 /** Active-run liveness heartbeat handle, stopped on settle or shutdown. */
 let currentHeartbeat = null;
+/** Non-empty while an Assisted Apply run is active so settle/shutdown closes its handoff session. */
+let currentAssistedScreeningId = null;
 
 /** SIGKILL escalation timer for a cancel in progress, so it can be cleared. */
 let killTimer = null;
@@ -206,6 +211,14 @@ function postToApp(path_, body) {
   return postToAppRaw(TRUTHCV_MCP_URL, TOKEN, path_, body);
 }
 
+/** Best-effort close of the browser container's assisted session when an assisted run ends. */
+function closeAssistedBrowserSession() {
+  if (!TOKEN) return Promise.resolve();
+  return postToAppRaw(`http://${SESSION_SERVER_HOST}:${SESSION_SERVER_PORT}`, TOKEN, "/session/close", {}).catch(
+    () => undefined,
+  );
+}
+
 /**
  * The reason file daily-apply.sh leaves behind when it aborts on a
  * precondition or skips because the agent is switched off.
@@ -278,7 +291,8 @@ function outcomeFor(rc, cancelled, reason) {
  *   rather than from the child's close event, so the finish call is not cut
  *   off mid-flight.
  */
-function doRun(trigger = "manual", onSettled) {
+function doRun(trigger = "manual", onSettled, opts = {}) {
+  const assistedScreeningId = opts.assistedScreeningId || null;
   const stamp = new Date()
     .toISOString()
     .replace("T", "_")
@@ -287,7 +301,7 @@ function doRun(trigger = "manual", onSettled) {
 
   const runId = crypto.randomUUID();
 
-  log(`=== run ${stamp} starting (run_id=${runId}) ===`);
+  log(`=== run ${stamp} starting (run_id=${runId}${assistedScreeningId ? ` assisted=${assistedScreeningId}` : ""}) ===`);
   runState.running = true;
   runState.cancelling = false;
   runState.lastCancelled = false;
@@ -299,6 +313,7 @@ function doRun(trigger = "manual", onSettled) {
   currentHealth = null;
   currentHeartbeat?.stop();
   currentHeartbeat = null;
+  currentAssistedScreeningId = assistedScreeningId;
 
   // Create the run record before the child does anything, so a run that dies
   // in its preconditions or on its very first model call is still accounted
@@ -336,9 +351,15 @@ function doRun(trigger = "manual", onSettled) {
   // `browser` container, reached over HTTP MCP, in another PID namespace. A
   // cancel therefore drops the MCP session without closing it, and that
   // container's page state survives until it restarts.
+  const childEnv = { ...process.env, TRUTHCV_RUN_ID: runId, TRUTHCV_DIAGNOSTICS_FD: "3" };
+  if (assistedScreeningId) {
+    childEnv.TRUTHCV_ASSISTED_SCREENING_ID = assistedScreeningId;
+  } else {
+    delete childEnv.TRUTHCV_ASSISTED_SCREENING_ID;
+  }
   const child = spawn(DAILY_APPLY, [], {
     stdio: ["inherit", "inherit", "inherit", "pipe"],
-    env: { ...process.env, TRUTHCV_RUN_ID: runId, TRUTHCV_DIAGNOSTICS_FD: "3" },
+    env: childEnv,
     detached: true,
   });
   currentChild = child;
@@ -356,6 +377,8 @@ function doRun(trigger = "manual", onSettled) {
     if (currentHealth === health) currentHealth = null;
     currentHeartbeat?.stop();
     currentHeartbeat = null;
+    const wasAssisted = Boolean(currentAssistedScreeningId);
+    currentAssistedScreeningId = null;
     currentChild = null;
     runState.running = false;
     runState.lastCancelled = cancelled;
@@ -402,6 +425,7 @@ function doRun(trigger = "manual", onSettled) {
           log(`run ${runId}: could not record the run outcome with the app (${formatAccountingFailure(res)})`);
         }
       })
+      .then(() => (wasAssisted ? closeAssistedBrowserSession() : undefined))
       .finally(() => {
         pendingFinish = null;
         onSettled?.(rc);
@@ -525,6 +549,10 @@ function handleShutdownSignal(signal) {
   currentHealth?.invalidate();
   currentHeartbeat?.stop();
   currentHeartbeat = null;
+  if (currentAssistedScreeningId) {
+    currentAssistedScreeningId = null;
+    void closeAssistedBrowserSession();
+  }
 
   if (currentChild && currentChild.pid) {
     try {
@@ -753,6 +781,24 @@ async function schedulerLoop() {
 // ---------------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------------
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      if (raw.length < 4096) raw += chunk;
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(raw || "{}");
+        resolve(parsed && typeof parsed === "object" ? parsed : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
 function jsonReply(res, status, body) {
   const data = JSON.stringify(body);
   res.writeHead(status, {
@@ -831,6 +877,29 @@ const server = http.createServer((req, res) => {
         truncated: false,
       });
     }
+  }
+
+  if (req.method === "POST" && req.url === "/assisted-apply") {
+    readJsonBody(req).then((body) => {
+      const screeningId = typeof body.screeningId === "string" ? body.screeningId.trim() : "";
+      if (!SAFE_SCREENING_ID_RE.test(screeningId)) {
+        return jsonReply(res, 400, { detail: "Invalid screeningId" });
+      }
+      if (runState.running) {
+        return jsonReply(res, 409, { started: false, running: true, reason: "agent_running" });
+      }
+      doRun("assisted", undefined, { assistedScreeningId: screeningId });
+      return jsonReply(res, 200, { started: true, running: true, screeningId });
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/assisted-apply/cancel") {
+    if (!currentAssistedScreeningId) {
+      return jsonReply(res, 200, { cancelled: false, running: runState.running });
+    }
+    const cancelled = cancelRun();
+    return jsonReply(res, 200, { cancelled, running: runState.running });
   }
 
   if (req.method === "POST" && req.url === "/run") {

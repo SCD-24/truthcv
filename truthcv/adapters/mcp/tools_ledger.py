@@ -455,7 +455,7 @@ def recommend_salary(profile_name: str, proposed: int | None = None) -> dict:
     return _agent_config_service.recommend_salary(profile_name, proposed)
 
 
-def get_approved_applications(run_id: str = "", limit: int = 0) -> list[dict]:
+def get_approved_applications(run_id: str = "", limit: int = 0, screening_id: str = "") -> list[dict]:
     """Postings the operator approved and this run should apply to.
 
     ``run_id`` and ``limit`` are both optional (and must stay defaulted: the
@@ -520,7 +520,7 @@ def get_approved_applications(run_id: str = "", limit: int = 0) -> list[dict]:
       draft was since blanked or deleted comes back with ``blocked_reason`` set
       to "" rather than reaching the agent with nothing to send.
     """
-    return _applications_service.get_approved_applications(run_id, limit)
+    return _applications_service.get_approved_applications(run_id, limit, screening_id=screening_id)
 
 
 def report_apply_failure(

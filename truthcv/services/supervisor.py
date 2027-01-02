@@ -12,7 +12,7 @@ import os
 import urllib.error
 import urllib.request
 
-from truthcv.services.errors import BadGateway, InternalError, Unavailable
+from truthcv.services.errors import BadGateway, InternalError, Unavailable, UpstreamRefused
 
 
 def agent_control_url(path: str) -> str:
@@ -21,20 +21,19 @@ def agent_control_url(path: str) -> str:
     return f"http://agent:{port}{path}"
 
 
-def forward_to_supervisor(path: str, method: str = "GET") -> dict:
+def forward_to_supervisor(
+    path: str,
+    method: str = "GET",
+    body: dict | None = None,
+) -> dict:
     """Forward a request to the agent supervisor.js control server.
 
     Raises Unavailable (503) when the agent is unreachable, BadGateway (502)
-    when it answered with an error status (403 = token mismatch), and
-    InternalError (500) when this service has no AGENT_API_TOKEN to send.
-    These are kept distinct on purpose: they have three different fixes and
-    used to share one message.
+    when it answered with an error status (403 = token mismatch), UpstreamRefused
+    on 409 conflict, and InternalError (500) when this service has no
+    AGENT_API_TOKEN to send.
     """
     token = os.environ.get("AGENT_API_TOKEN", "").strip()
-    # An unset shared secret is not a network problem and never becomes one by
-    # retrying: the supervisor rejects every request and the operator has no
-    # way to tell that from a container that is down. Fail here, before the
-    # dial, so the message names the actual cause.
     if not token:
         raise InternalError(
             "AGENT_API_TOKEN is not set on the app service, so the agent "
@@ -43,20 +42,25 @@ def forward_to_supervisor(path: str, method: str = "GET") -> dict:
         )
 
     url = agent_control_url(path)
-    req = urllib.request.Request(
-        url,
-        method=method,
-        headers={"X-Agent-Token": token},
-        data=b"" if method == "POST" else None,
-    )
+    headers = {"X-Agent-Token": token}
+    data = None
+    if method == "POST":
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        else:
+            data = b""
+    req = urllib.request.Request(url, method=method, headers=headers, data=data)
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        # MUST be caught before URLError: HTTPError subclasses it, so a single
-        # URLError handler renders a 403 as "Agent service unreachable" — the
-        # one message that sends the operator to look at the network when the
-        # supervisor answered perfectly well and refused the token.
+        if exc.code == 409:
+            try:
+                detail = json.loads(exc.read())
+            except (ValueError, OSError):
+                detail = {"reason": "agent_running"}
+            raise UpstreamRefused(409, detail) from exc
         if exc.code in (401, 403):
             raise BadGateway(
                 f"Agent service refused the request (HTTP {exc.code}): the app "

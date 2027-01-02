@@ -141,6 +141,8 @@ from .browser import (
     BrowserSession,
     BrowserSessionRequest,
     BrowserSessionClosed,
+    AssistedApplyStartResult,
+    AssistedResumeRequest,
 )
 from .agent import (
     _RUN_AT_RE,
@@ -190,6 +192,8 @@ __all__ = [
     "BlockedClaimModel",
     "BoardBreakdownModel",
     "BoardBreakdownTotalModel",
+    "AssistedApplyStartResult",
+    "AssistedResumeRequest",
     "BrowserSession",
     "BrowserSessionClosed",
     "BrowserSessionRequest",

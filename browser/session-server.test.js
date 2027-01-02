@@ -538,3 +538,111 @@ test("createShutdown closes active session and server once on SIGTERM", async ()
   assert.strictEqual(serverCloseCalls, 1);
   assert.deepStrictEqual(exitCodes, [0]);
 });
+
+test("assisted session lifecycle opens without spawning chrome, pauses, resumes, and cancels", async () => {
+  let launchCalls = 0;
+  const m = manager({
+    launch: () => {
+      launchCalls += 1;
+      return fakeProc(999);
+    },
+  });
+
+  const opened = await m.openAssisted("https://jobs.lever.co/kpler/1", "scr-1");
+  assert.strictEqual(opened.ok, true);
+  assert.strictEqual(launchCalls, 0);
+  assert.deepStrictEqual(m.state(), {
+    open: true,
+    url: "https://jobs.lever.co/kpler/1",
+    startedAt: "2026-08-25T12:00:00.000Z",
+    evictDeadline: null,
+    mode: "assisted",
+    screeningId: "scr-1",
+    phase: "filling",
+    reason: "",
+    prompt: "",
+  });
+
+  const paused = m.pauseAssisted("captcha_required", "Solve hCaptcha and click Submit");
+  assert.strictEqual(paused.ok, true);
+  assert.strictEqual(m.state().phase, "waiting_for_operator");
+  assert.strictEqual(m.state().reason, "captcha_required");
+  assert.strictEqual(m.state().prompt, "Solve hCaptcha and click Submit");
+
+  const resumed = m.resumeAssisted("continue");
+  assert.strictEqual(resumed.ok, true);
+  assert.strictEqual(m.state().phase, "resuming");
+  assert.strictEqual(m.state().prompt, "");
+
+  const cancelled = m.resumeAssisted("cancel");
+  assert.strictEqual(cancelled.ok, true);
+  assert.strictEqual(cancelled.closed, true);
+  assert.strictEqual(m.state().open, false);
+});
+
+test("assisted session refuses when agent is already running or another session is open", async () => {
+  const busy = manager({ supervisorIdle: async () => false });
+  assert.deepStrictEqual(await busy.openAssisted("https://jobs.lever.co/kpler/1", "scr-1"), {
+    ok: false,
+    reason: "agent_running",
+  });
+
+  const m = manager();
+  await m.open("https://example.com/login");
+  assert.deepStrictEqual(await m.openAssisted("https://jobs.lever.co/kpler/1", "scr-1"), {
+    ok: false,
+    reason: "session_open",
+    url: "https://example.com/login",
+  });
+});
+
+test("assisted HTTP routes enforce auth and drive open/pause/resume", async () => {
+  const m = manager();
+  const srv = createServer(m);
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const { port } = srv.address();
+  const req = (method, urlPath, body, token = process.env.AGENT_API_TOKEN) =>
+    new Promise((resolve, reject) => {
+      const data = body ? JSON.stringify(body) : "";
+      const r = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: urlPath,
+          method,
+          headers: { "X-Agent-Token": token, "Content-Type": "application/json" },
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (c) => (raw += c));
+          res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
+        },
+      );
+      r.on("error", reject);
+      if (data) r.write(data);
+      r.end();
+    });
+
+  try {
+    const denied = await req("POST", "/session/assisted", { url: "https://a.test", screeningId: "s1" }, "wrong");
+    assert.strictEqual(denied.status, 403);
+
+    const openRes = await req("POST", "/session/assisted", { url: "https://a.test/apply", screeningId: "s1" });
+    assert.strictEqual(openRes.status, 200);
+    assert.strictEqual(openRes.body.mode, "assisted");
+
+    const pauseRes = await req("POST", "/session/assisted/pause", { reason: "captcha_required", prompt: "Click hCaptcha" });
+    assert.strictEqual(pauseRes.status, 200);
+    assert.strictEqual(pauseRes.body.phase, "waiting_for_operator");
+
+    const resumeRes = await req("POST", "/session/assisted/resume", { action: "continue" });
+    assert.strictEqual(resumeRes.status, 200);
+    assert.strictEqual(resumeRes.body.phase, "resuming");
+
+    const closeRes = await req("POST", "/session/close");
+    assert.strictEqual(closeRes.status, 200);
+    assert.strictEqual(closeRes.body.closed, true);
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});

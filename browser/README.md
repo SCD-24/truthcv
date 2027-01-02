@@ -13,11 +13,22 @@ It is for signing in by hand:
 - Completing a one-time login (CAPTCHA, SMS MFA, SSO challenge) to establish a session
 - Checking, during that sign-in, why a page did not load or a click did not work
 
-**You cannot watch a run in progress.** A run and a sign-in session cannot
-both hold the Chromium profile, so the session is refused while a run is
-going and an open session is evicted when one starts — the run wins, by
-design. Diagnose a run from its log under the `agent-runs` volume and from
-the application ledger, not from the viewport.
+**Unattended runs cannot be watched from the viewport.** A standalone sign-in
+session and an unattended run cannot both hold the Chromium profile, so a
+sign-in session is refused while a run is going and evicted when one starts.
+Diagnose unattended runs from logs under the `agent-runs` volume and the
+application ledger.
+
+### Assisted Apply Mode
+
+From the **Approvals** page, clicking **Assisted Apply** on an approved posting
+opens an assisted session (`mode: "assisted"`) without launching a second
+Chromium process. The noVNC relay attaches directly to `@playwright/mcp`'s live
+Xvfb `:99` display while the targeted single-posting agent fills the form. When
+the agent encounters a CAPTCHA, mandatory sign-in, or unanswerable custom
+question, it calls `pause_for_operator` so you can finish that interactive step
+in the viewport and click **Continue / Confirm Submitted** (or **Cancel & Close**)
+to wake the agent back up in the same tab.
 
 The viewport itself requires no password (x11vnc runs `-nopw`) and connects
 directly to the Xvfb display the browser runs on — reaching it directly, not

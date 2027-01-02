@@ -15,8 +15,11 @@ import {
   closeBrowserSession,
   getBrowserSession,
   openBrowserSession,
+  resumeAssistedApply,
+  startAssistedApply,
 } from "../api/client";
-import { ROUTES, browserSessionPath } from "../routes";
+import type { BrowserSession } from "../api/types";
+import { ROUTES, assistedApplySessionPath, browserSessionPath } from "../routes";
 
 /** Refusal copy, keyed by the session server's `detail.reason`. Covers every
  * reason `REFUSAL_STATUS` in browser/session-server.js can send, across all
@@ -64,6 +67,40 @@ function hostOf(url: string): string {
   }
 }
 
+/** Status and handoff action banner shown above the noVNC viewport during Assisted Apply. */
+function AssistedBanner({
+  session,
+  resuming,
+  onContinue,
+}: {
+  session: BrowserSession | null;
+  resuming: boolean;
+  onContinue: () => void;
+}) {
+  const phase = session?.phase || "filling";
+  if (phase === "waiting_for_operator") {
+    return (
+      <Alert
+        severity="warning"
+        action={
+          <Button color="inherit" variant="outlined" size="small" disabled={resuming} onClick={onContinue}>
+            Continue / Confirm Submitted
+          </Button>
+        }
+      >
+        {session?.prompt || "Action needed in the browser below. Click Continue once done."}
+      </Alert>
+    );
+  }
+  return (
+    <Alert severity="info">
+      {phase === "resuming"
+        ? "Agent is checking the page and recording your application..."
+        : "Agent is filling out the form. Watch live below..."}
+    </Alert>
+  );
+}
+
 /** The attended sign-in viewport.
  *
  * The noVNC socket is same-origin (`/api/browser/session/stream`) and the
@@ -72,10 +109,16 @@ function hostOf(url: string): string {
 export function BrowserSessionPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const url = params.get("url") || "";
+  const urlParam = params.get("url") || "";
+  const assistedId = params.get("assisted") || "";
+  const isAssisted = Boolean(assistedId);
+  const [activeUrl, setActiveUrl] = useState(urlParam);
+  const [assistedSession, setAssistedSession] = useState<BrowserSession | null>(null);
+  const [resuming, setResuming] = useState(false);
   const [state, setState] = useState<State>("starting");
   const [message, setMessage] = useState("");
   const [conflictUrl, setConflictUrl] = useState<string | null>(null);
+  const [conflictAssistedId, setConflictAssistedId] = useState<string | null>(null);
   // Bumped to re-run the open effect after the operator closes a session that
   // was in the way. `url` alone cannot do it: the retry is at the same URL.
   const [attempt, setAttempt] = useState(0);
@@ -100,55 +143,91 @@ export function BrowserSessionPage() {
     };
   }, []);
 
-  // Open the session on mount, whenever `url` changes, and on every retry (`attempt`).
+  // Open the session on mount, whenever `urlParam`/`assistedId` changes, and on every retry (`attempt`).
   useEffect(() => {
     let live = true;
     setState("starting");
     setMessage("");
     setConflictUrl(null);
+    setConflictAssistedId(null);
     setDeadline(null);
-    openBrowserSession(url)
-      .then((s) => {
-        if (!live) return;
+    setAssistedSession(null);
+    setActiveUrl(urlParam);
+
+    const handleFailure = (e: BrowserSessionError) => {
+      if (!live) return;
+      if (!isAssisted && e.status === 409 && e.reason === "session_open" && e.conflictUrl === urlParam) {
         setState("live");
-        setDeadline(s.evictDeadline);
-      })
-      .catch((e: BrowserSessionError) => {
-        if (!live) return;
-        if (e.status === 409 && e.reason === "session_open" && e.conflictUrl === url) {
-          // The session the operator is asking for is the one already open —
-          // they left this page without pressing Done and came back. That is
-          // not a refusal to show them: attach the viewport to it. Treating it
-          // as one strands them, because the only offered way out was a button
-          // that navigates to the page they are already on.
+        getBrowserSession()
+          .then((open) => {
+            if (live) setDeadline(open.evictDeadline);
+          })
+          .catch(() => {});
+        return;
+      }
+      if (isAssisted && e.status === 409 && e.reason === "session_open") {
+        getBrowserSession()
+          .then((open) => {
+            if (!live) return;
+            if (open.open && open.mode === "assisted" && open.screeningId === assistedId) {
+              setActiveUrl(open.url || "");
+              setAssistedSession(open);
+              setDeadline(open.evictDeadline);
+              setState("live");
+              return;
+            }
+            setState("refused");
+            setMessage(`A session is already open at ${hostOf(e.conflictUrl || "")}.`);
+            setConflictUrl(e.conflictUrl);
+            setConflictAssistedId(open.mode === "assisted" ? open.screeningId || null : null);
+          })
+          .catch(() => {
+            if (!live) return;
+            setState("refused");
+            setMessage(`A session is already open at ${hostOf(e.conflictUrl || "")}.`);
+            setConflictUrl(e.conflictUrl);
+            setConflictAssistedId(null);
+          });
+        return;
+      }
+      if (e.status === 409 && e.reason === "session_open") {
+        setState("refused");
+        setMessage(`A sign-in session is already open at ${hostOf(e.conflictUrl || "")}.`);
+        setConflictUrl(e.conflictUrl);
+        return;
+      }
+      setState(e.status === 409 ? "refused" : "unavailable");
+      setMessage(
+        (e.reason && REFUSAL_COPY[e.reason]) ||
+          (e.status === 409
+            ? "The agent is applying right now. Try again in a few minutes."
+            : "The browser is unavailable."),
+      );
+    };
+
+    if (isAssisted) {
+      startAssistedApply(assistedId)
+        .then((res) => {
+          if (!live) return;
+          setActiveUrl(res.url);
+          setAssistedSession(res.session);
+          setDeadline(res.session.evictDeadline);
           setState("live");
-          getBrowserSession()
-            .then((open) => {
-              if (live) setDeadline(open.evictDeadline);
-            })
-            .catch(() => {
-              // The 5s poll below re-reads the deadline; nothing to say here.
-            });
-          return;
-        }
-        if (e.status === 409 && e.reason === "session_open") {
-          setState("refused");
-          setMessage(`A sign-in session is already open at ${hostOf(e.conflictUrl || "")}.`);
-          setConflictUrl(e.conflictUrl);
-          return;
-        }
-        setState(e.status === 409 ? "refused" : "unavailable");
-        setMessage(
-          (e.reason && REFUSAL_COPY[e.reason]) ||
-            (e.status === 409
-              ? "The agent is applying right now. Try again in a few minutes."
-              : "The browser is unavailable."),
-        );
-      });
+        })
+        .catch(handleFailure);
+    } else {
+      openBrowserSession(urlParam)
+        .then((s) => {
+          if (!live) return;
+          setState("live");
+          setDeadline(s.evictDeadline);
+        })
+        .catch(handleFailure);
+    }
     return () => {
       live = false;
     };
-  }, [url, attempt]);
+  }, [urlParam, assistedId, isAssisted, attempt]);
 
   // Build a fresh RFB against the viewer socket. Used both to attach on
   // first live render and to re-attach on Reload — Reload re-makes only
@@ -237,14 +316,13 @@ export function BrowserSessionPage() {
     connect();
   }
 
-  // Poll for an eviction the run may have requested. A single failed poll
-  // (a dropped request, a momentary blip) must not tear down a live viewer —
-  // only give up after several in a row.
+  // Poll for eviction (or live Assisted Apply handoff phase transitions).
   useEffect(() => {
     if (state !== "live") return;
     let cancelled = false;
     let inFlight = false;
     let consecutiveFails = 0;
+    const pollMs = isAssisted ? 2000 : 5000;
     const id = setInterval(() => {
       if (inFlight) return;
       inFlight = true;
@@ -252,8 +330,12 @@ export function BrowserSessionPage() {
         .then((s) => {
           if (cancelled) return;
           consecutiveFails = 0;
-          if (!s.open) setState("closed");
-          else setDeadline(s.evictDeadline);
+          if (!s.open) {
+            setState("closed");
+          } else {
+            setDeadline(s.evictDeadline);
+            if (isAssisted) setAssistedSession(s);
+          }
         })
         .catch(() => {
           if (cancelled) return;
@@ -267,18 +349,35 @@ export function BrowserSessionPage() {
         .finally(() => {
           inFlight = false;
         });
-    }, 5000);
+    }, pollMs);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [state]);
+  }, [state, isAssisted]);
+
+  async function onContinueAssisted() {
+    if (resuming) return;
+    setResuming(true);
+    try {
+      const updated = await resumeAssistedApply("continue");
+      if (mountedRef.current) setAssistedSession(updated);
+    } catch {
+      // Poll loop will refresh live phase state if the click raced a close.
+    } finally {
+      if (mountedRef.current) setResuming(false);
+    }
+  }
 
   async function onDone() {
     if (closing) return;
     setClosing(true);
     try {
-      await closeBrowserSession();
+      if (isAssisted) {
+        await resumeAssistedApply("cancel").catch(() => closeBrowserSession());
+      } else {
+        await closeBrowserSession();
+      }
     } catch {
       // The session is going away either way; the operator does not need to
       // hear about a failure to close something they are finished with.
@@ -297,6 +396,7 @@ export function BrowserSessionPage() {
     setState("starting");
     setMessage("");
     setConflictUrl(null);
+    setConflictAssistedId(null);
     try {
       await closeBrowserSession();
     } catch {
@@ -319,7 +419,9 @@ export function BrowserSessionPage() {
     if (mountedRef.current) setAttempt((n) => n + 1);
   }
 
-  const back = (
+  const back = isAssisted ? (
+    <Button onClick={() => navigate(ROUTES.approvals)}>Back to approvals</Button>
+  ) : (
     <Button onClick={() => navigate(ROUTES.jobBoards)}>Back to job boards</Button>
   );
 
@@ -333,6 +435,7 @@ export function BrowserSessionPage() {
     setState("starting");
     setMessage("");
     setConflictUrl(null);
+    setConflictAssistedId(null);
     setAttempt((n) => n + 1);
   }
 
@@ -351,7 +454,13 @@ export function BrowserSessionPage() {
         {conflictUrl && (
           <Button
             variant="contained"
-            onClick={() => navigate(browserSessionPath(conflictUrl))}
+            onClick={() =>
+              navigate(
+                conflictAssistedId
+                  ? assistedApplySessionPath(conflictAssistedId)
+                  : browserSessionPath(conflictUrl),
+              )
+            }
           >
             Go to the open session
           </Button>
@@ -374,13 +483,29 @@ export function BrowserSessionPage() {
   if (state === "closed") {
     return (
       <Stack spacing={2} sx={{ p: 3 }}>
-        {/* Deliberately not a success message. Nothing here checks whether the
-            sign-in worked — only the next run finds out. */}
-        <Typography>
-          Closed. If it worked, the next run will get through; if not, this site
-          will show up here again.
-        </Typography>
-        {back}
+        {isAssisted ? (
+          <>
+            <Typography>
+              Assisted apply session ended. Check Applications to confirm the recorded submission, or return to Approvals.
+            </Typography>
+            <Stack direction="row" spacing={1}>
+              <Button variant="contained" onClick={() => navigate(ROUTES.applications)}>
+                View applications
+              </Button>
+              {back}
+            </Stack>
+          </>
+        ) : (
+          <>
+            {/* Deliberately not a success message. Nothing here checks whether the
+                sign-in worked — only the next run finds out. */}
+            <Typography>
+              Closed. If it worked, the next run will get through; if not, this site
+              will show up here again.
+            </Typography>
+            {back}
+          </>
+        )}
       </Stack>
     );
   }
@@ -390,16 +515,23 @@ export function BrowserSessionPage() {
       <AppBar position="static" color="default" elevation={0}>
         <Toolbar sx={{ gap: 2 }}>
           <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-            {hostOf(url)}
+            {isAssisted ? `Assisted Apply: ${hostOf(activeUrl)}` : hostOf(activeUrl)}
           </Typography>
           <Button size="small" onClick={onReload}>
             Reload
           </Button>
           <Button size="small" variant="contained" disabled={closing} onClick={onDone}>
-            Done
+            {isAssisted ? "Cancel & Close" : "Done"}
           </Button>
         </Toolbar>
       </AppBar>
+      {isAssisted ? (
+        <AssistedBanner
+          session={assistedSession}
+          resuming={resuming}
+          onContinue={onContinueAssisted}
+        />
+      ) : null}
       {deadline && (
         <Alert severity="warning">
           The agent needs the browser in <Countdown deadline={deadline} /> — finish up.

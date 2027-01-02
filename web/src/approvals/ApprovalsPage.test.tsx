@@ -348,6 +348,8 @@ describe("ApprovalsPage", () => {
     clickTab(/queued/i);
     expect(await screen.findByText("CAPTCHA required")).toBeTruthy();
     expect(screen.getByText("Needs input")).toBeTruthy();
+    const assistedLinks = screen.getAllByRole("link", { name: /assisted apply/i });
+    expect(assistedLinks[0].getAttribute("href")).toBe("/browser-session?assisted=b1");
     fireEvent.click(screen.getAllByRole("button", { name: /retry apply/i })[0]);
     await waitFor(() => expect(clearScreeningApplyFailure).toHaveBeenCalledWith("b1"));
     await waitFor(() => expect(screen.queryByText("CAPTCHA required")).toBeNull());

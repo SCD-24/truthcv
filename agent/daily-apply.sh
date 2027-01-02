@@ -186,15 +186,21 @@ case "$AGENT_BROWSER_DRIVER" in
       || abort "session server unreachable at browser:${SESSION_SERVER_PORT:-8932} - cannot tell whether a sign-in session holds the browser (unreachable, or rejected the agent's X-Agent-Token — check AGENT_API_TOKEN matches in the agent and browser services) (docker compose logs browser)"
 
     if grep -q '"open":true' <<<"$session_state"; then
-      log "an attended sign-in session is open - requesting the browser back"
-      session_request POST /session/evict >/dev/null \
-        || abort "session server unreachable while evicting the sign-in session"
-      wait_for_session_release
-      case $? in
-        0) log "sign-in session released the browser" ;;
-        1) abort "session server unreachable while waiting for the sign-in session to close" ;;
-        2) abort "sign-in session did not release the browser within ${SESSION_EVICT_TIMEOUT}s" ;;
-      esac
+      if [[ -n "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]] && \
+         grep -q '"mode":"assisted"' <<<"$session_state" && \
+         grep -q "\"screeningId\":\"${TRUTHCV_ASSISTED_SCREENING_ID}\"" <<<"$session_state"; then
+        log "assisted browser session already open for screening ${TRUTHCV_ASSISTED_SCREENING_ID} - keeping viewport live"
+      else
+        log "an attended sign-in session is open - requesting the browser back"
+        session_request POST /session/evict >/dev/null \
+          || abort "session server unreachable while evicting the sign-in session"
+        wait_for_session_release
+        case $? in
+          0) log "sign-in session released the browser" ;;
+          1) abort "session server unreachable while waiting for the sign-in session to close" ;;
+          2) abort "sign-in session did not release the browser within ${SESSION_EVICT_TIMEOUT}s" ;;
+        esac
+      fi
     fi
     ;;
 
@@ -222,14 +228,16 @@ log "preconditions OK"
 #          to what the operator already approved
 #   full - discover, screen and apply, the pre-mode behaviour
 AGENT_MODE="$(node "${AGENT_CONFIG_JS:-/app/agent/agent-config.js}" mode)" || AGENT_MODE=""
-if [[ "$AGENT_MODE" == "off" ]]; then
+if [[ -n "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]]; then
+  log "assisted apply mode for screening ${TRUTHCV_ASSISTED_SCREENING_ID} (bypassing scheduled mode gate)"
+elif [[ "$AGENT_MODE" == "off" ]]; then
   record_reason "the agent is switched off on the Agents page - nothing was searched or submitted"
   log "agent mode is off - skipping run"
   exit 0
 elif [[ "$AGENT_MODE" != "semi" && "$AGENT_MODE" != "full" ]]; then
   abort "agent config unreachable or mode unrecognised ('$AGENT_MODE') - skipping run (fail closed)"
 fi
-log "agent mode: $AGENT_MODE"
+log "agent mode: ${AGENT_MODE:-assisted}"
 
 # --- Run ---------------------------------------------------------------------
 
@@ -300,7 +308,7 @@ if JOB_CONFIG="$(node "${AGENT_CONFIG_JS:-/app/agent/agent-config.js}" job_confi
     abort "Agent config fetched but is malformed (.profiles is missing, not an array, or contains non-object entries) - fix data/agent_config.json or the Agents page before the agent can run"
   fi
   ENABLED_PROFILES="$(jq -r '[.profiles // [] | .[] | select((type == "object") and (.enabled == true))] | length' <<<"$JOB_CONFIG")"
-  if [[ "$ENABLED_PROFILES" -eq 0 ]]; then
+  if [[ "$ENABLED_PROFILES" -eq 0 && -z "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]]; then
     abort "No enabled job profiles configured — set your search criteria on the Agents page before the agent can run (config fetch succeeded; it contained zero enabled profiles)"
   fi
 else
@@ -475,6 +483,7 @@ local prompt_file="$1" finish_tool="$2" system_prompt_file="${3:-}"
 local extra=()
 [[ -n "$ROUTES_FILE" ]] && extra+=(--routes-file "$ROUTES_FILE")
 [[ -n "$system_prompt_file" ]] && extra+=(--system-prompt-file "$system_prompt_file")
+[[ -n "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]] && extra+=(--assisted-mode true)
 [[ -n "${AGENT_SCREENING_MODEL:-}" ]] && extra+=(--screening-model "$AGENT_SCREENING_MODEL")
 [[ -n "${AGENT_SCREENING_PROVIDER:-}" ]] && extra+=(--screening-provider "$AGENT_SCREENING_PROVIDER")
 [[ -n "${AGENT_SCREENING_WIRE:-}" ]] && extra+=(--screening-wire "$AGENT_SCREENING_WIRE")
@@ -582,7 +591,11 @@ pipe_cli_model() {
     pipe_cli "$@"
 }
 START_ARGS=(start --out "$PIPE_DIR/approved.json")
-[[ "$APPLY_CAP" =~ ^[1-9][0-9]*$ ]] && START_ARGS+=(--limit "$APPLY_CAP")
+if [[ -n "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]]; then
+  START_ARGS+=(--trigger assisted --screening-id "$TRUTHCV_ASSISTED_SCREENING_ID")
+elif [[ "$APPLY_CAP" =~ ^[1-9][0-9]*$ ]]; then
+  START_ARGS+=(--limit "$APPLY_CAP")
+fi
 note_rc() { # name rc: record the first failure and any non-zero rc
   (( $2 == 0 )) && return 0
   PIPE_ISSUES="${PIPE_ISSUES:+$PIPE_ISSUES | }$1 rc=$2"
@@ -596,11 +609,13 @@ SYSTEM_FILE="$PIPE_DIR/apply-system.txt"
 APPLY_FAILURES_FILE="$PIPE_DIR/apply-failures.txt"
 pipe_cli "${START_ARGS[@]}"; note_rc start $?
 if (( FINAL_RC == 0 )); then
-  printf '%s' "$JOB_CONFIG" >"$JOB_FILE"
-  NAMES_JSON="$(jq -c '[.profiles[] | select(.enabled == true) | .name]' <<<"$JOB_CONFIG")"
-  TEXTS_JSON="$(jq -c "[$PROFILE_CRITERIA_JQ]" <<<"$JOB_CONFIG")"
-  jq -n --argjson n "$NAMES_JSON" --argjson t "$TEXTS_JSON" '[range(0; $n|length) | {key: $n[.], value: $t[.]}] | from_entries' >"$CRITERIA_FILE"
-  pipe_cli_model discover-screen --job-config "$JOB_FILE" --criteria "$CRITERIA_FILE" --out "$PASSES_FILE" --dork-state-file "$RUN_LOG_DIR/dork-state.json"; note_rc discover-screen $?
+  if [[ -z "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]]; then
+    printf '%s' "$JOB_CONFIG" >"$JOB_FILE"
+    NAMES_JSON="$(jq -c '[.profiles[] | select(.enabled == true) | .name]' <<<"$JOB_CONFIG")"
+    TEXTS_JSON="$(jq -c "[$PROFILE_CRITERIA_JQ]" <<<"$JOB_CONFIG")"
+    jq -n --argjson n "$NAMES_JSON" --argjson t "$TEXTS_JSON" '[range(0; $n|length) | {key: $n[.], value: $t[.]}] | from_entries' >"$CRITERIA_FILE"
+    pipe_cli_model discover-screen --job-config "$JOB_FILE" --criteria "$CRITERIA_FILE" --out "$PASSES_FILE" --dork-state-file "$RUN_LOG_DIR/dork-state.json"; note_rc discover-screen $?
+  fi
   node "$PIPELINE_CLI" stage-prompt apply >"$SYSTEM_FILE" 2>>"$RUN_LOG"; note_rc stage-prompt $?
 fi
 if (( FINAL_RC == 0 || FINAL_RC == 3 )) && [[ -s "$SYSTEM_FILE" ]]; then
@@ -621,6 +636,16 @@ if (( FINAL_RC == 0 || FINAL_RC == 3 )) && [[ -s "$SYSTEM_FILE" ]]; then
     if [[ "$KIND" == pass && "$APPLY_CAP" =~ ^[1-9][0-9]*$ && "$REMAINING_LINE" == *"remaining this run: 0" ]]; then break; fi
     POSTING_PROMPT_FILE="$(mktemp "$PIPE_DIR/posting.XXXXXX")"
     printf 'Date: %s\nRun id: %s\nKind: %s\nPosting: %s\n%s\n' "$(date +%Y-%m-%d)" "$TRUTHCV_RUN_ID" "$KIND" "$POSTING" "$REMAINING_LINE" >"$POSTING_PROMPT_FILE"
+    if [[ -n "${TRUTHCV_ASSISTED_SCREENING_ID:-}" ]]; then
+      cat >>"$POSTING_PROMPT_FILE" <<'ASSISTED_EOF'
+
+ASSISTED APPLY MODE (operator is watching live in noVNC):
+- Open the posting, upload the canonical CV (and approved cover letter where safe), fill and verify every form field using `browser_fill_form`, `get_profile_answers`, `recommend_salary`, and `answer_screening_question`.
+- When you encounter a CAPTCHA (hCaptcha/reCAPTCHA/Turnstile), a mandatory sign-in wall, or an unanswerable custom question (`needs_input`), DO NOT abort or close the tab. Keep the filled form scrolled cleanly to the interactive control and call `pause_for_operator` with a clear `reason` and short `prompt` for the operator.
+- When `pause_for_operator` returns `action: "continue"`, take a `browser_snapshot` immediately: if a submission confirmation is visible, call `record_application` with the verbatim confirmation text and then `finish_application`; if the operator just signed in or answered a prompt and fields remain, finish filling them (pausing again before any CAPTCHA/Submit if needed).
+- When `pause_for_operator` returns `action: "cancelled"`, stop and call `finish_application` with outcome "cancelled".
+ASSISTED_EOF
+    fi
     LAUNCHED=$((LAUNCHED + 1))
     log "session start: apply posting ($KIND)"
     rm -f "$REASON_FILE" 2>/dev/null || true # a session that writes no reason must not reuse the last one

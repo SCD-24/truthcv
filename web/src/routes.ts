@@ -28,3 +28,8 @@ export function filledFormPath(id: string): string {
 export function browserSessionPath(url: string): string {
   return `/browser-session?url=${encodeURIComponent(url)}`;
 }
+
+/** Builds the URL for launching an Assisted Apply session for one approved screening. */
+export function assistedApplySessionPath(screeningId: string): string {
+  return `/browser-session?assisted=${encodeURIComponent(screeningId)}`;
+}
