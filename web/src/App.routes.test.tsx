@@ -5,7 +5,8 @@ import { BrowserRouter, MemoryRouter, useNavigate } from "react-router";
 import { App } from "./App";
 import { WizardProvider } from "./wizard/store";
 import { ROUTES } from "./routes";
-import { getOnboarding, listApplications } from "./api/client";
+import { TOUR_STEPS } from "./tour/steps";
+import { getOnboarding, listApplications, updateOnboarding } from "./api/client";
 
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
@@ -150,7 +151,7 @@ describe("App routing", () => {
   it("renders Analytics with no tour overlay when the tour was already seen", async () => {
     renderAt(ROUTES.analytics);
     expect(await screen.findByRole("heading", { name: "Analytics" })).toBeTruthy();
-    expect(screen.queryByText("Start with Manual")).toBeNull();
+    expect(screen.queryByText(TOUR_STEPS[0].title)).toBeNull();
   });
 
   it("shows the tour when onboarding is complete but the tour was never seen", async () => {
@@ -162,7 +163,35 @@ describe("App routing", () => {
       complete: true,
     });
     renderAt(ROUTES.analytics);
-    expect(await screen.findByText("Start with Manual")).toBeTruthy();
+    expect(await screen.findByText(TOUR_STEPS[0].title)).toBeTruthy();
+  });
+
+  it("restores the originating route when skipping a tour replayed from Settings", async () => {
+    vi.mocked(updateOnboarding)
+      .mockResolvedValueOnce({
+        providerDone: true,
+        hasProfile: true,
+        cvReviewedAt: "2024-01-01T00:00:00.000Z",
+        tourSeenAt: null,
+        complete: true,
+      })
+      .mockResolvedValueOnce({
+        providerDone: true,
+        hasProfile: true,
+        cvReviewedAt: "2024-01-01T00:00:00.000Z",
+        tourSeenAt: "2024-01-02T00:00:00.000Z",
+        complete: true,
+      });
+
+    renderAt(ROUTES.emailResponses);
+    expect(await screen.findByRole("heading", { name: "Email responses" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replay tour" }));
+    expect(await screen.findByText(TOUR_STEPS[0].title)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    expect(await screen.findByRole("heading", { name: "Email responses" })).toBeTruthy();
   });
 });
 
