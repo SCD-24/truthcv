@@ -12,6 +12,7 @@ from truthcv.services.render_cv import (
     render_cv,
 )
 from truthcv.services.cover_letter import generate_cover_letter
+from truthcv.services.errors import ServiceError
 
 from .schemas import (
     AtsWarning,
@@ -113,6 +114,8 @@ def cover_letter(body: CoverLetterRequest) -> CoverLetterResult:
         raise HTTPException(
             status_code=400, detail="Tailor a posting before generating a cover letter."
         ) from None
+    except ServiceError:
+        raise
     except ProviderError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001

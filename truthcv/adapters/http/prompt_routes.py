@@ -28,6 +28,21 @@ def _slugify(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
+def _unique_slug(label: str, existing_ids: set[str]) -> str:
+    base = _slugify(label)
+    if not base:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Name or title must contain letters or numbers.",
+        )
+    candidate = base
+    suffix = 2
+    while candidate in existing_ids:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
 @prompt_router.get("/prompt-fragments", response_model=list[PromptFragmentOut])
 def get_prompt_fragments() -> list[PromptFragmentOut]:
     return [PromptFragmentOut(**f.to_dict()) for f in list_fragments()]
@@ -40,8 +55,9 @@ def _save_fragment(body: PromptFragmentIn) -> PromptFragmentOut:
 
 @prompt_router.post("/prompt-fragments", response_model=PromptFragmentOut)
 def create_prompt_fragment(body: PromptFragmentIn) -> PromptFragmentOut:
-    if not body.id:
-        body = body.model_copy(update={"id": _slugify(body.title)})
+    if not body.id.strip():
+        existing = {f.id for f in list_fragments()}
+        body = body.model_copy(update={"id": _unique_slug(body.title, existing)})
     return _save_fragment(body)
 
 
@@ -71,6 +87,9 @@ def _save_preset(body: PromptPresetIn) -> PromptPresetOut:
 
 @prompt_router.post("/prompt-presets", response_model=PromptPresetOut)
 def create_prompt_preset(body: PromptPresetIn) -> PromptPresetOut:
+    if not body.id.strip():
+        existing = {p.id for p in list_presets()}
+        body = body.model_copy(update={"id": _unique_slug(body.name, existing)})
     return _save_preset(body)
 
 

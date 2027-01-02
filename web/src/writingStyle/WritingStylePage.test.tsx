@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   deletePromptFragment,
+  deletePromptPreset,
   listPromptFragments,
   listPromptPresets,
   savePromptFragment,
@@ -18,6 +19,7 @@ vi.mock("../api/client", () => ({
   deletePromptFragment: vi.fn(),
   listPromptPresets: vi.fn(),
   savePromptPreset: vi.fn(),
+  deletePromptPreset: vi.fn(),
   setDefaultPromptPreset: vi.fn(),
 }));
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   vi.mocked(listPromptFragments).mockResolvedValue(FRAGMENTS);
   vi.mocked(listPromptPresets).mockResolvedValue(PRESETS);
   vi.mocked(savePromptPreset).mockResolvedValue(PRESETS[0]);
+  vi.mocked(deletePromptPreset).mockResolvedValue(undefined);
   vi.mocked(setDefaultPromptPreset).mockResolvedValue(PRESETS[0]);
   vi.mocked(savePromptFragment).mockResolvedValue(FRAGMENTS[4]);
   vi.mocked(deletePromptFragment).mockResolvedValue(undefined);
@@ -261,5 +264,59 @@ describe("WritingStylePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
 
     expect(await screen.findByText(/only saved presets can be default/i)).toBeTruthy();
+  });
+
+  it("keeps Save preset disabled when no fragments are selected", async () => {
+    render(<WritingStylePage />);
+    await (await findLibrary()).findByText("Warm voice");
+
+    const presetBuilder = within(screen.getByRole("region", { name: "Preset builder" }));
+    fireEvent.change(presetBuilder.getByLabelText("Preset name"), {
+      target: { value: "Empty preset" },
+    });
+
+    const saveButton = screen.getByRole("button", { name: "Save preset" }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+  });
+
+  it("deletes a non-default user preset after confirmation", async () => {
+    vi.mocked(listPromptPresets).mockResolvedValue([
+      ...PRESETS,
+      { id: "custom-1", name: "Custom One", fragmentIds: ["voice-1"], isDefault: false, seeded: false },
+    ]);
+    render(<WritingStylePage />);
+    await (await findLibrary()).findByText("Warm voice");
+
+    await selectPreset("Custom One");
+    fireEvent.click(screen.getByRole("button", { name: "Delete preset" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: /^delete$/i }));
+
+    await waitFor(() => expect(deletePromptPreset).toHaveBeenCalledWith("custom-1"));
+  });
+
+  it("does not warn about classic-only recommended rules for a practitioner preset", async () => {
+    vi.mocked(listPromptFragments).mockResolvedValue([
+      { id: "voice-practitioner", slot: "voice", title: "Practitioner", text: "Direct.", seeded: true, recommended: false },
+      { id: "rules-career-services-standard", slot: "rules", title: "Career-services writing standard", text: "Classic.", seeded: true, recommended: true },
+      { id: "rules-tailoring", slot: "rules", title: "Tailoring to the posting", text: "Tailor.", seeded: true, recommended: true },
+      { id: "rules-letter-style", slot: "rules", title: "Letter style", text: "One page.", seeded: true, recommended: true },
+      { id: "rules-anti-slop", slot: "rules", title: "Anti-slop guardrails", text: "No slop.", seeded: true, recommended: true },
+    ]);
+    vi.mocked(listPromptPresets).mockResolvedValue([
+      {
+        id: "practitioner",
+        name: "Practitioner narrative",
+        fragmentIds: ["voice-practitioner", "rules-anti-slop"],
+        isDefault: true,
+        seeded: true,
+      },
+    ]);
+    render(<WritingStylePage />);
+    await (await findLibrary()).findByText("Practitioner");
+
+    await selectPreset("Practitioner narrative (default)");
+    const statusBox = screen.getByRole("status");
+    expect(statusBox.textContent).not.toMatch(/recommended fragments not selected/i);
   });
 });

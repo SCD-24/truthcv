@@ -743,6 +743,7 @@ export interface CoverLetterDraft {
   paragraphs: Record<string, unknown>[];
   source: "generated" | "operator";
   updatedAt: string;
+  styleWarnings?: AtsWarning[];
 }
 
 export type WorkMode = "remote" | "hybrid" | "on_site";

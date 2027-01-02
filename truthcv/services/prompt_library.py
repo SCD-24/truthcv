@@ -13,6 +13,7 @@ from truthcv.engines.prompts.library import (
     delete_preset,
     get_fragment,
     get_preset,
+    set_default_preset,
     upsert_fragment,
     upsert_preset,
 )
@@ -27,22 +28,24 @@ def _seeded_or_bad_request(exc: ValueError) -> Forbidden | BadRequest:
 
 
 def save_fragment(id: str, slot: str, title: str, text: str) -> Fragment:
-    """Upsert a fragment and return the stored record; a rejected write is Forbidden."""
+    """Upsert a fragment and return the stored record; seeded edits are Forbidden, invalid fields BadRequest."""
     fragment = Fragment(id=id, slot=slot, title=title, text=text)
     try:
         upsert_fragment(fragment)
     except ValueError as exc:
-        raise Forbidden(str(exc)) from exc
+        raise _seeded_or_bad_request(exc) from exc
     return get_fragment(fragment.id)
 
 
 def save_preset(id: str, name: str, fragment_ids: list[str], is_default: bool) -> Preset:
-    """Upsert a preset and return the stored record; a rejected write is Forbidden."""
+    """Upsert a preset and return the stored record; seeded edits are Forbidden, invalid fields BadRequest."""
     preset = Preset(id=id, name=name, fragment_ids=fragment_ids, is_default=is_default)
     try:
         upsert_preset(preset)
     except ValueError as exc:
-        raise Forbidden(str(exc)) from exc
+        raise _seeded_or_bad_request(exc) from exc
+    if is_default:
+        set_default_preset(preset.id)
     return get_preset(preset.id)
 
 

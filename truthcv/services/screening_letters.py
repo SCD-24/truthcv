@@ -11,6 +11,7 @@ at call time so tests can patch them. The provider comes from the caller as
 from __future__ import annotations
 
 import truthcv.engines.coverletter.store as letter_store
+from truthcv.engines.render import check_style
 import truthcv.domain.screening.store as screening_store
 import truthcv.services.letters as _letters
 import truthcv.services.render_cv as _render_cv
@@ -126,6 +127,11 @@ def generate(
         text=result["text"], paragraphs=result["paragraphs"], source="generated"
     )
     return letter_store.save(screening_id, draft)
+
+
+def draft_style_warnings(text: str) -> list[dict[str, str]]:
+    """Return advisory AI-writing style warnings for a screening's cover letter."""
+    return check_style(text)
 
 
 def save_operator_text(screening_id: str, text: str) -> letter_store.CoverLetterDraft:

@@ -120,3 +120,83 @@ def test_validate_route_is_gone(client):
     r = client.post("/api/prompt-presets/validate", json={"fragmentIds": []})
     assert r.status_code in (404, 405)
     assert "conflicts" not in r.text
+
+
+def test_create_preset_with_blank_id_slugifies_and_deduplicates_name(client):
+    """Creating presets with blank id derives unique slugs instead of saving id=''."""
+    first = client.post(
+        "/api/prompt-presets",
+        json={
+            "id": "",
+            "name": "Direct Engineering!",
+            "fragmentIds": ["voice-concise", "structure-classic"],
+            "isDefault": False,
+        },
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["id"] == "direct-engineering"
+
+    second = client.post(
+        "/api/prompt-presets",
+        json={
+            "id": "",
+            "name": "Direct Engineering!",
+            "fragmentIds": ["voice-warm", "structure-classic"],
+            "isDefault": False,
+        },
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == "direct-engineering-2"
+
+    # Setting default on the created preset works (would 404 if id were empty).
+    default_resp = client.put("/api/prompt-presets/direct-engineering/default")
+    assert default_resp.status_code == 200
+    assert default_resp.json()["isDefault"] is True
+
+
+def test_invalid_preset_or_fragment_returns_400_without_corrupting_store(client):
+    """Empty fragmentIds, unknown fragments, invalid slot, and punctuation-only names return 400."""
+    empty_frags = client.post(
+        "/api/prompt-presets",
+        json={"id": "", "name": "Empty Preset", "fragmentIds": [], "isDefault": False},
+    )
+    assert empty_frags.status_code == 400
+
+    unknown_frag = client.post(
+        "/api/prompt-presets",
+        json={"id": "", "name": "Bad Ref", "fragmentIds": ["no-such-frag"], "isDefault": False},
+    )
+    assert unknown_frag.status_code == 400
+
+    bad_name = client.post(
+        "/api/prompt-presets",
+        json={"id": "", "name": "!!!", "fragmentIds": ["voice-warm"], "isDefault": False},
+    )
+    assert bad_name.status_code == 400
+
+    bad_slot = client.post(
+        "/api/prompt-fragments",
+        json={"id": "", "slot": "bogus", "title": "Bad Slot", "text": "Hello."},
+    )
+    assert bad_slot.status_code == 400
+
+    # Store remains clean and readable.
+    assert client.get("/api/prompt-presets").status_code == 200
+    assert client.get("/api/prompt-fragments").status_code == 200
+
+
+def test_delete_user_preset_and_missing_ids_return_404(client):
+    created = client.post(
+        "/api/prompt-presets",
+        json={"id": "", "name": "Temp Preset", "fragmentIds": ["voice-warm"], "isDefault": False},
+    )
+    assert created.status_code == 200
+    pid = created.json()["id"]
+
+    deleted = client.delete(f"/api/prompt-presets/{pid}")
+    assert deleted.status_code == 204
+    assert all(p["id"] != pid for p in client.get("/api/prompt-presets").json())
+
+    # Missing user ids return 404 rather than silent 204.
+    assert client.delete("/api/prompt-presets/does-not-exist").status_code == 404
+    assert client.delete("/api/prompt-fragments/does-not-exist").status_code == 404

@@ -13,7 +13,7 @@ from truthcv.domain.screening.role import normalize_role_title, validate_role_ti
 from truthcv.infra.identity.url import validate_posting_url
 
 from .common import _Camel
-from .cv import CoverLetterApprovals
+from .cv import AtsWarning, CoverLetterApprovals
 
 
 class ScreeningLedgerItemModel(_Camel):
@@ -109,6 +109,7 @@ class CoverLetterDraftModel(_Camel):
     paragraphs: list[dict] = Field(default_factory=list)
     source: str = "generated"
     updated_at: str = ""
+    style_warnings: list[AtsWarning] = Field(default_factory=list)
 
 
 class LetterGenerateRequest(_Camel):

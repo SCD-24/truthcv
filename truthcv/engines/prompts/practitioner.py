@@ -43,8 +43,7 @@ _STRUCTURE_NARRATIVE_ARC = (
     "independent projects; an honest discussion of a gap where that is "
     "useful; why this team is interesting; and a natural close. Do not force "
     "this order when another one produces a better letter. Not every "
-    "paragraph needs to introduce a new technology. Target roughly 2,500 to "
-    "4,000 characters unless a limit is specified."
+    "paragraph needs to introduce a new technology."
 )
 
 _OPENER_PROBLEM_FIRST = (
@@ -71,11 +70,11 @@ _RULES_TEXT: dict[str, str] = {
         "this role, not a reusable template."
     ),
     "rules-select-dont-dump": (
-        "Retrieval returns more than is needed, so filter it. Choose the "
-        "facts that best support the narrative for this role. Do not dump "
-        "retrieved facts and do not try to mention every relevant fact. "
-        "Relevance and authenticity beat completeness. Do not optimise for "
-        "keyword coverage."
+        "The candidate facts include more than one letter needs, so filter "
+        "them. Choose the facts that best support the narrative for this role. "
+        "Do not dump every fact and do not try to mention every relevant "
+        "detail. Relevance and authenticity beat completeness. Do not "
+        "optimise for keyword coverage."
     ),
     "rules-understand-the-job": (
         "Before writing, work out internally what the company is trying to "
@@ -99,13 +98,10 @@ _RULES_TEXT: dict[str, str] = {
         "one."
     ),
     "rules-learn-voice-from-samples": (
-        "When writing samples are available, learn the candidate's sentence "
-        "rhythm, formality, vocabulary, humour, how they explain technical "
-        "details, how they express opinions, and how they describe "
-        "limitations. Learn the underlying voice rather than copying "
-        "phrases. With no samples, use a natural, direct, professional "
-        "engineering voice rather than a conventional cover-letter voice. Do "
-        "not manufacture personality."
+        "Use a natural, direct, professional engineering voice rather than a "
+        "conventional cover-letter voice. Match the phrasing and level of "
+        "technical detail present in the candidate's facts, and do not "
+        "manufacture personality."
     ),
     "rules-technical-specificity": (
         "Prefer concrete evidence over claims about ability. Instead of "
@@ -157,9 +153,10 @@ _RULES_TEXT: dict[str, str] = {
         "personality. Never add personal information to pad length."
     ),
     "rules-length-discipline": (
-        "Default to roughly 2,500 to 4,000 characters. Obey any specified "
-        "character limit strictly. Do not pad. If there is not enough "
-        "relevant material, write a shorter letter."
+        "Match the requested length (for short, roughly 1,200 to 2,000 "
+        "characters; for standard, roughly 2,500 to 4,000 characters). Obey "
+        "any specified character limit strictly. Do not pad. If there is not "
+        "enough relevant material, write a shorter letter."
     ),
     "rules-no-em-dashes": (
         "Never use em dashes or en dashes. Use commas, parentheses, "

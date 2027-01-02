@@ -4,15 +4,26 @@ import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
 import Alert from "@mui/material/Alert";
 import { SLOTS } from "./FragmentList";
 import type { PromptFragment, PromptPreset } from "../api/client";
-import { savePromptPreset, setDefaultPromptPreset } from "../api/client";
+import { deletePromptPreset, savePromptPreset, setDefaultPromptPreset } from "../api/client";
 
 const NEW_PRESET = "__new__";
+
+/** Classic-only recommended rules deliberately excluded from practitioner presets. */
+const CLASSIC_ONLY_RECOMMENDED_IDS = new Set([
+  "rules-career-services-standard",
+  "rules-tailoring",
+  "rules-letter-style",
+]);
 
 /** Alert for missing recommended fragments. */
 function MissingRecommendedAlert({
@@ -22,7 +33,13 @@ function MissingRecommendedAlert({
   fragments: PromptFragment[];
   fragmentIds: string[];
 }) {
-  const missingRecommended = fragments.filter((f) => f.recommended && !fragmentIds.includes(f.id));
+  const isPractitioner = fragmentIds.includes("voice-practitioner");
+  const missingRecommended = fragments.filter(
+    (f) =>
+      f.recommended &&
+      !fragmentIds.includes(f.id) &&
+      !(isPractitioner && CLASSIC_ONLY_RECOMMENDED_IDS.has(f.id)),
+  );
   if (missingRecommended.length === 0) return null;
   const titles = missingRecommended.map((f) => f.title).join(", ");
   return (
@@ -70,6 +87,8 @@ export function PresetBuilder({
   const [selectedId, setSelectedId] = useState<string>(NEW_PRESET);
   const { name, setName, fragmentIds, setFragmentIds } = useSelectedPreset(presets, selectedId);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const selectedPreset = presets.find((p) => p.id === selectedId) ?? null;
 
@@ -104,6 +123,22 @@ export function PresetBuilder({
       onPresetsChange();
     } catch (e) {
       onError(errText(e, "Couldn't set the default preset."));
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!selectedPreset || selectedPreset.seeded || selectedPreset.isDefault) return;
+    onError(null);
+    setDeleting(true);
+    try {
+      await deletePromptPreset(selectedPreset.id);
+      setSelectedId(NEW_PRESET);
+      onPresetsChange();
+    } catch (e) {
+      onError(errText(e, "Couldn't delete the preset."));
+    } finally {
+      setDeleting(false);
+      setConfirmingDelete(false);
     }
   };
 
@@ -151,10 +186,10 @@ export function PresetBuilder({
         />
       ))}
 
-      <Box sx={{ display: "flex", gap: 2, mt: 2 }}>
+      <Box sx={{ display: "flex", gap: 2, mt: 2, flexWrap: "wrap" }}>
         <Button
           variant="contained"
-          disabled={saving || !name.trim() || !!selectedPreset?.seeded}
+          disabled={saving || !name.trim() || fragmentIds.length === 0 || !!selectedPreset?.seeded}
           onClick={save}
         >
           Save preset
@@ -166,11 +201,42 @@ export function PresetBuilder({
         >
           Set as default
         </Button>
+        {selectedPreset && !selectedPreset.seeded && (
+          <Button
+            variant="outlined"
+            color="error"
+            disabled={deleting || selectedPreset.isDefault}
+            onClick={() => setConfirmingDelete(true)}
+          >
+            Delete preset
+          </Button>
+        )}
       </Box>
       {selectedPreset?.seeded && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
           Shipped presets can't be edited. Pick "New preset" to build your own.
         </Typography>
+      )}
+      {selectedPreset && !selectedPreset.seeded && selectedPreset.isDefault && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+          Set another preset as default before deleting this one.
+        </Typography>
+      )}
+      {confirmingDelete && selectedPreset && (
+        <Dialog open onClose={() => !deleting && setConfirmingDelete(false)}>
+          <DialogTitle>Delete preset?</DialogTitle>
+          <DialogContent>
+            <Typography>Delete preset "{selectedPreset.name}"? This can't be undone.</Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setConfirmingDelete(false)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button color="error" onClick={() => void confirmDelete()} disabled={deleting}>
+              Delete
+            </Button>
+          </DialogActions>
+        </Dialog>
       )}
     </Box>
   );
