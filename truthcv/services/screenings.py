@@ -220,6 +220,18 @@ def delete_screenings(ids: list[str]) -> list[tuple[str, bool]]:
     return results
 
 
+def clear_apply_failure(screening_id: str) -> Screening:
+    """Clear a screening's apply failure and blocker so the next run can retry.
+
+    Preserves ``approval`` and ``apply_attempts`` history; raises ``NotFound``
+    when ``screening_id`` does not exist.
+    """
+    updated = screening_store.clear_apply_failure(screening_id)
+    if updated is None:
+        raise NotFound("Screening not found.")
+    return updated
+
+
 def clear_login_blockers_for_host(host: str) -> int:
     """Clear login_required blockers for approved/pending items at a given host.
 

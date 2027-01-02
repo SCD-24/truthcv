@@ -26,6 +26,7 @@ from truthcv.domain.applications.model import (
     FieldSubmitted,
 )
 from truthcv.domain.screening.cooldown import cooldown as _cooldown
+from truthcv.domain.screening.model import validate_apply_blocker as _validate_apply_blocker
 from truthcv.services.screenings import record_screening_verdict as _record_screening_verdict
 import truthcv.services.agent_config as _agent_config_service
 import truthcv.services.applications as _applications_service
@@ -504,9 +505,10 @@ def get_approved_applications(run_id: str = "", limit: int = 0) -> list[dict]:
     - An item with no URL (many imported records predate URL capture) comes
       back with ``blocked_reason`` set to "no_url" rather than hidden, since
       the agent has nothing to open and would otherwise flail trying to apply.
-    - An item blocked by a login wall (the posting sat behind a sign-in) comes
-      back with ``blocked_reason`` set to "login_required" rather than retried
-      every run, since the operator must authorize the site first.
+    - An item held by an interactive apply blocker (`login_required`,
+      `captcha_required`, or `needs_input`) comes back with ``blocked_reason``
+      set to that blocker rather than retried every run, since the operator
+      must sign in, clear the CAPTCHA, or supply missing input first.
     - The operator's stored letter travels with the item, as text and — for an
       item that is actually going out — as ``cover_letter_path``, a rendered
       PDF of that same text on the data volume for the agent to upload where
@@ -529,15 +531,19 @@ def report_apply_failure(
 ) -> dict:
     """Record why an approved application could not be completed this run.
 
-    Leaves the item approved and queued: the operator chose retry-on-next-run,
-    and this tool cannot change an approval either way.
+    Leaves the item approved and queued: an unblocked failure is retried on the
+    next run, while a holding ``blocker`` (``"login_required"``,
+    ``"captcha_required"``, or ``"needs_input"``) pauses blind retries until
+    the operator intervenes. This tool cannot change an approval either way.
 
-    `blocker="login_required"` with `signin_url` set is what puts the site in
-    the operator's sign-in queue. Without them the failure is recorded but the
-    operator is never told which site to go and authorise.
+    ``blocker="login_required"`` with ``signin_url`` set puts the site in the
+    operator's sign-in queue. ``blocker="captcha_required"`` flags a CAPTCHA or
+    anti-bot wall without trying to bypass it. ``blocker="needs_input"`` flags
+    a required question or canary prompt the agent cannot answer truthfully.
     """
+    validated_blocker = _validate_apply_blocker(blocker)
     updated = _applications_service.record_apply_failure(
-        screening_id, error, blocker=blocker, signin_url=signin_url
+        screening_id, error, blocker=validated_blocker, signin_url=signin_url
     )
     if updated is None:
         return {"ok": False, "reason": "unknown screening id"}

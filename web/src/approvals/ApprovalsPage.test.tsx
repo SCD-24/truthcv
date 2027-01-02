@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 import {
   bulkDeleteScreenings,
   bulkSetApproval,
+  clearScreeningApplyFailure,
   deleteScreening,
   generateScreeningLetter,
   getScreeningLetter,
@@ -34,6 +35,7 @@ vi.mock("../api/client", () => ({
   listContradictions: vi.fn(),
   setScreeningApproval: vi.fn(),
   bulkSetApproval: vi.fn(),
+  clearScreeningApplyFailure: vi.fn(),
   deleteScreening: vi.fn(),
   bulkDeleteScreenings: vi.fn(),
   setScreeningUrl: vi.fn(),
@@ -310,6 +312,45 @@ describe("ApprovalsPage", () => {
     clickTab(/queued/i);
     expect(await screen.findByText(/form 404/)).toBeTruthy();
     expect(screen.getByText(/3 attempts/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /retry apply/i })).toBeNull();
+  });
+
+  it("shows apply blocker badge and lets operator clear it with Retry apply", async () => {
+    vi.mocked(clearScreeningApplyFailure).mockResolvedValue(
+      makeRecord({
+        id: "b1",
+        approval: "approved",
+        applyAttempts: 1,
+        applyError: "",
+        applyBlocker: "",
+      }),
+    );
+    await renderPage(
+      [],
+      [
+        makeRecord({
+          id: "b1",
+          approval: "approved",
+          applyAttempts: 1,
+          applyError: "hCaptcha before submit",
+          applyBlocker: "captcha_required",
+        }),
+        makeRecord({
+          id: "b2",
+          company: "Kausable",
+          approval: "approved",
+          applyAttempts: 1,
+          applyError: "Favorite coffee prompt",
+          applyBlocker: "needs_input",
+        }),
+      ],
+    );
+    clickTab(/queued/i);
+    expect(await screen.findByText("CAPTCHA required")).toBeTruthy();
+    expect(screen.getByText("Needs input")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: /retry apply/i })[0]);
+    await waitFor(() => expect(clearScreeningApplyFailure).toHaveBeenCalledWith("b1"));
+    await waitFor(() => expect(screen.queryByText("CAPTCHA required")).toBeNull());
   });
 
   it("renders a URL entry field for a pending record with no url", async () => {

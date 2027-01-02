@@ -593,6 +593,13 @@ export function setScreeningApproval(
   });
 }
 
+/** Clear a screening's recorded apply error and blocker so the next run retries it. */
+export function clearScreeningApplyFailure(id: string): Promise<ScreeningRecord> {
+  return request("/api/screenings/" + encodeURIComponent(id) + "/apply-failure", {
+    method: "DELETE",
+  });
+}
+
 /** Set or correct a posting's URL — used both to supply the URL a historical
  * import left blank and to edit a URL that already has a value. */
 export function setScreeningUrl(id: string, url: string): Promise<ScreeningRecord> {

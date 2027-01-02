@@ -525,7 +525,8 @@ if [[ -n "${TRUTHCV_MCP_URL:-}" ]]; then
     }
 
     const EXPECTED = [
-      "check_cooldown", "generate_cover_letter", "get_approved_applications",
+      "answer_screening_question", "check_cooldown", "generate_cover_letter",
+      "get_approved_applications",
       "get_canonical_cv", "get_job_profiles", "get_profile_answers",
       "recommend_salary", "record_application", "record_company_board",
       "record_screening", "report_apply_failure",

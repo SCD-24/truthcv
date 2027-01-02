@@ -545,6 +545,8 @@ export interface ScreeningRecord {
   approval: "" | "pending" | "approved" | "rejected" | "applied";
   applyAttempts: number;
   applyError: string;
+  /** Structured reason an approved apply paused for operator help; "" means none. */
+  applyBlocker?: "" | "login_required" | "captcha_required" | "needs_input";
   /** Why the agent could not read the posting at all — distinct from a
    * verdict on its merits. "" means no blocker. A strict union (unlike
    * `verdict` above, which is loose) so a typo is caught at compile time. */

@@ -89,10 +89,11 @@ def test_mcp_tools_list_returns_seventeen_tools(client: TestClient) -> None:
     assert "tools" in result, f"Missing tools in result: {result}"
 
     tools = result["tools"]
-    assert len(tools) == 23, f"Expected 23 tools, got {len(tools)}: {[t['name'] for t in tools]}"
+    assert len(tools) == 24, f"Expected 24 tools, got {len(tools)}: {[t['name'] for t in tools]}"
 
     expected_names = {
         "generate_cover_letter",
+        "answer_screening_question",
         "record_application",
         "record_screening",
         "check_cooldown",
@@ -192,13 +193,14 @@ def test_mcp_tools_no_approval_parameters(client: TestClient) -> None:
                 prop_name
             ), f"Tool {tool['name']} has approval-word parameter: {prop_name}"
 
-    # Special check: generate_cover_letter must not have a 'provider' parameter
+    # Special check: LLM-backed tools must not expose a 'provider' parameter
     # (it's an internal dependency-injection hook).
-    gen_letter = next((t for t in tools if t["name"] == "generate_cover_letter"), None)
-    assert gen_letter, "generate_cover_letter tool not found"
-    schema = gen_letter.get("inputSchema", {})
-    properties = schema.get("properties", {})
-    assert "provider" not in properties, "generate_cover_letter exposes 'provider' parameter"
+    for tool_name in ("generate_cover_letter", "answer_screening_question"):
+        tool = next((t for t in tools if t["name"] == tool_name), None)
+        assert tool, f"{tool_name} tool not found"
+        schema = tool.get("inputSchema", {})
+        properties = schema.get("properties", {})
+        assert "provider" not in properties, f"{tool_name} exposes 'provider' parameter"
 
 
 # --- tools/call dispatch and advertised schemas -----------------------------

@@ -39,6 +39,7 @@ import { harvestPostings, harvestPostingsTool, type BrowserToolCall } from './bu
  */
 const TRUTHCV_ALLOWED_TOOL_NAMES = [
   'generate_cover_letter',
+  'answer_screening_question',
   'record_application',
   'record_screening',
   'check_cooldown',
@@ -137,15 +138,23 @@ const BROWSER_REQUIRED_TOOL_NAMES = [
 ] as const;
 
 /**
- * Tab-management tool names remain optionally allow-listed for model-issued
- * calls, but production harvest_postings never uses them: boards run serially
- * through the primary browser connection regardless of their advertisement.
- * Unlike {@link BROWSER_REQUIRED_TOOL_NAMES}, their absence cannot fail
- * startup. The pinned upstream package is not vendored here, so these names
- * are not a checked fact; dormant tab-per-board helpers remain available for
- * their own tests, not for production dispatch.
+ * Optional browser tools that are allow-listed and advertised when the browser
+ * server exposes them, without failing startup if an older build or test mock
+ * omits them:
+ * - `browser_fill_form`: `@playwright/mcp` core batched form-fill tool (fills
+ *   multiple inputs, radios, checkboxes, and comboboxes in one turn; falls back
+ *   to individual `browser_type`/`browser_click`/`browser_select_option` calls
+ *   when absent).
+ * - `browser_tab_*`: retained for model-issued calls (production
+ *   `harvest_postings` runs boards serially through the primary connection).
  */
-const BROWSER_OPTIONAL_TOOL_NAMES = ['browser_tab_list', 'browser_tab_new', 'browser_tab_select', 'browser_tab_close'] as const;
+const BROWSER_OPTIONAL_TOOL_NAMES = [
+  'browser_fill_form',
+  'browser_tab_list',
+  'browser_tab_new',
+  'browser_tab_select',
+  'browser_tab_close',
+] as const;
 
 /**
  * The full browser allow-list: {@link BROWSER_REQUIRED_TOOL_NAMES} plus

@@ -56,6 +56,7 @@ def _screening_model(screening: Screening) -> ScreeningModel:
         approval=screening.approval,
         apply_attempts=screening.apply_attempts,
         apply_error=screening.apply_error,
+        apply_blocker=screening.apply_blocker,
         claimed_by_run=screening.claimed_by_run,
         claim_expires_at=screening.claim_expires_at,
         **data,
@@ -298,6 +299,12 @@ def save_screening_letter(
     this, and the agent applies with it unchanged.
     """
     return _draft_model(screening_letters_service.save_operator_text(screening_id, body.text))
+
+
+@router.delete("/screenings/{screening_id}/apply-failure", response_model=ScreeningModel)
+def clear_screening_apply_failure(screening_id: str) -> ScreeningModel:
+    """Clear a screening's apply blocker and error so the next run retries it."""
+    return _screening_model(screenings_service.clear_apply_failure(screening_id))
 
 
 @router.delete("/screenings/{screening_id}", status_code=204)

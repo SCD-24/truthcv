@@ -22,6 +22,7 @@ import { ROUTES } from "../routes";
 import {
   bulkDeleteScreenings,
   bulkSetApproval,
+  clearScreeningApplyFailure,
   deleteScreening,
   markScreeningApplied,
   listAppliedScreenings,
@@ -44,6 +45,18 @@ import {
   rejectedTotal,
   useRejectedPage,
 } from "./RejectedPanel";
+
+/** Human label for a structured apply blocker badge on Approved rows. */
+function applyBlockerLabel(value: "login_required" | "captcha_required" | "needs_input"): string {
+  switch (value) {
+    case "login_required":
+      return "Login required";
+    case "captcha_required":
+      return "CAPTCHA required";
+    case "needs_input":
+      return "Needs input";
+  }
+}
 
 /** Human label for a remote-arrangement value; the union is the source of
  * truth, this just spells it out for the operator. */
@@ -198,11 +211,13 @@ function ApprovedRow({
   busy,
   onSaveUrl,
   onMoveToFound,
+  onRetryApply,
 }: {
   record: ScreeningRecord;
   busy: boolean;
   onSaveUrl: (id: string, url: string) => void;
   onMoveToFound: (id: string) => void;
+  onRetryApply: (id: string) => void;
 }) {
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -221,23 +236,45 @@ function ApprovedRow({
             busy={busy}
             onSave={(url) => onSaveUrl(record.id, url)}
           />
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            {record.applyAttempts} attempts
-          </Typography>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.5 }}>
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              {record.applyAttempts} attempts
+            </Typography>
+            {record.applyBlocker ? (
+              <Chip
+                size="small"
+                color="warning"
+                variant="outlined"
+                label={applyBlockerLabel(record.applyBlocker)}
+              />
+            ) : null}
+          </Stack>
           {record.applyError ? (
             <Alert severity="warning" sx={{ mt: 1 }}>
               {record.applyError}
             </Alert>
           ) : null}
         </Box>
-        <Button
-          variant="outlined"
-          size="small"
-          disabled={busy}
-          onClick={() => onMoveToFound(record.id)}
-        >
-          Move back to Found
-        </Button>
+        <Stack spacing={1} sx={{ flexShrink: 0 }}>
+          {record.applyBlocker ? (
+            <Button
+              variant="contained"
+              size="small"
+              disabled={busy}
+              onClick={() => onRetryApply(record.id)}
+            >
+              Retry apply
+            </Button>
+          ) : null}
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={busy}
+            onClick={() => onMoveToFound(record.id)}
+          >
+            Move back to Found
+          </Button>
+        </Stack>
       </Stack>
     </Paper>
   );
@@ -571,6 +608,19 @@ export function ApprovalsPage() {
     }
   }
 
+  async function retryApply(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await clearScreeningApplyFailure(id);
+      setApproved((rows) => rows.map((r) => (r.id === id ? updated : r)));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function moveToFound(id: string) {
     setBusy(true);
     setError("");
@@ -732,6 +782,7 @@ export function ApprovalsPage() {
                     busy={busy}
                     onSaveUrl={saveUrl}
                     onMoveToFound={moveToFound}
+                    onRetryApply={retryApply}
                   />
                 ))}
               </Stack>

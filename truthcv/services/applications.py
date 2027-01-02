@@ -38,6 +38,7 @@ import truthcv.engines.coverletter.store as letter_store
 import truthcv.domain.screening.store as screening_store
 from truthcv.domain.companyresearch.store import open_contradictions
 from truthcv.domain.screening.cooldown import cooldown
+from truthcv.domain.screening.model import HOLDING_APPLY_BLOCKERS
 from truthcv.infra.identity.company import company_identity_key as _company_identity_key
 from truthcv.infra.identity.url import normalize_application_url
 from truthcv.domain.runs.derive import counters_by_run as _counters_by_run
@@ -289,8 +290,8 @@ def gather_approvable_screenings() -> list[dict]:
             blocked_reason = "contradictory_research"
         elif status.in_cooldown:
             blocked_reason = "cooldown"
-        elif s.apply_blocker == "login_required":
-            blocked_reason = "login_required"
+        elif s.apply_blocker in HOLDING_APPLY_BLOCKERS:
+            blocked_reason = s.apply_blocker
         elif not s.url.strip():
             blocked_reason = "no_url"
         else:

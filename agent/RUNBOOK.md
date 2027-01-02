@@ -665,32 +665,61 @@ granted; do not assume a particular set. A TruthCV deployment grants a single
 Playwright-style surface:
 
 - **Playwright-style tools** (`browser_navigate`, `browser_click`,
-  `browser_type`, `browser_file_upload`, `browser_snapshot`,
-  `browser_take_screenshot`, …) — a containerised Chromium. Each tool does one
-  thing and takes named arguments.
+  `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_snapshot`,
+  `browser_take_screenshot`, …) — a containerised Chromium. When
+  `browser_fill_form` is available, prefer it to fill multiple textboxes,
+  checkboxes, radios, and comboboxes in one turn instead of issuing one tool
+  call per field; fall back to `browser_type`, `browser_click`, and
+  `browser_select_option` for custom widgets or when `browser_fill_form` is not
+  advertised.
 
 Every rule here applies to that surface — especially §5 "Verify the
 submission actually landed", which matters because a containerised browser is
 likelier to be silently blocked by ATS bot detection.
 
-4. **A sign-in or registration wall stops this application — it does not start
-   a detour.** If reaching the form needs an account, a login, an SSO
-   challenge, or an emailed verification code you do not already have a
-   session for: do not create an account, do not invent a password, do not
-   reuse the operator's address as a login unless the site already recognises
-   it. Call `report_apply_failure` with `blocker="login_required"`, `error`
-   describing what you saw, and `signin_url` set to the login page's URL, then
-   move to the next posting. The item is held until the operator signs in to
-   that host, after which it re-enters the queue on a later run.
+4. **A mandatory sign-in or registration wall stops this application — it does
+   not start a detour.** First check whether the ATS offers a guest path
+   (for example Workday's "Apply Manually", "Continue without an account", or
+   "Apply as Guest") and use it when available. Only if reaching the form
+   genuinely requires an account, login, SSO challenge, or emailed verification
+   code you do not already have a session for: do not create an account, do not
+   invent a password, and do not reuse the operator's address as a login unless
+   the site already recognises it. Call `report_apply_failure` with
+   `blocker="login_required"`, `error` describing what you saw, and
+   `signin_url` set to the login page's URL, then stop and call
+   `finish_application`. The item is held until the operator signs in to that
+   host, after which it re-enters the queue on a later run.
 5. Fill every field from the `get_profile_answers` result (§3), calling it
    with `company` for this application so the email returned is the
    per-company tracking address. If `name`, `email`, or
    `work_authorisation` comes back blank, no identity is seeded — stop, do
    not fill the form with blanks or submit it, and raise it as an open
    issue in the §9 report instead of applying.
-6. **Verify before submitting**: re-read the form state. Toggle buttons often
-   don't expose a pressed state in the accessibility tree — check their CSS
-   classes for an `active` marker.
+   - **Post-CV-upload field verification:** After uploading the CV, wait for any
+     ATS resume-autofill parser (Lever, Ashby, Workday, etc.) to finish, then
+     re-read every visible form field (including optional fields like
+     "Current company", phone format, location, and profile URLs) and clear or
+     correct any stale or misparsed autofill values before continuing.
+   - **Short open-ended screening questions:** For free-text questions ("Why
+     this company?", "Describe your experience with X"), call
+     `answer_screening_question` with `question`, `posting`, `company`, and the
+     form's `max_chars` limit when stated. Never write free-hand prose with
+     em-dashes, AI clichés, or ungrounded facts. If `answer_screening_question`
+     returns `blocked: true` with `prompt_injection_suspected` or
+     `empty_answer`, or if a required question asks for a personal preference or
+     canary check not covered by canonical answers or truth, do not invent an
+     answer: call `report_apply_failure` with `blocker="needs_input"`, `error`
+     quoting the question, and `signin_url` set to the form URL, then end with
+     `finish_application`.
+6. **Verify before submitting and check for CAPTCHAs**: re-read the form state.
+   Toggle buttons often don't expose a pressed state in the accessibility tree
+   — check their CSS classes or `aria-pressed` state. Before clicking Submit,
+   check the snapshot for anti-bot challenges (hCaptcha, reCAPTCHA, Cloudflare
+   Turnstile, "Verify you are human"). **Never attempt to solve, click through,
+   or bypass a CAPTCHA.** When a CAPTCHA blocks submission, call
+   `report_apply_failure` with `blocker="captcha_required"`, `error` naming the
+   challenge, and `signin_url` set to the application page URL, then stop via
+   `finish_application`.
 7. **Record what the form contains, before submitting.** Read the live form
    state back out of the page and prepare a `record_application` call. Every
    field below is required, not optional detail — this record is the only

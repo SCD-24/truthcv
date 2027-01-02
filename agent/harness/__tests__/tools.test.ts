@@ -45,7 +45,7 @@ function doneWithPassingVerdict(): HarnessEvent {
   return { type: 'done', stopReason: 'end', message: { role: 'assistant', content: verdict } };
 }
 
-/** The 14 browser tools enumerated in the browser allow-list. */
+/** The 15 browser tools enumerated in the browser allow-list. */
 const BROWSER_TOOLS = [
   'browser_navigate',
   'browser_click',
@@ -57,15 +57,17 @@ const BROWSER_TOOLS = [
   'browser_press_key',
   'browser_select_option',
   'browser_handle_dialog',
+  'browser_fill_form',
   'browser_tab_list',
   'browser_tab_new',
   'browser_tab_select',
   'browser_tab_close',
 ];
 
-/** The 19 truthcv tools granted individually by daily-apply.sh. */
+/** The 20 core truthcv tools granted individually by daily-apply.sh. */
 const TRUTHCV_TOOLS = [
   'generate_cover_letter',
+  'answer_screening_question',
   'record_application',
   'record_screening',
   'check_cooldown',
@@ -585,18 +587,19 @@ describe('checkAdvertisedBrowserTools', () => {
     expect(missing).toContain('browser_snapshot');
   });
 
-  it('does not report a missing OPTIONAL tab tool as missing — its absence must not fail startup', () => {
+  it('does not report a missing OPTIONAL tool (tab tool or browser_fill_form) as missing — its absence must not fail startup', () => {
     const advertised = toolsList(
-      BROWSER_TOOLS.filter((name) => name !== 'browser_tab_new').map(
+      BROWSER_TOOLS.filter((name) => name !== 'browser_tab_new' && name !== 'browser_fill_form').map(
         (name) => ['browser', name] as [string, string],
       ),
     );
     expect(checkAdvertisedBrowserTools(advertised)).toEqual([]);
   });
 
-  it('hides discovery and screening built-in/MCP tools in apply sessions', () => {
+  it('hides discovery and screening built-in/MCP tools in apply sessions while keeping answer_screening_question', () => {
     const mcpTools = toolsList([
       ['truthcv', 'record_application'],
+      ['truthcv', 'answer_screening_question'],
       ['truthcv', 'record_screening'],
       ['truthcv', 'finish_application'],
       ['truthcv', 'finish_run'],
@@ -605,6 +608,7 @@ describe('checkAdvertisedBrowserTools', () => {
     const registry = buildToolRegistry(mcpTools, sessionDeniedTools('finish_application'));
     const names = registry.map((t) => t.toolName);
     expect(names).toContain('record_application');
+    expect(names).toContain('answer_screening_question');
     expect(names).toContain('finish_application');
     expect(names).not.toContain('finish_run');
     expect(names).not.toContain('record_screening');
