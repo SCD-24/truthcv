@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .conventions import CvConventions, DEFAULT_CONVENTIONS
-from .fragments import SEEDED_FRAGMENTS, SEEDED_PRESETS, Fragment, Preset, seeded_fragments
+from .fragments import SEEDED_FRAGMENTS, SEEDED_PRESETS, SLOTS, Fragment, Preset, seeded_fragments
 from truthcv.infra.storage.atomic import atomic_write_text, locked
 from truthcv.infra.storage.paths import data_dir
 
@@ -75,8 +75,16 @@ def _seeded_fragment_ids() -> set[str]:
 
 
 def upsert_fragment(fragment: Fragment) -> None:
+    if not fragment.id or not fragment.id.strip():
+        raise ValueError("fragment id must be a non-empty string")
     if fragment.id in _seeded_fragment_ids():
         raise ValueError(f"cannot edit seeded fragment {fragment.id}")
+    if fragment.slot not in SLOTS:
+        raise ValueError(f"unknown fragment slot: {fragment.slot!r} (expected one of {SLOTS})")
+    if not fragment.title or not fragment.title.strip():
+        raise ValueError("fragment title must not be empty")
+    if not fragment.text or not fragment.text.strip():
+        raise ValueError("fragment text must not be empty")
     path = _records_path(FRAGMENTS_FILE)
     with locked(path):
         records = _load_records(FRAGMENTS_FILE)
@@ -94,8 +102,10 @@ def delete_fragment(id: str) -> None:
     path = _records_path(FRAGMENTS_FILE)
     with locked(path):
         records = _load_records(FRAGMENTS_FILE)
-        records = [r for r in records if r.get("id") != id]
-        atomic_write_text(path, json.dumps(records, indent=2))
+        remaining = [r for r in records if r.get("id") != id]
+        if len(remaining) == len(records):
+            raise KeyError(id)
+        atomic_write_text(path, json.dumps(remaining, indent=2))
 
 
 def _load_default_marker() -> str | None:
@@ -197,8 +207,20 @@ def set_default_preset(id: str) -> None:
 
 
 def upsert_preset(preset: Preset) -> None:
+    if not preset.id or not preset.id.strip():
+        raise ValueError("preset id must be a non-empty string")
     if preset.id in _seeded_preset_ids():
         raise ValueError(f"cannot edit seeded preset {preset.id}")
+    if not preset.name or not preset.name.strip():
+        raise ValueError("preset name must not be empty")
+    if not preset.fragment_ids or not all(
+        isinstance(fid, str) and fid.strip() for fid in preset.fragment_ids
+    ):
+        raise ValueError("preset fragment_ids must be a non-empty list of fragment ids")
+    known_fragment_ids = {f.id for f in list_fragments()}
+    missing = [fid for fid in preset.fragment_ids if fid not in known_fragment_ids]
+    if missing:
+        raise ValueError(f"unknown fragment id(s): {', '.join(missing)}")
     path = _records_path(PRESETS_FILE)
     with locked(path):
         records, _ = _load_preset_records()
@@ -215,5 +237,7 @@ def delete_preset(id: str) -> None:
     path = _records_path(PRESETS_FILE)
     with locked(path):
         records, _ = _load_preset_records()
-        records = [r for r in records if r.get("id") != id]
-        atomic_write_text(path, json.dumps(records, indent=2))
+        remaining = [r for r in records if r.get("id") != id]
+        if len(remaining) == len(records):
+            raise KeyError(id)
+        atomic_write_text(path, json.dumps(remaining, indent=2))

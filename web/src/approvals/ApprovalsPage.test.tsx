@@ -748,6 +748,110 @@ describe("ApprovalsPage cover letter", () => {
     expect(await screen.findByText(/Blocked by company policy\./)).toBeTruthy();
     expect(claimDivs()).toHaveLength(0);
   });
+
+  it("regenerates an existing generated draft with the newly chosen style and shows style warnings", async () => {
+    vi.mocked(getScreeningLetter).mockResolvedValue({
+      text: "Old draft text",
+      paragraphs: [],
+      source: "generated",
+      updatedAt: "2026-08-24T10:00:00Z",
+      styleWarnings: [{ code: "style-dash", message: "Em/en dashes read as AI-written." }],
+    });
+    vi.mocked(generateScreeningLetter).mockResolvedValue({
+      text: "Fresh concise draft",
+      paragraphs: [],
+      source: "generated",
+      updatedAt: "2026-08-24T11:00:00Z",
+      styleWarnings: [],
+    });
+    await renderPage([makeRecord()]);
+    expect(await screen.findByText(/Em\/en dashes read as AI-written/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Short" }));
+    fireEvent.click(screen.getByRole("button", { name: "Concise" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+
+    await waitFor(() =>
+      expect(generateScreeningLetter).toHaveBeenCalledWith("s1", {
+        length: "short",
+        presetId: "concise",
+      }),
+    );
+    expect(await screen.findByDisplayValue("Fresh concise draft")).toBeTruthy();
+  });
+
+  it("asks confirmation and passes force=true before regenerating over an operator-edited draft", async () => {
+    vi.mocked(getScreeningLetter).mockResolvedValue({
+      text: "My hand-edited letter",
+      paragraphs: [],
+      source: "operator",
+      updatedAt: "2026-08-24T10:00:00Z",
+    });
+    vi.mocked(generateScreeningLetter).mockResolvedValue({
+      text: "Replaced generated draft",
+      paragraphs: [],
+      source: "generated",
+      updatedAt: "2026-08-24T11:00:00Z",
+    });
+    await renderPage([makeRecord()]);
+    await screen.findByDisplayValue("My hand-edited letter");
+
+    fireEvent.click(screen.getByRole("button", { name: "Concise" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(generateScreeningLetter).not.toHaveBeenCalled();
+
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: /replace & regenerate/i }));
+
+    await waitFor(() =>
+      expect(generateScreeningLetter).toHaveBeenCalledWith("s1", {
+        force: true,
+        length: "standard",
+        presetId: "concise",
+      }),
+    );
+    expect(await screen.findByDisplayValue("Replaced generated draft")).toBeTruthy();
+  });
+
+  it("preserves force=true on re-check when regenerating over an operator draft hits a guardrail block", async () => {
+    vi.mocked(getScreeningLetter).mockResolvedValue({
+      text: "My hand-edited letter",
+      paragraphs: [],
+      source: "operator",
+      updatedAt: "2026-08-24T10:00:00Z",
+    });
+    vi.mocked(generateScreeningLetter)
+      .mockRejectedValueOnce(blockedLetterError())
+      .mockResolvedValueOnce({
+        text: "Approved regenerated draft",
+        paragraphs: [],
+        source: "generated",
+        updatedAt: "2026-08-24T11:00:00Z",
+      });
+    await renderPage([makeRecord()]);
+    await screen.findByDisplayValue("My hand-edited letter");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: /replace & regenerate/i }));
+
+    await waitFor(() => expect(claimDivs()).toHaveLength(2));
+    const claims = claimDivs();
+    fireEvent.click(within(claims[0]).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(claims[1]).getByRole("button", { name: "Deny" }));
+    fireEvent.click(screen.getByRole("button", { name: "Re-check & continue" }));
+
+    await waitFor(() =>
+      expect(generateScreeningLetter).toHaveBeenLastCalledWith("s1", {
+        approvals: { approvedClaimIds: ["c1"], deniedClaimIds: ["c2"] },
+        paragraphs: [{ text: "para", claims: ["invented Kubernetes", "ran a Mars mission"] }],
+        force: true,
+        length: "standard",
+        presetId: "default",
+      }),
+    );
+    expect(await screen.findByDisplayValue("Approved regenerated draft")).toBeTruthy();
+  });
 });
 
 describe("ApprovalsPage reviewable lists", () => {

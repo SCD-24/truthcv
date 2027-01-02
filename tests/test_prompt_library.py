@@ -620,3 +620,10 @@ def test_practitioner_preset_excludes_the_rules_its_voice_contradicts(rule_id):
     rules-select-dont-dump.
     """
     assert rule_id not in _practitioner_preset().fragment_ids
+
+
+def test_practitioner_prompt_supports_short_length_and_avoids_phantom_features():
+    assembled = _assemble_practitioner()
+    assert "for short, roughly 1,200 to 2,000 characters" in assembled
+    assert "writing samples" not in assembled.lower()
+    assert "retrieval returns" not in assembled.lower()

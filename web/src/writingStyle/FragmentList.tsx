@@ -95,7 +95,11 @@ function FragmentEditor({
       </DialogContent>
       <DialogActions>
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="contained" disabled={saving || !title.trim()} onClick={save}>
+        <Button
+          variant="contained"
+          disabled={saving || !title.trim() || !text.trim()}
+          onClick={save}
+        >
           Save
         </Button>
       </DialogActions>

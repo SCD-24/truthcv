@@ -36,8 +36,8 @@ def generate_cover_letter(
 
     ``preset_id`` (optional) selects a writing style preset; when omitted, the
     user's default writing-style preset applies. The tool schema, inferred
-    from this signature by agenttools/mcp_app.py, automatically exposes
-    presetId as a schema argument.
+    from this signature by truthcv/adapters/mcp/mcp_app.py, exposes
+    ``preset_id`` as an optional argument.
     """
     return generate_letter(
         posting,

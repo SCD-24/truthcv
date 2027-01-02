@@ -1000,7 +1000,7 @@ export function listPromptFragments(): Promise<PromptFragment[]> {
 /** Create or update a prompt fragment — PUT when it already has an id, POST
  * (server assigns the id) otherwise. */
 export function savePromptFragment(fragment: Omit<PromptFragment, "seeded" | "recommended">): Promise<PromptFragment> {
-  return request("/api/prompt-fragments" + (fragment.id ? `/${fragment.id}` : ""), {
+  return request("/api/prompt-fragments" + (fragment.id ? `/${encodeURIComponent(fragment.id)}` : ""), {
     method: fragment.id ? "PUT" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(fragment),
@@ -1009,7 +1009,7 @@ export function savePromptFragment(fragment: Omit<PromptFragment, "seeded" | "re
 
 /** Delete a prompt fragment from the library. */
 export function deletePromptFragment(id: string): Promise<void> {
-  return request(`/api/prompt-fragments/${id}`, { method: "DELETE" });
+  return request(`/api/prompt-fragments/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** Every prompt preset in the library. */
@@ -1020,14 +1020,19 @@ export function listPromptPresets(): Promise<PromptPreset[]> {
 /** Create or update a prompt preset — PUT when it already has an id, POST
  * (server assigns the id) otherwise. */
 export function savePromptPreset(preset: Omit<PromptPreset, "seeded">): Promise<PromptPreset> {
-  return request("/api/prompt-presets" + (preset.id ? `/${preset.id}` : ""), {
+  return request("/api/prompt-presets" + (preset.id ? `/${encodeURIComponent(preset.id)}` : ""), {
     method: preset.id ? "PUT" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(preset),
   });
 }
 
+/** Delete a user-created prompt preset from the library. */
+export function deletePromptPreset(id: string): Promise<void> {
+  return request(`/api/prompt-presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 /** Mark a preset as the default used when no presetId is passed to generation. */
 export function setDefaultPromptPreset(id: string): Promise<PromptPreset> {
-  return request(`/api/prompt-presets/${id}/default`, { method: "PUT" });
+  return request(`/api/prompt-presets/${encodeURIComponent(id)}/default`, { method: "PUT" });
 }

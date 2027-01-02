@@ -21,9 +21,11 @@ from dataclasses import dataclass, field
 import truthcv.domain.applications as app_store
 import truthcv.engines.coverletter as coverletter
 from truthcv.engines.coverletter import LETTER_SCOPE_ID, load_letter_draft
+from truthcv.engines.prompts.library import get_preset
 from truthcv.engines.render import check_style, render_docx, render_pdf
 from truthcv.engines.render.cover_letter import render_letter_html
 from truthcv.engines.render.pdf import RenderUnavailable
+from truthcv.services.errors import BadRequest
 from truthcv.services.render_cv import (
     DraftMissing,
     RenderedClaim,
@@ -119,6 +121,12 @@ def generate_cover_letter(
     if not text:
         raise DraftMissing()
     posting = text
+
+    if preset_id is not None:
+        try:
+            get_preset(preset_id)
+        except KeyError as exc:
+            raise BadRequest(f"Unknown writing style preset '{preset_id}'.") from exc
 
     approved_texts, denied_texts, paragraphs = _letter_approvals(
         approved_ids, denied_ids, posting

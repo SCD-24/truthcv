@@ -249,7 +249,9 @@ def set_screening_approval(screening_id: str, body: ApprovalUpdate) -> Screening
 
 
 def _draft_model(draft: letter_store.CoverLetterDraft) -> CoverLetterDraftModel:
-    return CoverLetterDraftModel.model_validate(draft.to_dict())
+    data = draft.to_dict()
+    data["style_warnings"] = screening_letters_service.draft_style_warnings(draft.text)
+    return CoverLetterDraftModel.model_validate(data)
 
 
 @router.get("/screenings/{screening_id}/letter", response_model=CoverLetterDraftModel)

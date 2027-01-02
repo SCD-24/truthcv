@@ -382,8 +382,62 @@ def test_unknown_preset_id_errors_instead_of_silently_falling_back(client, monke
     r = client.post(
         "/api/cover-letter", json={"length": "Short", "presetId": "no-such-preset"}
     )
-    assert r.status_code >= 400
-    assert r.status_code != 200
+    assert r.status_code == 400
+
+
+def test_unknown_preset_id_on_screening_letter_returns_400(client, stub_provider):
+    s = _queued()
+    r = client.post(f"/api/screenings/{s.id}/letter", json={"presetId": "no-such-preset"})
+    assert r.status_code == 400
+    assert "no-such-preset" in r.json()["detail"]
+
+
+def test_screening_letter_returns_style_warnings(client):
+    s = _queued()
+    saved = client.put(
+        f"/api/screenings/{s.id}/letter",
+        json={"text": "I built pipelines \u2014 and shipped them."},
+    )
+    assert saved.status_code == 200
+    assert "style-dash" in {w["code"] for w in saved.json()["styleWarnings"]}
+
+    fetched = client.get(f"/api/screenings/{s.id}/letter")
+    assert fetched.status_code == 200
+    assert "style-dash" in {w["code"] for w in fetched.json()["styleWarnings"]}
+
+
+def test_screening_letter_includes_stored_answers_while_mcp_tool_excludes_them(
+    client, monkeypatch
+):
+    """Operator screening letters accept stored profile answers (matching /api/cover-letter),
+    while the unattended MCP generate_cover_letter tool keeps answers out of the guardrail."""
+    import truthcv.adapters.http.screening_routes as letter_operator
+    from truthcv.adapters.mcp.tools_letter import generate_cover_letter as mcp_generate_letter
+    from truthcv.domain.truth.answers import Answers, save as save_answers
+
+    save_answers(Answers(current_role="Staff Data Engineer"))
+
+    class _AnswerClaimingProvider:
+        def extract_json(self, system, messages, schema=None):
+            return {
+                "paragraphs": [
+                    {
+                        "text": "I currently serve as a Staff Data Engineer.",
+                        "claims": ["Staff Data Engineer"],
+                    }
+                ]
+            }
+
+    provider = _AnswerClaimingProvider()
+    monkeypatch.setattr(letter_operator, "get_provider", lambda _name: provider)
+
+    s = _queued()
+    operator_resp = client.post(f"/api/screenings/{s.id}/letter", json={})
+    assert operator_resp.status_code == 200, operator_resp.text
+    assert "Staff Data Engineer" in operator_resp.json()["text"]
+
+    mcp_res = mcp_generate_letter(posting=s.posting_text, length="short", provider=provider)
+    assert mcp_res["blocked"] is True
 
 
 def test_company_blocked_letter_has_no_claims_and_blocked_reason(client):

@@ -572,7 +572,7 @@ conversation reached the verdict.
 3. **Never write a cover letter free-hand.** Call `generate_cover_letter` with
    the posting text and a length to get a per-role letter grounded in
    the operator's actual work — outside this tool, a letter has no guardrail
-   behind it at all. PresetId: optional; selects a writing style preset from
+   behind it at all. `preset_id` (optional) selects a writing style preset from
    the prompt store; if omitted, the operator's default preset applies. There
    is no `tone` argument.
    See §6 for what to do when it comes back blocked. Always

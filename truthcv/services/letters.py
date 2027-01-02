@@ -60,8 +60,10 @@ from pathlib import Path
 from truthcv.domain.agentconfig.store import is_blocked, load as load_agent_config
 from truthcv.engines.coverletter.generate import _generate_paragraphs, build_letter
 from truthcv.engines.coverletter.store import pdf_filename, pdf_path, prune_pdfs
+from truthcv.engines.prompts.library import get_preset
 from truthcv.domain.truth.answers import load as load_answers
 from truthcv.domain.truth.store import load as load_truth
+from truthcv.services.errors import BadRequest
 
 
 def generate_letter(
@@ -75,6 +77,7 @@ def generate_letter(
     provider_factory=None,
     company: str | None = None,
     preset_id: str | None = None,
+    include_answers: bool = False,
 ) -> dict:
     """Generate (or re-validate) a guardrailed cover letter for one application.
 
@@ -104,14 +107,26 @@ def generate_letter(
             "paragraphs": [],
             "blocked_reason": "company_blocked",
         }
+    if preset_id is not None:
+        try:
+            get_preset(preset_id)
+        except KeyError as exc:
+            raise BadRequest(f"Unknown writing style preset '{preset_id}'.") from exc
     if provider is None:
         provider = provider_factory("cover_letter")
     truth = load_truth()
+    stored_answers = load_answers()
+    answers_for_generation = stored_answers if include_answers else None
     paras = (
         paragraphs
         if paragraphs is not None
         else _generate_paragraphs(
-            posting, length, truth, provider, preset_id=preset_id
+            posting,
+            length,
+            truth,
+            provider,
+            answers=answers_for_generation,
+            preset_id=preset_id,
         )
     )
     result = build_letter(
@@ -122,11 +137,11 @@ def generate_letter(
         approved_texts=set(approved_texts or []),
         denied_texts=set(denied_texts or []),
         paragraphs=paras,
-        # Same signature the wizard produces. Only the name is taken from the
-        # answers store here — the answers are deliberately NOT passed as
-        # guardrail claim sources on this path, which would widen what the
-        # unattended agent is allowed to assert.
-        sign_off_name=load_answers().name or truth.profile.name,
+        answers=answers_for_generation,
+        # Same signature the wizard produces. Only the operator HTTP path passes
+        # answers as guardrail claim sources (include_answers=True); the agent
+        # MCP path keeps answers=None so unattended assertions stay bound to truth.
+        sign_off_name=stored_answers.name or truth.profile.name,
         preset_id=preset_id,
     )
     return {
@@ -186,6 +201,7 @@ def generate_cover_letter_for_operator(
         provider_factory=provider_factory,
         company=company,
         preset_id=preset_id,
+        include_answers=True,
     )
 
 

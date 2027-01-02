@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Collapse from "@mui/material/Collapse";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -45,9 +50,14 @@ export function CoverLetterSection({
   const [blockedClaims, setBlockedClaims] = useState<BlockedClaim[]>([]);
   const [blockedParagraphs, setBlockedParagraphs] = useState<unknown[]>([]);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
-  const [blockedStyle, setBlockedStyle] = useState<{ length: string; presetId?: string }>({
+  const [blockedStyle, setBlockedStyle] = useState<{
+    length: string;
+    presetId?: string;
+    force?: boolean;
+  }>({
     length: "standard",
   });
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
 
   useEffect(() => {
     setPostingText(record.postingText);
@@ -81,6 +91,7 @@ export function CoverLetterSection({
   }, [record.id, draftCache]);
 
   async function generate(opts?: {
+    force?: boolean;
     approvals?: CoverLetterApprovals;
     paragraphs?: unknown[];
     length?: string;
@@ -88,9 +99,10 @@ export function CoverLetterSection({
   }) {
     setBusy(true);
     setError("");
-    const style = opts
-      ? { length: opts.length ?? letterStyle.length, presetId: opts.presetId }
-      : { length: letterStyle.length, presetId: letterStyle.presetId };
+    const style = {
+      length: opts?.length ?? letterStyle.length,
+      presetId: opts && "presetId" in opts ? opts.presetId : letterStyle.presetId,
+    };
     try {
       const d = await generateScreeningLetter(record.id, { ...opts, ...style });
       draftCache.set(record.id, d);
@@ -103,7 +115,7 @@ export function CoverLetterSection({
       if (e instanceof GuardrailBlockedError && e.claims.length > 0) {
         setBlockedClaims(e.claims);
         setBlockedParagraphs(e.paragraphs);
-        setBlockedStyle(style);
+        setBlockedStyle(opts?.force ? { ...style, force: true } : style);
         setDecisions({});
       } else {
         setError(String(e));
@@ -123,6 +135,20 @@ export function CoverLetterSection({
       paragraphs: blockedParagraphs,
       ...blockedStyle,
     });
+  }
+
+  function onRegenerateClick() {
+    if (!draft) return;
+    if (draft.source === "operator" || text !== draft.text) {
+      setConfirmingRegenerate(true);
+      return;
+    }
+    void generate();
+  }
+
+  function confirmRegenerate() {
+    setConfirmingRegenerate(false);
+    void generate({ force: true });
   }
 
   async function save() {
@@ -200,6 +226,16 @@ export function CoverLetterSection({
 
       {draft ? (
         <Stack spacing={1} sx={{ mt: 1 }}>
+          {(draft.styleWarnings?.length ?? 0) > 0 ? (
+            <Alert severity="warning">
+              <AlertTitle>Style warnings</AlertTitle>
+              <ul className="notice__list">
+                {draft.styleWarnings?.map((w, i) => (
+                  <li key={`${w.code}-${i}`}>{w.message}</li>
+                ))}
+              </ul>
+            </Alert>
+          ) : null}
           <TextField
             label="Cover letter"
             multiline
@@ -207,7 +243,7 @@ export function CoverLetterSection({
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
             <Button
               variant="outlined"
               size="small"
@@ -216,12 +252,38 @@ export function CoverLetterSection({
             >
               Save letter
             </Button>
+            {postingText ? (
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={busy}
+                onClick={onRegenerateClick}
+              >
+                Regenerate
+              </Button>
+            ) : null}
             <Typography variant="caption" sx={{ color: "text.secondary" }}>
               {draft.source === "generated"
                 ? "As generated — checked against your truth file before sending."
                 : "Your words — not checked against the truth file."}
             </Typography>
           </Stack>
+          {confirmingRegenerate ? (
+            <Dialog open onClose={() => setConfirmingRegenerate(false)}>
+              <DialogTitle>Regenerate cover letter?</DialogTitle>
+              <DialogContent>
+                <Typography>
+                  This will replace your edited cover letter with a newly generated draft using the selected style and length.
+                </Typography>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setConfirmingRegenerate(false)}>Cancel</Button>
+                <Button color="warning" onClick={confirmRegenerate}>
+                  Replace & regenerate
+                </Button>
+              </DialogActions>
+            </Dialog>
+          ) : null}
         </Stack>
       ) : (
         <Button
