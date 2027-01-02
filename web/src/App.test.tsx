@@ -18,6 +18,27 @@ vi.mock("./api/client", () => ({
   updateOnboarding: vi.fn(),
   getSigninQueue: vi.fn(),
   listPendingApprovals: vi.fn(),
+  listApplications: vi.fn().mockResolvedValue([]),
+  getPipelineAnalytics: vi.fn().mockResolvedValue({
+    days: null,
+    funnel: {
+      total: 0,
+      evaluated: 0,
+      unreadable: 0,
+      passed: 0,
+      deferred: 0,
+      rejected: 0,
+      pendingApproval: 0,
+      approvedQueued: 0,
+      applied: 0,
+      operatorRejected: 0,
+    },
+    rejectionReasons: [],
+    sources: [],
+    screeningBlockers: [],
+    activeApplyBlockers: [],
+    screeningProfiles: {},
+  }),
   extractTruth: vi.fn(),
 }));
 

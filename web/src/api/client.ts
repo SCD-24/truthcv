@@ -60,6 +60,7 @@ import type {
   ClaimType,
   ContradictionGroup,
   RunPage,
+  PipelineAnalytics,
 } from "./types";
 import { errorDetailToMessage } from "./errorDetail";
 
@@ -1035,4 +1036,10 @@ export function deletePromptPreset(id: string): Promise<void> {
 /** Mark a preset as the default used when no presetId is passed to generation. */
 export function setDefaultPromptPreset(id: string): Promise<PromptPreset> {
   return request(`/api/prompt-presets/${encodeURIComponent(id)}/default`, { method: "PUT" });
+}
+
+/** Aggregated screening/discovery pipeline analytics for the Analytics page. */
+export function getPipelineAnalytics(days?: number, signal?: AbortSignal): Promise<PipelineAnalytics> {
+  const qs = days != null ? `?days=${encodeURIComponent(String(days))}` : "";
+  return request(`/api/analytics/pipeline${qs}`, { signal });
 }

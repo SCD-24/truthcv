@@ -108,6 +108,12 @@ from .applications import (
     SaveDocumentResult,
     ApplicationListResponse,
 )
+from .analytics import (
+    AnalyticsCategoryCountModel,
+    PipelineAnalyticsModel,
+    PipelineFunnelModel,
+    SourceConversionModel,
+)
 from .screenings import (
     ScreeningModel,
     ApprovalUpdate,
@@ -176,6 +182,7 @@ __all__ = [
     "AgentRunResult",
     "AgentRunStart",
     "AgentStatus",
+    "AnalyticsCategoryCountModel",
     "AnswersModel",
     "AnswersUpdate",
     "ApiKeyRequest",
@@ -252,6 +259,8 @@ __all__ = [
     "ModelList",
     "OnboardingState",
     "OnboardingUpdate",
+    "PipelineAnalyticsModel",
+    "PipelineFunnelModel",
     "PollLoginResult",
     "ProfileModel",
     "ProfileStatus",
@@ -279,6 +288,7 @@ __all__ = [
     "SigninQueue",
     "SigninQueueSite",
     "SkillModel",
+    "SourceConversionModel",
     "StartLoginResult",
     "TailorRequest",
     "TailorResult",

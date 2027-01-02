@@ -437,6 +437,12 @@ export interface Application {
   coverLetterDocument: ApplicationDocument | null;
   createdAt: string;
   updatedAt: string;
+  role?: string;
+  ats?: string;
+  captureMethod?: string;
+  gapsDisclosed?: string[];
+  profile?: string;
+  screeningId?: string;
   fieldsSubmitted?: FieldSubmitted[];
   confirmation?: ApplicationConfirmation;
   screening?: ApplicationScreening;
@@ -1124,3 +1130,44 @@ export type AssistedApplyStartResult = {
   url: string;
   session: BrowserSession;
 };
+
+/** Funnel counts over the screening store returned by GET /api/analytics/pipeline. */
+export interface PipelineFunnel {
+  total: number;
+  evaluated: number;
+  unreadable: number;
+  passed: number;
+  deferred: number;
+  rejected: number;
+  pendingApproval: number;
+  approvedQueued: number;
+  applied: number;
+  operatorRejected: number;
+}
+
+/** One category/blocker count in the pipeline analytics payload. */
+export interface AnalyticsCategoryCount {
+  key: string;
+  count: number;
+}
+
+/** Per-source screening-to-application conversion row. */
+export interface SourceConversion {
+  source: string;
+  total: number;
+  evaluated: number;
+  surfaced: number;
+  applied: number;
+  unreadable: number;
+}
+
+/** Server-aggregated screening/discovery analytics from GET /api/analytics/pipeline. */
+export interface PipelineAnalytics {
+  days: number | null;
+  funnel: PipelineFunnel;
+  rejectionReasons: AnalyticsCategoryCount[];
+  sources: SourceConversion[];
+  screeningBlockers: AnalyticsCategoryCount[];
+  activeApplyBlockers: AnalyticsCategoryCount[];
+  screeningProfiles: Record<string, string>;
+}
