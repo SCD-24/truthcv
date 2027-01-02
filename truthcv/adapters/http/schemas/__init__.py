@@ -156,6 +156,8 @@ from .agent import (
     AgentRunStart,
     AgentRunFinish,
     AgentRunAccountingResult,
+    AgentRunReconcileRequest,
+    AgentRunReconcileResult,
 )
 
 __all__ = [
@@ -167,6 +169,8 @@ __all__ = [
     "AgentLlmTokenResult",
     "AgentRunAccountingResult",
     "AgentRunFinish",
+    "AgentRunReconcileRequest",
+    "AgentRunReconcileResult",
     "AgentRunResult",
     "AgentRunStart",
     "AgentStatus",

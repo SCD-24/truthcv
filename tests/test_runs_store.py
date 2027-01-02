@@ -546,6 +546,80 @@ def test_close_orphaned_returns_empty_when_nothing_running(data_dir):
     assert all(r.status == "completed" for r in all_runs)
 
 
+def test_heartbeat_updates_running_and_ignores_terminal_or_unknown(data_dir):
+    store.start("hb-1", trigger="scheduled")
+    updated = store.heartbeat("hb-1")
+    assert updated is not None
+    assert updated.last_heartbeat_at
+
+    store.finish("hb-1", status="completed")
+    assert store.heartbeat("hb-1") is None
+    assert store.heartbeat("no-such-run") is None
+
+
+def test_close_orphaned_spares_fresh_heartbeat_and_uses_last_seen_finished_at(data_dir):
+    """Foreign RUN_ONCE containers stay alive via fresh heartbeats during app restart,
+    while stale/unheartbeated orphans stamp finished_at to last-known-alive time."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2027, 1, 5, 12, 0, 0, tzinfo=timezone.utc)
+    monday = (now - timedelta(days=3)).isoformat()
+    fresh = (now - timedelta(seconds=20)).isoformat()
+
+    store.start("foreign-live", trigger="startup")
+    store.start("stale-monday", trigger="scheduled")
+    runs = store.load_all()
+    for r in runs:
+        if r.id == "foreign-live":
+            r.started_at = monday
+            r.last_heartbeat_at = fresh
+        elif r.id == "stale-monday":
+            r.started_at = monday
+            r.last_heartbeat_at = monday
+    store._write_all(runs)
+
+    closed = store.close_orphaned(except_run_id=None, now=now)
+    assert [r.id for r in closed] == ["stale-monday"]
+    assert closed[0].finished_at == monday
+    assert store.get("foreign-live").status == "running"
+
+
+def test_close_stale_heartbeats_sweeps_dead_runs_and_preserves_live_ones(data_dir):
+    from datetime import datetime, timedelta, timezone
+    import pytest
+
+    now = datetime(2027, 1, 5, 12, 0, 0, tzinfo=timezone.utc)
+    stale_ts = (now - timedelta(seconds=240)).isoformat()
+    fresh_ts = (now - timedelta(seconds=25)).isoformat()
+
+    store.start("live-hb", trigger="scheduled")
+    store.start("dead-hb", trigger="scheduled")
+    store.start("dead-no-hb", trigger="manual")
+    runs = store.load_all()
+    for r in runs:
+        if r.id == "live-hb":
+            r.started_at = stale_ts
+            r.last_heartbeat_at = fresh_ts
+        elif r.id == "dead-hb":
+            r.started_at = (now - timedelta(minutes=10)).isoformat()
+            r.last_heartbeat_at = stale_ts
+        elif r.id == "dead-no-hb":
+            r.started_at = stale_ts
+            r.last_heartbeat_at = ""
+    store._write_all(runs)
+
+    closed = store.close_stale_heartbeats(stale_after_seconds=180, now=now)
+    by_id = {r.id: r for r in closed}
+    assert set(by_id) == {"dead-hb", "dead-no-hb"}
+    assert by_id["dead-hb"].finished_at == stale_ts
+    assert by_id["dead-hb"].stopped_reason == store.STALE_HEARTBEAT_REASON
+    assert by_id["dead-no-hb"].finished_at == stale_ts
+    assert store.get("live-hb").status == "running"
+
+    with pytest.raises(ValueError, match="positive"):
+        store.close_stale_heartbeats(stale_after_seconds=0)
+
+
 def test_a_negative_offset_reads_from_the_newest_not_the_end(data_dir):
     """A negative index into a Python list reads from the END, so an unguarded
     slice would answer a paged-past-the-start client with the OLDEST runs while

@@ -81,6 +81,7 @@ class RunModel(_Camel):
 
     id: str = ""
     started_at: str = ""
+    last_heartbeat_at: str = ""
     finished_at: str = ""
     status: str = ""
     trigger: str = ""

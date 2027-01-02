@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException
 
 import truthcv.services.agent_config as agent_config_service
 import truthcv.services.agent_credentials as agent_credentials_service
+import truthcv.services.runs as runs_service
 import truthcv.services.supervisor as supervisor_service
 import truthcv.integrations.modelrouting as modelrouting
 from truthcv.domain.runs import store as runs_store
@@ -22,6 +23,8 @@ from .schemas import (
     AgentLlmTokenResult,
     AgentRunAccountingResult,
     AgentRunFinish,
+    AgentRunReconcileRequest,
+    AgentRunReconcileResult,
     AgentRunResult,
     AgentRunStart,
     AgentStatus,
@@ -129,6 +132,30 @@ def _agent_token_ok(given: str) -> bool:
     )
 
 
+@router.post("/agent/runs/reconcile", response_model=AgentRunReconcileResult)
+def post_agent_runs_reconcile(
+    body: AgentRunReconcileRequest | None = None,
+    x_agent_token: str = Header(default=""),
+) -> AgentRunReconcileResult:
+    """Close ``running`` records whose liveness heartbeat has gone stale.
+
+    Declared before ``/agent/runs/{run_id}/...`` so ``reconcile`` can never
+    collide with a run id. Guarded by AGENT_API_TOKEN (404 on mismatch).
+    """
+    if not _agent_token_ok(x_agent_token):
+        raise HTTPException(status_code=404)
+    stale_after = (
+        body.stale_after_seconds
+        if body is not None and body.stale_after_seconds is not None
+        else runs_store.DEFAULT_HEARTBEAT_STALE_SECONDS
+    )
+    try:
+        closed = runs_service.reconcile_stale_runs(stale_after_seconds=stale_after)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return AgentRunReconcileResult(closed=len(closed), run_ids=[r.id for r in closed])
+
+
 @router.post("/agent/runs/{run_id}/start", response_model=AgentRunAccountingResult)
 def post_agent_run_start(
     run_id: str,
@@ -155,6 +182,23 @@ def post_agent_run_start(
         raise HTTPException(status_code=404)
     runs_store.start(run_id, trigger=body.trigger, apply_cap=body.apply_cap)
     return AgentRunAccountingResult(recorded=True)
+
+
+@router.post("/agent/runs/{run_id}/heartbeat", response_model=AgentRunAccountingResult)
+def post_agent_run_heartbeat(
+    run_id: str,
+    x_agent_token: str = Header(default=""),
+) -> AgentRunAccountingResult:
+    """Record a liveness heartbeat for an active run.
+
+    Guarded by AGENT_API_TOKEN (404 on mismatch), matching ``/start`` and
+    ``/finish``. Returns ``recorded=False`` when ``run_id`` is unknown or has
+    already reached a terminal status.
+    """
+    if not _agent_token_ok(x_agent_token):
+        raise HTTPException(status_code=404)
+    record = runs_store.heartbeat(run_id)
+    return AgentRunAccountingResult(recorded=record is not None)
 
 
 @router.post("/agent/runs/{run_id}/finish", response_model=AgentRunAccountingResult)

@@ -380,6 +380,26 @@ def stop_run(run_id: str) -> tuple[str, dict]:
     return "closed", _run_dicts([closed])[0]
 
 
+def reconcile_stale_runs(
+    stale_after_seconds: int = _runs_store.DEFAULT_HEARTBEAT_STALE_SECONDS,
+) -> list:
+    """Close any ``running`` records whose liveness heartbeat has gone stale.
+
+    Driven by heartbeat liveness rather than container boot timestamps, so a
+    live main supervisor or foreign ``RUN_ONCE=1`` container is never swept
+    while an OOM/SIGKILLed run is reaped even when the app never restarts.
+    """
+    closed = _runs_store.close_stale_heartbeats(
+        stale_after_seconds=stale_after_seconds,
+    )
+    if closed:
+        logger.info(
+            "reconciled stale running records",
+            extra={"count": len(closed), "closed_run_ids": [r.id for r in closed]},
+        )
+    return closed
+
+
 def reconcile_orphaned_runs() -> list:
     """Reconcile orphaned runs at API startup.
 
