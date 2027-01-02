@@ -14,6 +14,10 @@ import type {
   GmailStatus,
   GmailSyncSummary,
   GmailSuggestionPage,
+  GmailSuggestionView,
+  GmailCleanupMode,
+  GmailCleanupResult,
+  GmailAcceptStatus,
   GmailDismissResult,
   GmailAcceptResult,
   TestResult,
@@ -321,9 +325,19 @@ export function syncGmailResponses(): Promise<GmailSyncSummary> {
   });
 }
 
-/** Page of pending Gmail suggestions. 403s when the Gmail tracking gate is closed. */
-export function listGmailSuggestions(limit: number, offset: number): Promise<GmailSuggestionPage> {
-  return request(`/api/gmail/suggestions?limit=${limit}&offset=${offset}`);
+/** Page of Gmail suggestions (filtered by view/search when supplied). 403s when gate is closed. */
+export function listGmailSuggestions(
+  limit: number,
+  offset: number,
+  opts?: { view?: GmailSuggestionView; q?: string },
+): Promise<GmailSuggestionPage> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (opts?.view) params.set("view", opts.view);
+  if (opts?.q) params.set("q", opts.q);
+  return request(`/api/gmail/suggestions?${params.toString()}`);
 }
 
 /** Dismiss suggestions by id. 403s when the Gmail tracking gate is closed. */
@@ -335,10 +349,29 @@ export function dismissGmailSuggestions(ids: string[]): Promise<GmailDismissResu
   });
 }
 
-/** Accept one pending suggestion: applies its suggested status to the
+/** Bulk-dismiss pending suggestions matching a cleanup mode ('stale', 'noise', or 'other'). */
+export function cleanupGmailSuggestions(mode: GmailCleanupMode): Promise<GmailCleanupResult> {
+  return request("/api/gmail/suggestions/cleanup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+}
+
+/** Accept one pending suggestion: applies its suggested status (or explicit override) to the
  * application. 403 when the tracking gate is closed, 404 for an unknown id,
  * 409 when it is no longer pending or has no status to apply. */
-export function acceptGmailSuggestion(id: string): Promise<GmailAcceptResult> {
+export function acceptGmailSuggestion(
+  id: string,
+  status?: GmailAcceptStatus,
+): Promise<GmailAcceptResult> {
+  if (status) {
+    return request(`/api/gmail/suggestions/${encodeURIComponent(id)}/accept`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+  }
   return request(`/api/gmail/suggestions/${encodeURIComponent(id)}/accept`, {
     method: "POST",
   });

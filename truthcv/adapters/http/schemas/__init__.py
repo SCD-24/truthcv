@@ -87,6 +87,8 @@ from .gmail import (
     GmailSyncRequest,
     MAX_DISMISS_IDS,
     GmailDismissRequest,
+    GmailAcceptRequest,
+    GmailCleanupRequest,
 )
 from .company_findings import (
     CompanyFindingModel,
@@ -233,6 +235,8 @@ __all__ = [
     "ExperienceModel",
     "FeedPostingModel",
     "FieldSubmittedModel",
+    "GmailAcceptRequest",
+    "GmailCleanupRequest",
     "GmailDismissRequest",
     "GmailStatusModel",
     "GmailSyncRequest",

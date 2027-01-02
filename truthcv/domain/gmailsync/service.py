@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import html
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +13,7 @@ from truthcv.integrations.connections.auth.gmail import AuthError, get_valid_acc
 from truthcv.domain.screening import jev
 
 from .client import GmailClient, GmailSyncError, _decode_body, _header
-from .matcher import _app_domains, _normalize, match_message
+from .matcher import _app_domains, _normalize, is_noise_sender, match_message
 from .model import GmailSuggestion, GmailSyncState
 from .store import (
     claim_pending,
@@ -21,6 +23,7 @@ from .store import (
     merge_new_suggestions,
     save_sync_state,
 )
+from .views import CLOSED_STATUSES, cleanup_suggestions, query_suggestions, sort_newest_first
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +52,46 @@ def build_gmail_client() -> GmailClient:
         raise GmailSyncError(str(exc), reconnect_required=exc.reconnect_required) from exc
 
 
-def _classify_message(subject: str, body: str) -> tuple[str, str]:
+_ASSESSMENT_DOMAINS = (
+    "assessio.online",
+    "codility.com",
+    "hackerrank.com",
+    "testgorilla.com",
+    "codesignal.com",
+    "karat.com",
+)
+_ASSESSMENT_INVITE_RE = re.compile(
+    r"\b(?:technical assessment|coding assessment|coding challenge|take[- ]home (?:assignment|challenge|test)|assessment for your application|online assessment)\b",
+    re.IGNORECASE,
+)
+_ASSESSMENT_COMPLETION_RE = re.compile(
+    r"\b(?:completed assessments?|consent confirmation|thank you for completing)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_assessment_invite(sender: str, subject: str, body: str) -> bool:
+    """Heuristic check for an assessment invite when Jev confirmed neither rejection nor interview."""
+    combined = f"{subject}\n{body[:2000]}"
+    if _ASSESSMENT_COMPLETION_RE.search(combined):
+        return False
+    if _ASSESSMENT_INVITE_RE.search(combined):
+        return True
+    email = _sender_email(sender)
+    domain = email.partition("@")[2]
+    return any(domain == d or domain.endswith(f".{d}") for d in _ASSESSMENT_DOMAINS) and "assessment" in subject.lower()
+
+
+def _classify_message(subject: str, body: str, sender: str = "") -> tuple[str, str]:
     """Classify an employer reply with Jev alone — no model-routed LLM call.
 
     Confirms the rejection statement first, then the interview statement,
     against the same "subject\\n\\nbody" text a match is scored against,
     with the body truncated to 12000 characters so a large thread stays
     well under Jev's timeout instead of failing open to "other".
-    Whichever confirms first wins; if neither confirms, the message is
-    classified "other" and left for manual review. At most one Jev
-    round-trip per statement — no retry, no second confirmation call.
-    Never logs the email text. Returns ``(classification, suggested_status)``
-    where suggested_status is "" for "other".
+    Whichever confirms first wins; if neither confirms, an obvious assessment
+    invite is tagged ("assessment", "Waiting") for operator review (never
+    auto-applied), and everything else is classified "other".
     """
     state = f"{subject}\n\n{body[:12000]}"
     rejection_statement, rejection_status = _CONFIRM_STATEMENTS["rejection"]
@@ -73,15 +104,12 @@ def _classify_message(subject: str, body: str) -> tuple[str, str]:
         return "rejection", rejection_status
     if confirmed.get("interview"):
         return "interview", interview_status
+    if _looks_like_assessment_invite(sender, subject, body):
+        return "assessment", "Waiting"
     return "other", ""
 
 
-#: Statuses that mean a response has already been recorded (auto-applied or
-#: otherwise) — the application is no longer worth scanning for an employer
-#: reply. Everything else — including unrecognized/blank status strings — is
-#: still a candidate, since status is an unvalidated str and we'd rather scan
-#: a few extra applications than silently stop watching one.
-CLOSED_STATUSES = {"Interviewing", "Offer", "Rejected"}
+ALLOWED_ACCEPT_STATUSES = frozenset({"Rejected", "Waiting", "Interviewing", "Offer"})
 
 
 def _application_query(app, last_synced_at: float) -> str:
@@ -147,7 +175,7 @@ def _sender_email(value: str) -> str:
 
 
 def _sorted_pending(items: list[GmailSuggestion]) -> list[GmailSuggestion]:
-    return sorted((item for item in items if item.state == "pending"), key=lambda item: item.date, reverse=True)
+    return sort_newest_first(item for item in items if item.state == "pending")
 
 
 def pending_suggestions() -> list[GmailSuggestion]:
@@ -168,28 +196,47 @@ class SuggestionNotAcceptable(ValueError):
     """The suggestion is not pending or carries no status to apply."""
 
 
-def accept(suggestion_id: str) -> GmailSuggestion:
-    """Apply a pending suggestion's status to its application and mark it applied/confirmed.
+def accept(suggestion_id: str, status_override: str | None = None) -> GmailSuggestion:
+    """Apply a pending suggestion's status (or explicit override) to its application.
 
     Raises SuggestionNotFound for an unknown id and SuggestionNotAcceptable when the
-    suggestion is not pending or has no suggested status; the application is untouched then.
+    suggestion is not pending, carries no status to apply (without a valid override),
+    or its application no longer exists; the application is untouched then.
     """
     item = next((s for s in load_suggestions() if s.id == suggestion_id), None)
     if item is None:
         raise SuggestionNotFound(suggestion_id)
-    if item.state != "pending" or not item.suggested_status:
+    if status_override is not None and status_override not in ALLOWED_ACCEPT_STATUSES:
+        raise SuggestionNotAcceptable(suggestion_id)
+    target_status = status_override if status_override is not None else item.suggested_status
+    if item.state != "pending" or not target_status:
         raise SuggestionNotAcceptable(suggestion_id)
     if get_application(item.application_id) is None:
         raise SuggestionNotAcceptable(suggestion_id)
     # Claim first, atomically: a concurrent dismiss/accept that already moved
     # the suggestion out of pending wins, and the application stays untouched.
-    claimed = claim_pending(suggestion_id, "applied", "confirmed")
+    claimed = claim_pending(
+        suggestion_id,
+        "applied",
+        "confirmed",
+        suggested_status=target_status,
+    )
     if claimed is None:
         raise SuggestionNotAcceptable(suggestion_id)
     _apply_decision(
-        item.application_id, item.suggested_status, item.id, item.sender, item.subject, item.date, accepted=True
+        item.application_id, target_status, item.id, item.sender, item.subject, item.date, accepted=True
     )
     return claimed
+
+
+def list_filtered(*, view: str = "pending", limit: int = 20, offset: int = 0, q: str = "") -> dict:
+    """Filtered, enriched, chronologically sorted page of suggestions plus tab counts."""
+    return query_suggestions(view=view, limit=limit, offset=offset, q=q)
+
+
+def cleanup(mode: str) -> tuple[int, dict[str, int]]:
+    """Bulk-dismiss pending suggestions matching a cleanup mode ('stale', 'noise', 'other')."""
+    return cleanup_suggestions(mode)
 
 
 def dismiss(ids) -> int:
@@ -303,18 +350,20 @@ def _process_message(client: GmailClient, message_id: str, metadata: dict, pendi
     to = _header(metadata, "To")
     subject = _header(metadata, "Subject")
     date = _header(metadata, "Date")
-    snippet = str(metadata.get("snippet", ""))
+    if is_noise_sender(sender, subject):
+        return
+    snippet = html.unescape(str(metadata.get("snippet", "")))
     match = match_message(pending_apps, sender=sender, subject=subject, snippet=snippet, to=to)
     if match is None:
         return
     full = client.get_full(message_id)
     body = _decode_body(full.get("payload") or {})
-    classification, suggested_status = _classify_message(subject, body)
+    classification, suggested_status = _classify_message(subject, body, sender=sender)
     if message_id in by_id:
         return
     decision = ""
     suggestion_state = "pending"
-    if suggested_status and match.confidence != "low":
+    if suggested_status and classification in _CONFIRM_STATEMENTS and match.confidence != "low":
         _apply_decision(match.application_id, suggested_status, message_id, sender, subject, date)
         suggestion_state = "applied"
         decision = "confirmed"
