@@ -4,12 +4,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router";
 import {
   acceptGmailSuggestion,
+  cleanupGmailSuggestions,
   dismissGmailSuggestions,
   getGmailStatus,
   getJevSettings,
   listGmailSuggestions,
+  syncGmailResponses,
 } from "../api/client";
-import type { GmailSuggestion } from "../api/types";
+import type { GmailSuggestion, GmailSuggestionCounts } from "../api/types";
 import { EmailResponsesPage } from "./EmailResponsesPage";
 
 vi.mock("../api/client", () => ({
@@ -17,7 +19,9 @@ vi.mock("../api/client", () => ({
   getGmailStatus: vi.fn(),
   listGmailSuggestions: vi.fn(),
   dismissGmailSuggestions: vi.fn(),
+  cleanupGmailSuggestions: vi.fn(),
   acceptGmailSuggestion: vi.fn(),
+  syncGmailResponses: vi.fn(),
 }));
 
 function makeItem(id: string, subject: string, over: Partial<GmailSuggestion> = {}): GmailSuggestion {
@@ -29,13 +33,28 @@ function makeItem(id: string, subject: string, over: Partial<GmailSuggestion> = 
     sender_email: "r@acme.com",
     subject,
     date: "2024-01-02",
-    snippet: "",
+    snippet: "Thanks for applying to Acme.",
     classification: "rejection",
     suggested_status: "Rejected",
     match_confidence: "high",
-    match_evidence: [],
+    match_evidence: ["sender domain matched acme.com"],
     state: "pending",
     decision: "",
+    current_status: "Applied",
+    is_stale: false,
+    is_noise: false,
+    ...over,
+  };
+}
+
+function makeCounts(over: Partial<GmailSuggestionCounts> = {}): GmailSuggestionCounts {
+  return {
+    pending: 1,
+    actionable: 1,
+    other: 0,
+    stale: 0,
+    noise: 0,
+    applied: 0,
     ...over,
   };
 }
@@ -56,9 +75,21 @@ function setup(on = true) {
   });
 }
 
-async function renderRows(items = [makeItem("id", "Your application")]) {
+async function renderRows(
+  items = [makeItem("id", "Your application")],
+  counts: GmailSuggestionCounts = makeCounts({
+    pending: items.length,
+    actionable: items.filter((i) => i.suggested_status).length,
+    other: items.filter((i) => !i.suggested_status).length,
+  }),
+) {
   setup();
-  vi.mocked(listGmailSuggestions).mockResolvedValue({ items, total: items.length });
+  vi.mocked(listGmailSuggestions).mockResolvedValue({
+    items,
+    total: items.length,
+    counts,
+    last_synced_at: 1798893342,
+  });
   vi.mocked(dismissGmailSuggestions).mockResolvedValue({ dismissed: 1, pending: 0 });
   vi.mocked(acceptGmailSuggestion).mockResolvedValue({
     suggestion: items[0],
@@ -73,7 +104,12 @@ async function renderRows(items = [makeItem("id", "Your application")]) {
 }
 
 beforeEach(() => {
-  vi.mocked(listGmailSuggestions).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(listGmailSuggestions).mockResolvedValue({
+    items: [],
+    total: 0,
+    counts: makeCounts({ pending: 0, actionable: 0 }),
+    last_synced_at: null,
+  });
 });
 
 afterEach(() => {
@@ -82,17 +118,32 @@ afterEach(() => {
 });
 
 describe("EmailResponsesPage", () => {
-  it("renders rows with label and classification line", async () => {
-    await renderRows();
-    expect(screen.getByText(/Acme — Engineer/)).toBeTruthy();
-    expect(screen.getByText(/Rejection · high confidence/)).toBeTruthy();
+  it("renders cards with snippet, evidence, current status, and company link", async () => {
+    await renderRows([
+      makeItem("id", "Your application", {
+        current_status: "Rejected",
+        is_stale: true,
+      }),
+    ]);
+    expect(screen.getByRole("link", { name: "Acme — Engineer" }).getAttribute("href")).toBe(
+      "/applications?q=Acme",
+    );
+    expect(screen.getByText("Thanks for applying to Acme.")).toBeTruthy();
+    expect(screen.getByText("sender domain matched acme.com")).toBeTruthy();
+    expect(screen.getByText("Rejection · high confidence")).toBeTruthy();
+    expect(screen.getByText("Current: Rejected")).toBeTruthy();
+    expect(screen.getByText("Already handled")).toBeTruthy();
   });
 
   it("accept applies, reloads and announces", async () => {
     await renderRows();
-    vi.mocked(listGmailSuggestions).mockResolvedValue({ items: [], total: 0 });
+    vi.mocked(listGmailSuggestions).mockResolvedValue({
+      items: [],
+      total: 0,
+      counts: makeCounts({ pending: 0, actionable: 0, applied: 1 }),
+    });
     fireEvent.click(screen.getByRole("button", { name: "Mark Rejected: Your application" }));
-    await waitFor(() => expect(acceptGmailSuggestion).toHaveBeenCalledWith("id"));
+    await waitFor(() => expect(acceptGmailSuggestion).toHaveBeenCalledWith("id", undefined));
     await waitFor(() => expect(listGmailSuggestions).toHaveBeenCalledTimes(2));
     await screen.findByText("No email responses to review.");
     expect(screen.getByText("Marked Acme as Rejected")).toBeTruthy();
@@ -124,18 +175,77 @@ describe("EmailResponsesPage", () => {
     expect(screen.queryByText("No email responses to review.")).toBeNull();
   });
 
-  it("announces the accepted status while rows remain", async () => {
-    await renderRows([makeItem("id", "First"), makeItem("id2", "Second")]);
-    fireEvent.click(screen.getByRole("button", { name: "Mark Rejected: First" }));
-    await screen.findByText("Marked Acme as Rejected");
-  });
-
-  it("has no accept button when there is no suggested status", async () => {
+  it("offers quick status override buttons on unclassified 'other' emails", async () => {
     await renderRows([
-      makeItem("id", "Newsletter", { classification: "other", suggested_status: "" }),
+      makeItem("id", "Assessment invite", { classification: "other", suggested_status: "" }),
     ]);
     expect(screen.queryByRole("button", { name: /^Mark / })).toBeNull();
-    expect(screen.getByRole("button", { name: "Dismiss: Newsletter" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set Waiting: Assessment invite" }));
+    await waitFor(() => expect(acceptGmailSuggestion).toHaveBeenCalledWith("id", "Waiting"));
+    await screen.findByText("Marked Acme as Waiting");
+  });
+
+  it("triggers force sync from Sync now button and reloads", async () => {
+    await renderRows();
+    vi.mocked(syncGmailResponses).mockResolvedValue({
+      skipped: false,
+      last_synced_at: 1798893999,
+      processed: 4,
+      suggestions: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(syncGmailResponses).toHaveBeenCalled());
+    await screen.findByText("Synced Gmail: checked 4 new messages.");
+    await waitFor(() => expect(listGmailSuggestions).toHaveBeenCalledTimes(2));
+  });
+
+  it("switches views and shows read-only badges in Auto-applied tab", async () => {
+    await renderRows(
+      [makeItem("id", "Pending item")],
+      makeCounts({ pending: 2, actionable: 1, other: 1, applied: 3 }),
+    );
+    vi.mocked(listGmailSuggestions).mockResolvedValue({
+      items: [
+        makeItem("app-1", "Auto rejected mail", {
+          state: "applied",
+          decision: "confirmed",
+          suggested_status: "Rejected",
+        }),
+      ],
+      total: 1,
+      counts: makeCounts({ pending: 2, actionable: 1, other: 1, applied: 3 }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Auto-applied (3)" }));
+    await waitFor(() =>
+      expect(listGmailSuggestions).toHaveBeenLastCalledWith(20, 0, {
+        view: "applied",
+        q: undefined,
+      }),
+    );
+    await screen.findByText("Auto rejected mail");
+    expect(screen.getByText("Applied: Rejected")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Dismiss/ })).toBeNull();
+  });
+
+  it("runs confirmed quick cleanup for noise and stale suggestions", async () => {
+    await renderRows(
+      [makeItem("id", "Pending item")],
+      makeCounts({ pending: 5, actionable: 1, other: 4, noise: 3, stale: 2 }),
+    );
+    vi.mocked(cleanupGmailSuggestions).mockResolvedValue({
+      dismissed: 3,
+      pending: 2,
+      counts: makeCounts({ pending: 2, actionable: 1, other: 1, noise: 0, stale: 2 }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear job-alert noise (3)" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Clear job-alert noise?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+
+    await waitFor(() => expect(cleanupGmailSuggestions).toHaveBeenCalledWith("noise"));
+    await screen.findByText("Cleared 3 email responses.");
   });
 
   it("per-row dismiss calls dismiss and reloads", async () => {
@@ -171,8 +281,8 @@ describe("EmailResponsesPage", () => {
     setup();
     vi.mocked(listGmailSuggestions).mockImplementation(async (_l, offset) =>
       offset === 0
-        ? { items: [makeItem("a", "Page one")], total: 21 }
-        : { items: [makeItem("b", "Page two")], total: 21 },
+        ? { items: [makeItem("a", "Page one")], total: 21, counts: makeCounts({ pending: 21, actionable: 21 }) }
+        : { items: [makeItem("b", "Page two")], total: 21, counts: makeCounts({ pending: 21, actionable: 21 }) },
     );
     vi.mocked(dismissGmailSuggestions).mockResolvedValue({ dismissed: 1, pending: 20 });
     render(
@@ -185,7 +295,10 @@ describe("EmailResponsesPage", () => {
     await screen.findByText("Page two");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss: Page two" }));
     await screen.findByText("Page one");
-    expect(listGmailSuggestions).toHaveBeenLastCalledWith(20, 0);
+    expect(listGmailSuggestions).toHaveBeenLastCalledWith(20, 0, {
+      view: "actionable",
+      q: undefined,
+    });
   });
 
   it("tracking off shows the explanation and a Settings link", async () => {

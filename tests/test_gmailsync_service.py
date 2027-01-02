@@ -813,3 +813,83 @@ def test_run_sync_deduplicates_identical_queries(monkeypatch, data_dir):
 
     service.run_sync(force=True)
     assert len(client.queries) == 1
+
+
+def test_pending_suggestions_sort_rfc2822_chronologically(data_dir):
+    save_suggestions(
+        [
+            GmailSuggestion(id="dec9", state="pending", date="Wed, 9 Dec 2026 13:15:37 +0000"),
+            GmailSuggestion(id="dec30", state="pending", date="Wed, 30 Dec 2026 12:40:11 +0000"),
+            GmailSuggestion(id="dec21", state="pending", date="Mon, 21 Dec 2026 09:00:00 +0000"),
+            GmailSuggestion(id="jan2", state="pending", date="Sat, 02 Jan 2027 08:00:00 +0000"),
+        ]
+    )
+    assert [s.id for s in service.pending_suggestions()] == ["jan2", "dec30", "dec21", "dec9"]
+
+
+def test_noise_sender_skipped_before_full_fetch_and_jev(monkeypatch, data_dir):
+    save_answers(Answers(email="me@example.com"))
+    app = _make_app(
+        company="Coltech",
+        role="Data Engineer",
+        website="",
+        application_url="https://www.linkedin.com/jobs/view/999/",
+        status="Applied",
+    )
+    query = service._application_query(app, 0)
+    assert "linkedin.com" not in query
+    meta = _metadata(
+        "m_noise",
+        "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+        "KAYAK is hiring a Data Engineer",
+        "Wed, 9 Dec 2026 13:15:37 +0000",
+        "You&#39;re a top match",
+    )
+    full_called = False
+    jev_called = False
+
+    class SpyClient(FakeGmailClient):
+        def get_full(self, message_id: str) -> dict:
+            nonlocal full_called
+            full_called = True
+            return super().get_full(message_id)
+
+    client = SpyClient(messages_by_query={query: [{"id": "m_noise"}]}, metadata_by_id={"m_noise": meta})
+    monkeypatch.setattr(service, "build_gmail_client", lambda: client)
+
+    def spy_jev(statements, state):
+        nonlocal jev_called
+        jev_called = True
+        return {k: False for k in statements}
+
+    monkeypatch.setattr(service.jev, "confirm_many", spy_jev)
+    service.run_sync(force=True)
+    assert full_called is False
+    assert jev_called is False
+    assert load_suggestions() == []
+
+
+def test_assessment_invite_tagged_waiting_and_never_auto_applied(monkeypatch, data_dir):
+    save_answers(Answers(email="me@example.com"))
+    app = _make_app(company="OrderYOYO", website="https://orderyoyo.com", status="Applied")
+    query = service._application_query(app, 0)
+    meta = _metadata(
+        "m_assess",
+        "Assessio <noreply@assessio.online>",
+        "Assessment for your application at OrderYOYO",
+        "Thu, 10 Dec 2026 10:00:00 +0000",
+        "We&#39;d like you to take an assessment",
+    )
+    client = FakeGmailClient(messages_by_query={query: [{"id": "m_assess"}]}, metadata_by_id={"m_assess": meta})
+    monkeypatch.setattr(service, "build_gmail_client", lambda: client)
+    monkeypatch.setattr(service.jev, "confirm_many", lambda statements, state: {k: False for k in statements})
+
+    service.run_sync(force=True)
+    sugs = load_suggestions()
+    assert len(sugs) == 1
+    assert sugs[0].classification == "assessment"
+    assert sugs[0].suggested_status == "Waiting"
+    assert sugs[0].state == "pending"
+    assert sugs[0].snippet == "We'd like you to take an assessment"
+    assert applications.get(app.id).status == "Applied"
+

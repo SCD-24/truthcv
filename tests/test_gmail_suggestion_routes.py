@@ -133,3 +133,168 @@ def test_dismiss_empty_ids_is_422(client):
     """Empty ids list is rejected."""
     _open_gate()
     assert client.post(URL + "/dismiss", json={"ids": []}).status_code == 422
+
+
+def test_filtered_views_enrichment_search_and_counts(client):
+    """GET supports view=actionable|other|applied, q search, unescaped snippets, and counts."""
+    _open_gate()
+    open_app = applications.create({"company": "OrderYOYO", "status": "Applied"})
+    closed_app = applications.create({"company": "NVIDIA", "status": "Rejected"})
+    save_suggestions(
+        [
+            GmailSuggestion(
+                id="act1",
+                application_id=open_app.id,
+                application_label="OrderYOYO — Data Engineer",
+                sender="Assessio <noreply@assessio.online>",
+                sender_email="noreply@assessio.online",
+                subject="Assessment invite",
+                date="Thu, 10 Dec 2026 10:00:00 +0000",
+                snippet="We&#39;d like to invite you",
+                classification="assessment",
+                suggested_status="Waiting",
+                match_confidence="medium",
+                state="pending",
+            ),
+            GmailSuggestion(
+                id="stale1",
+                application_id=closed_app.id,
+                application_label="NVIDIA — SWE",
+                sender="NVIDIA <nvidia@myworkday.com>",
+                sender_email="nvidia@myworkday.com",
+                subject="Thank you from NVIDIA",
+                date="Mon, 21 Dec 2026 09:00:00 +0000",
+                snippet="Unfortunately",
+                classification="rejection",
+                suggested_status="Rejected",
+                match_confidence="low",
+                state="pending",
+            ),
+            GmailSuggestion(
+                id="noise1",
+                application_id=open_app.id,
+                application_label="OrderYOYO — Data Engineer",
+                sender="LinkedIn <jobalerts-noreply@linkedin.com>",
+                sender_email="jobalerts-noreply@linkedin.com",
+                subject="KAYAK is hiring",
+                date="Wed, 9 Dec 2026 13:00:00 +0000",
+                snippet="Job alert",
+                classification="other",
+                suggested_status="",
+                match_confidence="high",
+                match_evidence=["sender domain matched linkedin.com"],
+                state="pending",
+            ),
+            GmailSuggestion(
+                id="applied1",
+                application_id=closed_app.id,
+                application_label="NVIDIA — SWE",
+                sender="NVIDIA <nvidia@myworkday.com>",
+                sender_email="nvidia@myworkday.com",
+                subject="Auto applied rejection",
+                date="Tue, 22 Dec 2026 09:00:00 +0000",
+                classification="rejection",
+                suggested_status="Rejected",
+                state="applied",
+                decision="confirmed",
+            ),
+        ]
+    )
+
+    act = client.get(URL, params={"view": "actionable"}).json()
+    assert [i["id"] for i in act["items"]] == ["stale1", "act1"]
+    assert act["items"][0]["current_status"] == "Rejected"
+    assert act["items"][0]["is_stale"] is True
+    assert act["items"][1]["snippet"] == "We'd like to invite you"
+    assert act["items"][1]["is_stale"] is False
+    assert act["counts"] == {
+        "pending": 3,
+        "actionable": 2,
+        "other": 1,
+        "stale": 1,
+        "noise": 1,
+        "applied": 1,
+    }
+
+    searched = client.get(URL, params={"view": "actionable", "q": "assessio"}).json()
+    assert [i["id"] for i in searched["items"]] == ["act1"]
+
+    applied = client.get(URL, params={"view": "applied"}).json()
+    assert [i["id"] for i in applied["items"]] == ["applied1"]
+
+
+def test_accept_with_explicit_status_override_works_on_other_suggestion(client):
+    """Passing an explicit status body lets the operator apply an 'other' suggestion."""
+    _open_gate()
+    app_rec = applications.create({"company": "OrderYOYO", "status": "Applied"})
+    save_suggestions(
+        [
+            _rejection_for(
+                app_rec.id,
+                sid="o1",
+                classification="other",
+                suggested_status="",
+                subject="Assessment invite",
+            )
+        ]
+    )
+    resp = client.post(_accept_url("o1"), json={"status": "Waiting"})
+    assert resp.status_code == 200
+    assert resp.json()["suggestion"]["state"] == "applied"
+    assert resp.json()["suggestion"]["suggested_status"] == "Waiting"
+    assert applications.get(app_rec.id).status == "Waiting"
+
+
+def test_cleanup_route_dismisses_by_mode_and_respects_gate(client):
+    """Cleanup route requires gate and bulk-dismisses stale/noise/other cleanly."""
+    assert client.post(URL + "/cleanup", json={"mode": "noise"}).status_code == 403
+    _open_gate()
+    open_app = applications.create({"company": "Acme", "status": "Applied"})
+    closed_app = applications.create({"company": "DoneCo", "status": "Rejected"})
+    save_suggestions(
+        [
+            GmailSuggestion(
+                id="n1",
+                application_id=open_app.id,
+                sender_email="jobalerts-noreply@linkedin.com",
+                subject="Job alert",
+                classification="other",
+                suggested_status="",
+                state="pending",
+            ),
+            GmailSuggestion(
+                id="s1",
+                application_id=closed_app.id,
+                sender_email="hr@doneco.example",
+                subject="Update",
+                classification="rejection",
+                suggested_status="Rejected",
+                state="pending",
+            ),
+            GmailSuggestion(
+                id="o1",
+                application_id=open_app.id,
+                sender_email="hr@acme.example",
+                subject="Receipt",
+                classification="other",
+                suggested_status="",
+                state="pending",
+            ),
+        ]
+    )
+
+    r_noise = client.post(URL + "/cleanup", json={"mode": "noise"})
+    assert r_noise.status_code == 200
+    assert r_noise.json()["dismissed"] == 1
+    assert r_noise.json()["pending"] == 2
+
+    r_stale = client.post(URL + "/cleanup", json={"mode": "stale"})
+    assert r_stale.status_code == 200
+    assert r_stale.json()["dismissed"] == 1
+    assert r_stale.json()["pending"] == 1
+
+    r_other = client.post(URL + "/cleanup", json={"mode": "other"})
+    assert r_other.status_code == 200
+    assert r_other.json()["dismissed"] == 1
+    assert r_other.json()["pending"] == 0
+

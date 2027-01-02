@@ -1,0 +1,83 @@
+/* Email responses — inbox reply triage in TruthCV's ledger visual language. */
+
+.email-responses {
+  width: 100%;
+}
+
+.email-responses__head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-4);
+}
+
+.email-responses__eyebrow {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-bottom: var(--space-1);
+}
+
+.email-responses__title {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  font-weight: var(--w-bold);
+  color: var(--ink);
+  margin: 0;
+}
+
+.email-responses__sync-meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.email-responses__card {
+  border-left-width: 3px;
+  border-left-style: solid;
+  border-left-color: var(--line);
+  padding: var(--space-4);
+}
+
+.email-responses__card--positive {
+  border-left-color: var(--attest);
+}
+
+.email-responses__card--pending {
+  border-left-color: var(--pending);
+}
+
+.email-responses__card--flag {
+  border-left-color: var(--flag);
+}
+
+.email-responses__snippet {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.email-responses__date {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.email-responses__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

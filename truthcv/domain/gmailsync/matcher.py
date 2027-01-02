@@ -93,7 +93,88 @@ _ATS_FAMILIES: dict[str, tuple[str, ...]] = {
     "ashby": ("ashbyhq.com",),
     "personio": ("personio.de", "personio.com"),
     "recruitee": ("recruitee.com",),
+    "workday": ("myworkday.com", "myworkdayjobs.com"),
 }
+
+# Shared job-board / aggregator / portal domains that never identify a single
+# employer. Excluding them from `_app_domains` and sender-domain scoring keeps
+# job alerts (e.g. LinkedIn / Haystack digests) from matching unrelated apps.
+_SHARED_PLATFORMS: tuple[str, ...] = (
+    "linkedin.com",
+    "haystackapp.io",
+    "arbeitsagentur.de",
+    "indeed.com",
+    "indeedemail.com",
+    "stepstone.de",
+    "xing.com",
+    "himalayas.app",
+    "huzzle.app",
+    "glassdoor.com",
+    "welcometothejungle.com",
+    "otta.com",
+    "adzuna.de",
+    "adzuna.com",
+    "remoterocketship.com",
+    "arbeitnow.com",
+    "wearedevelopers.com",
+    "ziprecruiter.com",
+    "monster.com",
+    "monster.de",
+    "wellfound.com",
+    "angel.co",
+    "ycombinator.com",
+    "workatastartup.com",
+    "get-in-it.de",
+    "honeypot.io",
+    "instaffo.com",
+    "jobleads.com",
+)
+
+# Automated job-alert / digest addresses that never carry real employer replies.
+_NOISE_SENDERS: frozenset[str] = frozenset(
+    {
+        "jobalerts-noreply@linkedin.com",
+        "jobs-listings@linkedin.com",
+        "matches@updates.haystackapp.io",
+        "alerts@remoterocketship.com",
+        "mitteilungsservice@arbeitsagentur.de",
+    }
+)
+
+_NOISE_SUBJECT_RE = re.compile(
+    r"\b(?:your job alert|new jobs? matched|jobs? matching your|recommended jobs?|weekly job digest)\b",
+    re.IGNORECASE,
+)
+
+
+def is_shared_platform(host: str) -> bool:
+    """True when host belongs to a multi-employer job board or aggregator."""
+    h = (host or "").strip().lower()
+    if not h:
+        return False
+    return any(h == p or h.endswith(f".{p}") for p in _SHARED_PLATFORMS)
+
+
+def is_noise_sender(sender: str, subject: str = "") -> bool:
+    """True for automated job-alert/digest senders that are never employer replies."""
+    email = _sender_email(sender)
+    if email in _NOISE_SENDERS:
+        return True
+    dom = sender_domain(sender)
+    if is_shared_platform(dom) and _NOISE_SUBJECT_RE.search(subject or ""):
+        return True
+    return False
+
+
+def is_shared_platform_evidence(evidence: list[str]) -> bool:
+    """True when a legacy suggestion matched solely via a shared job-board domain."""
+    prefix = "sender domain matched "
+    for line in evidence or []:
+        if line.startswith(prefix):
+            dom = line[len(prefix) :].strip().lower()
+            if is_shared_platform(dom):
+                return True
+    return False
 
 
 def _ats_family(host: str) -> str:
@@ -112,7 +193,7 @@ def _app_hosts(app) -> set[str]:
 
 
 def _app_domains(app) -> set[str]:
-    domains = _app_hosts(app)
+    domains = {h for h in _app_hosts(app) if not is_shared_platform(h)}
     token = _company_token(getattr(app, "company", ""))
     if token:
         domains.add(token)
@@ -145,11 +226,13 @@ def _domain_matches(d: str, domain: str) -> bool:
 
 
 def _score_domain(app, domain: str, family: str) -> tuple[int, list[str]]:
-    """Sender-domain (+6, ATS hosts excluded) or same-ATS-platform (+4) score."""
+    """Sender-domain (+6, ATS & shared-platform hosts excluded) or same-ATS-platform (+4) score."""
     hosts = _app_hosts(app)
     token = _company_token(getattr(app, "company", ""))
-    domains = {h for h in hosts if not _ats_family(h)} | ({token} if token else set())
-    if domain and any(_domain_matches(d, domain) for d in domains):
+    domains = {
+        h for h in hosts if not _ats_family(h) and not is_shared_platform(h)
+    } | ({token} if token else set())
+    if domain and not is_shared_platform(domain) and any(_domain_matches(d, domain) for d in domains):
         return SCORE_SENDER_DOMAIN, [f"sender domain matched {domain}"]
     if family and any(_ats_family(h) == family for h in hosts):
         return SCORE_ATS_PLATFORM, [f"hiring platform matched {family}"]

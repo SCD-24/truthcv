@@ -196,6 +196,25 @@ export interface GmailSyncSummary {
   suggestions: number;
 }
 
+/** Filter view for GET /api/gmail/suggestions. */
+export type GmailSuggestionView = "pending" | "actionable" | "other" | "applied";
+
+/** Bulk cleanup mode for POST /api/gmail/suggestions/cleanup. */
+export type GmailCleanupMode = "stale" | "noise" | "other";
+
+/** Status values accepted when applying a Gmail suggestion to an application. */
+export type GmailAcceptStatus = "Rejected" | "Waiting" | "Interviewing" | "Offer";
+
+/** Tab and hygiene counts returned alongside GET /api/gmail/suggestions. */
+export interface GmailSuggestionCounts {
+  pending: number;
+  actionable: number;
+  other: number;
+  stale: number;
+  noise: number;
+  applied: number;
+}
+
 /** One Gmail-derived status suggestion (snake_case, as the backend emits). */
 export interface GmailSuggestion {
   id: string;
@@ -212,16 +231,27 @@ export interface GmailSuggestion {
   match_evidence: string[];
   state: string;
   decision: string;
+  current_status?: string | null;
+  is_stale?: boolean;
+  is_noise?: boolean;
 }
 
 export interface GmailSuggestionPage {
   items: GmailSuggestion[];
   total: number;
+  counts?: GmailSuggestionCounts;
+  last_synced_at?: number | null;
 }
 
 export interface GmailDismissResult {
   dismissed: number;
   pending: number;
+}
+
+export interface GmailCleanupResult {
+  dismissed: number;
+  pending: number;
+  counts: GmailSuggestionCounts;
 }
 
 /** Result of POST /api/gmail/suggestions/{id}/accept: the now-applied

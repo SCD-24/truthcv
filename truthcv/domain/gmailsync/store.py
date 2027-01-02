@@ -65,7 +65,13 @@ def save_suggestions(items: list[GmailSuggestion]) -> None:
     _write_json(suggestions_path(), [item.to_dict() for item in items])
 
 
-def claim_pending(suggestion_id: str, state: str, decision: str) -> GmailSuggestion | None:
+def claim_pending(
+    suggestion_id: str,
+    state: str,
+    decision: str,
+    *,
+    suggested_status: str | None = None,
+) -> GmailSuggestion | None:
     """Atomically move a still-pending suggestion to ``state``/``decision``.
 
     Returns the updated suggestion, or None when the id is unknown or the
@@ -78,6 +84,8 @@ def claim_pending(suggestion_id: str, state: str, decision: str) -> GmailSuggest
             return None
         target.state = state
         target.decision = decision
+        if suggested_status is not None:
+            target.suggested_status = suggested_status
         save_suggestions(suggestions)
         return target
 

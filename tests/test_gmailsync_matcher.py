@@ -136,3 +136,46 @@ def test_hp_does_not_match_php():
     """HP app ignores 'php developer'."""
     result = match_message([_app(company="HP Inc")], sender="x@unrelated.example", subject="Jobs", snippet="php developer")
     assert result is None
+
+
+def test_shared_job_board_domain_excluded_from_app_domains_and_scoring():
+    """LinkedIn/Haystack/Arbeitsagentur URLs never grant +6 sender-domain matches."""
+    from truthcv.domain.gmailsync.matcher import is_noise_sender
+
+    app = _app(
+        company="Coltech",
+        role="Data Engineer",
+        application_url="https://www.linkedin.com/jobs/view/123456/",
+    )
+    assert "linkedin.com" not in _app_domains(app)
+    assert is_noise_sender("LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>", "KAYAK is hiring")
+    assert not is_noise_sender("LinkedIn <jobs-noreply@linkedin.com>", "Update on your application to Coltech")
+    # Even if match_message is called directly, a LinkedIn job alert for KAYAK must NOT score high (+6 domain).
+    hit = match_message(
+        [app],
+        sender="LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+        subject="KAYAK is hiring a Data Engineer",
+        snippet="",
+    )
+    assert hit is not None
+    assert hit.confidence == "low"
+    assert not any("sender domain matched" in ev for ev in hit.evidence)
+
+
+def test_workday_ats_family_matches_myworkday_sender():
+    """Workday sender + myworkdayjobs URL + company keyword -> medium (not low)."""
+    app = _app(
+        company="NVIDIA",
+        role="Senior Software Engineer",
+        application_url="https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/123",
+    )
+    hit = match_message(
+        [app],
+        sender="NVIDIA <nvidia@myworkday.com>",
+        subject="Thank you from NVIDIA",
+        snippet="We decided not to move forward",
+    )
+    assert hit is not None
+    assert hit.confidence == "medium"
+    assert "hiring platform matched workday" in hit.evidence
+

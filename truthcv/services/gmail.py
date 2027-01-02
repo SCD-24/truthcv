@@ -141,14 +141,21 @@ def dismiss_and_count(ids: list[str]) -> tuple[int, int]:
     return dismissed, pending
 
 
-def accept_and_count(suggestion_id: str):
-    """Accept one suggestion and return (accepted, pending remaining).
+def accept_and_count(suggestion_id: str, status_override: str | None = None):
+    """Accept one suggestion (optionally overriding its status) and return (accepted, pending remaining).
 
     SuggestionNotFound / SuggestionNotAcceptable from gmailsync propagate for
     the route to map to 404 / 409.
     """
     from truthcv.domain.gmailsync import service as gmailsync_service
 
-    accepted = gmailsync_service.accept(suggestion_id)
+    accepted = gmailsync_service.accept(suggestion_id, status_override=status_override)
     _, pending = gmailsync_service.list_pending(1, 0)
     return accepted, pending
+
+
+def cleanup_and_count(mode: str) -> tuple[int, dict[str, int]]:
+    """Bulk-dismiss pending suggestions matching a cleanup mode and return (dismissed, counts)."""
+    from truthcv.domain.gmailsync import service as gmailsync_service
+
+    return gmailsync_service.cleanup(mode)
