@@ -1,209 +1,238 @@
 import { describe, expect, it } from "vitest";
 import type { Application, ApplicationDocument } from "../api/types";
-import { computeInsights, NEEDS_ATTENTION_DAYS } from "./insights";
+import {
+  classifyOutcome,
+  computeInsights,
+  FOLLOW_UP_MIN_DAYS,
+  GHOSTED_DAYS,
+  normalizeChannel,
+  parseIsoDay,
+} from "./insights";
 
-/** A fixed "now" so age-based logic (needs-attention) is deterministic. */
-const NOW = Date.parse("2024-06-15T00:00:00Z");
+const NOW = Date.parse("2027-01-02T14:00:00Z");
 
-/** Build an Application with sensible defaults, overridable per test. */
 function makeApp(overrides: Partial<Application> = {}): Application {
   return {
-    id: Math.random().toString(36).slice(2),
-    company: "Acme",
-    website: "acme.com",
-    applicationUrl: "https://acme.com/apply",
-    submitted: false,
-    submissionType: "General",
+    id: Math.random().toString(36).slice(2, 14),
+    company: "Acme GmbH",
+    role: "Senior Data Engineer",
+    website: "acme.example",
+    applicationUrl: "https://jobs.ashbyhq.com/acme/123",
+    submitted: true,
+    submissionType: "Posting",
     reachedOut: false,
     toWho: "",
     responseReceived: false,
     method: "",
+    ats: "",
     posting: "",
-    applicationDate: "2024-06-01",
-    status: "",
+    applicationDate: "2026-12-20",
+    status: "Applied",
     notes: "",
+    profile: "",
+    screeningId: "",
     cvDocument: null,
     coverLetterDocument: null,
-    createdAt: "2024-06-01T00:00:00Z",
-    updatedAt: "2024-06-01T00:00:00Z",
+    createdAt: "2026-12-20T10:00:00Z",
+    updatedAt: "2026-12-20T10:00:00Z",
     ...overrides,
   };
 }
 
-/** A minimal attached document. */
 function doc(): ApplicationDocument {
   return { source: "<p>cv</p>", pdfUrl: null, docxUrl: null, updatedAt: "" };
 }
 
-/** A date `days` before NOW, as YYYY-MM-DD. */
 function daysAgo(days: number): string {
   return new Date(NOW - days * 86_400_000).toISOString().slice(0, 10);
 }
 
+describe("parseIsoDay", () => {
+  it("parses valid YYYY-MM-DD as UTC midnight and rejects invalid calendar dates", () => {
+    expect(parseIsoDay("2027-01-02")).toBe(Date.UTC(2027, 0, 2));
+    expect(parseIsoDay("2026-02-30")).toBeNull();
+    expect(parseIsoDay("not-a-date")).toBeNull();
+    expect(parseIsoDay("")).toBeNull();
+  });
+});
+
+describe("classifyOutcome", () => {
+  it("separates drafts, rejections, positive outcomes, active replies, and open apps", () => {
+    expect(classifyOutcome(makeApp({ submitted: false, status: "Applied" }))).toBe("draft");
+    expect(classifyOutcome(makeApp({ status: "Draft" }))).toBe("draft");
+    expect(classifyOutcome(makeApp({ status: "Rejected", responseReceived: false }))).toBe("rejected");
+    expect(classifyOutcome(makeApp({ status: "Waiting", responseReceived: false }))).toBe("waiting");
+    expect(classifyOutcome(makeApp({ status: "Interviewing" }))).toBe("interviewing");
+    expect(classifyOutcome(makeApp({ status: "Offer" }))).toBe("offer");
+    expect(classifyOutcome(makeApp({ status: "Applied", responseReceived: true }))).toBe("active_reply");
+    expect(classifyOutcome(makeApp({ status: "confirmed", responseReceived: false }))).toBe("open");
+  });
+});
+
 describe("computeInsights — empty input", () => {
-  it("returns zeroed totals and rates without dividing by zero", () => {
-    const insights = computeInsights([], NOW);
-    expect(insights.totals).toEqual({
-      total: 0,
-      submitted: 0,
-      drafts: 0,
-      docsAttached: 0,
-    });
-    expect(insights.rates).toEqual({
-      responseRate: 0,
-      outreachRate: 0,
-      docAttachRate: 0,
-    });
-    expect(insights.timeSeries).toEqual([]);
-    expect(insights.needsAttention).toEqual([]);
-    expect(insights.dataGaps).toEqual([]);
-  });
-
-  it("guards per-segment rates against zero denominators", () => {
-    const { responseByOutreach } = computeInsights([], NOW);
-    expect(responseByOutreach.withOutreach.rate).toBe(0);
-    expect(responseByOutreach.withoutOutreach.rate).toBe(0);
+  it("returns zeroed totals and rates without divide-by-zero", () => {
+    const insights = computeInsights([], { now: NOW });
+    expect(insights.totals.total).toBe(0);
+    expect(insights.totals.submitted).toBe(0);
+    expect(insights.rates.positiveRate).toBe(0);
+    expect(insights.rates.anyReplyRate).toBe(0);
+    expect(insights.rates.rejectionRate).toBe(0);
+    expect(insights.pace).toEqual({ last7d: 0, last30d: 0, perWeek30d: 0 });
+    expect(insights.monthlySeries).toEqual([]);
+    expect(insights.weeklySeries).toEqual([]);
+    expect(insights.followUp.actionable).toEqual([]);
+    expect(insights.hygiene.activeGaps).toEqual([]);
   });
 });
 
-describe("computeInsights — totals and rates", () => {
-  it("counts submitted, drafts, and attached documents", () => {
+describe("computeInsights — outcome math & rejected-without-flag fix", () => {
+  it("counts Rejected with responseReceived=false as rejected & anyReply, NOT positive or follow-up", () => {
     const apps = [
-      makeApp({ submitted: true, cvDocument: doc() }),
-      makeApp({ submitted: true }),
-      makeApp({ submitted: false, coverLetterDocument: doc() }),
+      makeApp({ status: "Rejected", responseReceived: false, applicationDate: daysAgo(45) }),
+      makeApp({ status: "Rejected", responseReceived: true, applicationDate: daysAgo(20) }),
+      makeApp({ status: "Waiting", responseReceived: true, applicationDate: daysAgo(15) }),
+      makeApp({ status: "Interviewing", responseReceived: true, applicationDate: daysAgo(10) }),
+      makeApp({ status: "Applied", responseReceived: false, applicationDate: daysAgo(18) }),
+      makeApp({ submitted: false, status: "Draft", applicationDate: daysAgo(40) }),
     ];
-    const { totals } = computeInsights(apps, NOW);
-    expect(totals).toEqual({ total: 3, submitted: 2, drafts: 1, docsAttached: 2 });
-  });
 
-  it("computes response, outreach, and doc-attach rates", () => {
-    const apps = [
-      makeApp({ submitted: true, responseReceived: true, reachedOut: true, cvDocument: doc() }),
-      makeApp({ submitted: true, responseReceived: false, reachedOut: false }),
-      makeApp({ submitted: false, reachedOut: true, cvDocument: doc() }),
-      makeApp({ submitted: false }),
-    ];
-    const { rates } = computeInsights(apps, NOW);
-    expect(rates.responseRate).toBeCloseTo(1 / 2); // 1 responded of 2 submitted
-    expect(rates.outreachRate).toBeCloseTo(2 / 4); // 2 reached out of 4 total
-    expect(rates.docAttachRate).toBeCloseTo(2 / 4); // 2 with a doc of 4 total
-  });
-});
+    const insights = computeInsights(apps, { now: NOW });
+    expect(insights.totals.submitted).toBe(5);
+    expect(insights.totals.drafts).toBe(1);
+    expect(insights.totals.rejected).toBe(2);
+    expect(insights.totals.positive).toBe(2); // Waiting + Interviewing
+    expect(insights.totals.anyReply).toBe(4); // 2 rejected + 2 positive
+    expect(insights.totals.activeOpen).toBe(3); // Waiting + Interviewing + Applied
+    expect(insights.totals.silentOpen).toBe(1);
+    expect(insights.rates.positiveRate).toBeCloseTo(2 / 5);
+    expect(insights.rates.rejectionRate).toBeCloseTo(2 / 5);
+    expect(insights.rates.anyReplyRate).toBeCloseTo(4 / 5);
 
-describe("computeInsights — response by outreach", () => {
-  it("splits response rate by whether the user reached out", () => {
-    const apps = [
-      makeApp({ submitted: true, reachedOut: true, responseReceived: true }),
-      makeApp({ submitted: true, reachedOut: true, responseReceived: false }),
-      makeApp({ submitted: true, reachedOut: false, responseReceived: false }),
-    ];
-    const { responseByOutreach } = computeInsights(apps, NOW);
-    expect(responseByOutreach.withOutreach).toEqual({
-      submitted: 2,
-      responded: 1,
-      rate: 0.5,
-    });
-    expect(responseByOutreach.withoutOutreach).toEqual({
-      submitted: 1,
-      responded: 0,
-      rate: 0,
-    });
+    // Only the 18-day silent Applied record appears in follow-up; Rejected rows are excluded.
+    expect(insights.followUp.actionable).toHaveLength(1);
+    expect(insights.followUp.actionable[0].daysSilent).toBe(18);
+    expect(insights.followUp.ghostedTotal).toBe(0);
   });
 });
 
-describe("computeInsights — breakdowns", () => {
-  it("groups by status/type/method with per-segment response counts", () => {
+describe("computeInsights — time-range slicing and pace", () => {
+  it("filters KPIs and series to 30d while computing live pace across full ledger", () => {
     const apps = [
-      makeApp({ status: "Applied", method: "Email", submitted: true, responseReceived: true }),
-      makeApp({ status: "Applied", method: "Email", submitted: true }),
-      makeApp({ status: "Rejected", method: "LinkedIn", submitted: true }),
+      makeApp({ applicationDate: daysAgo(2), status: "Applied" }),
+      makeApp({ applicationDate: daysAgo(5), status: "Waiting", responseReceived: true }),
+      makeApp({ applicationDate: daysAgo(20), status: "Rejected", responseReceived: true }),
+      makeApp({ applicationDate: daysAgo(70), status: "Rejected", responseReceived: true }),
     ];
-    const insights = computeInsights(apps, NOW);
-    const applied = insights.byStatus.find((b) => b.label === "Applied");
-    expect(applied).toEqual({ label: "Applied", count: 2, submitted: 2, responded: 1 });
-    const email = insights.byMethod.find((b) => b.label === "Email");
-    expect(email).toEqual({ label: "Email", count: 2, submitted: 2, responded: 1 });
-    // Sorted by count descending.
-    expect(insights.byStatus[0].count).toBeGreaterThanOrEqual(
-      insights.byStatus[1].count,
+
+    const view30 = computeInsights(apps, { now: NOW, range: "30d" });
+    expect(view30.totalInLedger).toBe(4);
+    expect(view30.totals.submitted).toBe(3);
+    expect(view30.totals.rejected).toBe(1);
+    expect(view30.pace.last7d).toBe(2);
+    expect(view30.pace.last30d).toBe(3);
+    expect(view30.pace.perWeek30d).toBeCloseTo(0.7, 1);
+
+    const view90 = computeInsights(apps, { now: NOW, range: "90d" });
+    expect(view90.totals.submitted).toBe(4);
+  });
+});
+
+describe("computeInsights — channel normalization, profiles, and approach", () => {
+  it("normalizes mixed-case ats, method, and URL hosts into canonical channels", () => {
+    expect(normalizeChannel(makeApp({ ats: "ashby", method: "", applicationUrl: "" }))).toBe("Ashby");
+    expect(normalizeChannel(makeApp({ ats: "", method: "Ashby ATS", applicationUrl: "" }))).toBe("Ashby");
+    expect(
+      normalizeChannel(makeApp({ ats: "", method: "", applicationUrl: "https://job-boards.greenhouse.io/x/1" })),
+    ).toBe("Greenhouse");
+    expect(normalizeChannel(makeApp({ ats: "", method: "LinkedIn Easy Apply", applicationUrl: "" }))).toBe("LinkedIn");
+    expect(normalizeChannel(makeApp({ ats: "", method: "Email", applicationUrl: "" }))).toBe("Email");
+    expect(normalizeChannel(makeApp({ ats: "", method: "", applicationUrl: "https://careers.acme.de/1" }))).toBe(
+      "Company site / Direct",
     );
+    expect(normalizeChannel(makeApp({ ats: "", method: "", applicationUrl: "" }))).toBe("Unspecified");
   });
 
-  it("labels blank segments as an em dash", () => {
-    const { bySubmissionType } = computeInsights([makeApp({ submissionType: "" })], NOW);
-    expect(bySubmissionType[0].label).toBe("—");
+  it("attributes applications to profiles via screeningProfiles when app.profile is blank", () => {
+    const apps = [
+      makeApp({ profile: "", screeningId: "scr-1", status: "Waiting", responseReceived: true }),
+      makeApp({ profile: "Data Engineer", screeningId: "", status: "Rejected" }),
+      makeApp({ profile: "", screeningId: "", status: "Applied" }),
+    ];
+    const insights = computeInsights(apps, {
+      now: NOW,
+      screeningProfiles: { "scr-1": "Agentic Engineer" },
+    });
+    const map = Object.fromEntries(insights.byProfile.map((r) => [r.label, r]));
+    expect(map["Agentic Engineer"].positive).toBe(1);
+    expect(map["Data Engineer"].rejected).toBe(1);
+    expect(map["Unassigned"].open).toBe(1);
+  });
+
+  it("separates tailored/doc-attached submissions from standard postings", () => {
+    const apps = [
+      makeApp({ submissionType: "Posting", cvDocument: doc(), status: "Waiting" }),
+      makeApp({ submissionType: "Tailored", cvDocument: null, status: "Applied" }),
+      makeApp({ submissionType: "Posting", cvDocument: null, status: "Rejected" }),
+      makeApp({ submissionType: "General", cvDocument: null, status: "Applied" }),
+    ];
+    const insights = computeInsights(apps, { now: NOW });
+    const map = Object.fromEntries(insights.byApproach.map((r) => [r.label, r]));
+    expect(map["Tailored / Docs attached"].submitted).toBe(2);
+    expect(map["Tailored / Docs attached"].positive).toBe(1);
+    expect(map["Posting (standard)"].rejected).toBe(1);
+    expect(map["General / Direct"].open).toBe(1);
   });
 });
 
-describe("computeInsights — month bucketing", () => {
-  it("buckets by YYYY-MM and skips blank/invalid dates", () => {
+describe("computeInsights — series, follow-up aging, and active hygiene", () => {
+  it("stacks positive, open, and rejected counts per month and week", () => {
     const apps = [
-      makeApp({ applicationDate: "2024-05-10", submitted: true, responseReceived: true }),
-      makeApp({ applicationDate: "2024-05-22" }),
-      makeApp({ applicationDate: "2024-06-03" }),
-      makeApp({ applicationDate: "" }),
-      makeApp({ applicationDate: "not-a-date" }),
+      makeApp({ applicationDate: "2026-12-08", status: "Waiting", responseReceived: true }),
+      makeApp({ applicationDate: "2026-12-10", status: "Applied" }),
+      makeApp({ applicationDate: "2026-12-22", status: "Rejected" }),
+      makeApp({ applicationDate: "", status: "Applied" }),
     ];
-    const { timeSeries } = computeInsights(apps, NOW);
-    expect(timeSeries.map((b) => b.month)).toEqual(["2024-05", "2024-06"]);
-    expect(timeSeries[0].applied).toBe(2);
-    expect(timeSeries[0].responded).toBe(1);
+    const insights = computeInsights(apps, { now: NOW });
+    expect(insights.monthlySeries).toHaveLength(1);
+    expect(insights.monthlySeries[0]).toMatchObject({
+      key: "2026-12",
+      applied: 3,
+      positive: 1,
+      open: 1,
+      rejected: 1,
+    });
+    // Weekly series fills the gap week between Dec 7 and Dec 21.
+    expect(insights.weeklySeries.map((w) => w.key)).toEqual(["2026-12-07", "2026-12-14", "2026-12-21"]);
+    expect(insights.weeklySeries[0].applied).toBe(2);
+    expect(insights.weeklySeries[1].applied).toBe(0);
+    expect(insights.weeklySeries[2].rejected).toBe(1);
   });
 
-  it("accumulates cumulative applied and responded chronologically", () => {
+  it("buckets silent open apps into fresh (<14d), follow-up (14-29d), and ghosted (30-59d / 60d+)", () => {
     const apps = [
-      makeApp({ applicationDate: "2024-04-01", responseReceived: true }),
-      makeApp({ applicationDate: "2024-05-01" }),
-      makeApp({ applicationDate: "2024-06-01", responseReceived: true }),
+      makeApp({ company: "Fresh", applicationDate: daysAgo(FOLLOW_UP_MIN_DAYS - 1) }),
+      makeApp({ company: "Follow1", applicationDate: daysAgo(FOLLOW_UP_MIN_DAYS) }),
+      makeApp({ company: "Follow2", applicationDate: daysAgo(GHOSTED_DAYS - 1) }),
+      makeApp({ company: "Ghosted40", applicationDate: daysAgo(40) }),
+      makeApp({ company: "Ghosted90", applicationDate: daysAgo(90) }),
     ];
-    const { timeSeries } = computeInsights(apps, NOW);
-    expect(timeSeries.map((b) => b.cumulativeApplied)).toEqual([1, 2, 3]);
-    expect(timeSeries.map((b) => b.cumulativeResponded)).toEqual([1, 1, 2]);
-  });
-});
-
-describe("computeInsights — needs attention", () => {
-  it("excludes an application 13 days old (below the threshold)", () => {
-    const apps = [
-      makeApp({ submitted: true, responseReceived: false, applicationDate: daysAgo(13) }),
-    ];
-    expect(computeInsights(apps, NOW).needsAttention).toHaveLength(0);
+    const { followUp } = computeInsights(apps, { now: NOW });
+    expect(followUp.freshCount).toBe(1);
+    expect(followUp.actionable.map((i) => i.app.company)).toEqual(["Follow2", "Follow1"]);
+    expect(followUp.ghostedRecent.map((i) => i.app.company)).toEqual(["Ghosted40"]);
+    expect(followUp.ghostedOlder.map((i) => i.app.company)).toEqual(["Ghosted90"]);
+    expect(followUp.ghostedTotal).toBe(2);
   });
 
-  it(`includes an application exactly ${NEEDS_ATTENTION_DAYS} days old`, () => {
+  it("flags active hygiene gaps only on active open applications", () => {
     const apps = [
-      makeApp({
-        submitted: true,
-        responseReceived: false,
-        applicationDate: daysAgo(NEEDS_ATTENTION_DAYS),
-      }),
+      makeApp({ company: "ActiveBlank", status: "", role: "" }),
+      makeApp({ company: "RejectedBlankRole", status: "Rejected", role: "" }),
     ];
-    expect(computeInsights(apps, NOW).needsAttention).toHaveLength(1);
-  });
-
-  it("excludes drafts, answered, and undated applications", () => {
-    const apps = [
-      makeApp({ submitted: false, applicationDate: daysAgo(30) }),
-      makeApp({ submitted: true, responseReceived: true, applicationDate: daysAgo(30) }),
-      makeApp({ submitted: true, responseReceived: false, applicationDate: "" }),
-    ];
-    expect(computeInsights(apps, NOW).needsAttention).toHaveLength(0);
-  });
-});
-
-describe("computeInsights — data gaps", () => {
-  it("flags missing website, application URL, and document", () => {
-    const apps = [
-      makeApp({ website: "", applicationUrl: "N/A", cvDocument: null }),
-    ];
-    const { dataGaps } = computeInsights(apps, NOW);
-    expect(dataGaps).toHaveLength(1);
-    expect(dataGaps[0].missing).toEqual(["website", "application URL", "document"]);
-  });
-
-  it("reports no gaps for a complete application", () => {
-    const apps = [makeApp({ cvDocument: doc() })];
-    expect(computeInsights(apps, NOW).dataGaps).toHaveLength(0);
+    const { hygiene } = computeInsights(apps, { now: NOW });
+    expect(hygiene.activeGaps).toHaveLength(1);
+    expect(hygiene.activeGaps[0].app.company).toBe("ActiveBlank");
+    expect(hygiene.activeGaps[0].missing).toEqual(["status", "role"]);
+    expect(hygiene.missingRole).toBe(2);
   });
 });

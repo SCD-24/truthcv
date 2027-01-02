@@ -3,7 +3,7 @@
  * ApprovalsPage.test.tsx — mock the API client directly. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { BrowserRouter } from "react-router";
+import { BrowserRouter, MemoryRouter } from "react-router";
 import { listApplicationsPage } from "../api/client";
 import type { Application, ApplicationPage } from "../api/types";
 import { ApplicationsPage } from "./ApplicationsPage";
@@ -342,5 +342,24 @@ describe("ApplicationsPage search", () => {
     });
 
     expect(screen.getByText("1 matching")).toBeTruthy();
+  });
+
+  it("initializes search filter from the ?q= URL parameter", async () => {
+    const acme = makeApp({ id: "1", company: "Acme" });
+    vi.mocked(listApplicationsPage).mockResolvedValue(makePage([acme], 1));
+
+    render(
+      <MemoryRouter initialEntries={["/applications?q=Acme"]}>
+        <ApplicationsPage onEditDocument={() => {}} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(listApplicationsPage).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "Acme", offset: 0 }),
+      );
+    });
+    const searchInput = screen.getByLabelText("Search applications") as HTMLInputElement;
+    expect(searchInput.value).toBe("Acme");
   });
 });

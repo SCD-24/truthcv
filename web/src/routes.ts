@@ -33,3 +33,9 @@ export function browserSessionPath(url: string): string {
 export function assistedApplySessionPath(screeningId: string): string {
   return `/browser-session?assisted=${encodeURIComponent(screeningId)}`;
 }
+
+/** Builds the URL for opening Applications pre-filtered to a search query. */
+export function applicationsSearchPath(query: string): string {
+  const trimmed = query.trim();
+  return trimmed ? `${ROUTES.applications}?q=${encodeURIComponent(trimmed)}` : ROUTES.applications;
+}

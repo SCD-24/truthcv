@@ -1,10 +1,9 @@
-/* Analytics — reading the outbound ledger back as insight.
+/* Analytics — reading the outbound ledger and screening pipeline back as insight.
  *
- * Same provenance-ledger language as the rest of TruthCV: mono "record voice"
- * for eyebrows, ids and figures; token spacing and radii; the accent carries
- * meaning (seal-green for responded/positive, oxblood for stale/gap) and never
- * decorates. This file only holds the grid and bar-chart layout MUI's theme
- * can't express — everything else stays MUI + theme.
+ * Uses TruthCV's semantic tokens strictly:
+ *   --attest  (seal green) for positive progress / applied conversions
+ *   --pending (amber)      for follow-up / ghosted attention states
+ *   --flag    (oxblood)    for rejections and active blockers
  */
 
 .analytics-page {
@@ -34,16 +33,16 @@
   margin-bottom: var(--space-1);
 }
 
-/* Headline stat cards — a responsive grid of record figures. */
+/* Headline stat cards */
 .analytics__cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: var(--space-3);
 }
 
 .analytics__stat-label {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
   color: var(--ink-soft);
@@ -54,22 +53,70 @@
   font-size: var(--step-3);
   font-weight: var(--w-bold);
   color: var(--ink);
-  line-height: 1.1;
+  line-height: 1.15;
+  margin-top: 2px;
 }
 
 .analytics__stat-sub {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  color: var(--ink-soft);
+  margin-top: 4px;
+}
+
+/* Responsive two-column panel layout */
+.analytics__two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* Horizontal proportional bars (outcome funnel & rejection reasons) */
+.analytics__mono-metric {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
   color: var(--ink-soft);
 }
 
-/* Per-month bar chart — a simple flexed row of columns the theme can't do. */
+.analytics__hbar-track {
+  width: 100%;
+  height: 8px;
+  background: var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.analytics__hbar-fill {
+  height: 100%;
+  border-radius: var(--radius-sm);
+  transition: width var(--dur) var(--ease);
+}
+
+.analytics__hbar-fill--neutral {
+  background: var(--ink);
+}
+
+.analytics__hbar-fill--muted {
+  background: var(--ink-soft);
+}
+
+.analytics__hbar-fill--positive {
+  background: var(--attest);
+}
+
+.analytics__hbar-fill--flag {
+  background: var(--flag);
+}
+
+/* Stacked weekly / monthly bar chart */
 .analytics__chart {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-2);
-  min-height: 160px;
+  gap: 6px;
+  min-height: 175px;
   padding-top: var(--space-4);
+  overflow-x: auto;
 }
 
 .analytics__bar-col {
@@ -77,47 +124,109 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  min-width: 24px;
+  gap: 6px;
+  min-width: 28px;
 }
 
 .analytics__bar-stack {
   width: 100%;
-  max-width: 48px;
+  max-width: 40px;
   height: 130px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
 }
 
-/* The applied column; the responded portion is stamped seal-green over it. */
 .analytics__bar {
   width: 100%;
-  background: var(--line);
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  min-height: 2px;
+  min-height: 3px;
 }
 
-.analytics__bar-responded {
+.analytics__bar-empty {
   width: 100%;
+  height: 2px;
+  background: var(--line);
+  border-radius: 1px;
+}
+
+.analytics__bar-seg {
+  width: 100%;
+}
+
+.analytics__bar-seg--positive {
   background: var(--attest);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.analytics__bar-seg--open {
+  background: var(--ink-soft);
+  opacity: 0.45;
+}
+
+.analytics__bar-seg--rejected {
+  background: var(--flag);
+  opacity: 0.8;
 }
 
 .analytics__bar-label {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   color: var(--ink-soft);
   white-space: nowrap;
 }
 
 .analytics__bar-count {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: var(--w-medium);
   color: var(--ink);
+  min-height: 1em;
+}
+
+.analytics__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.analytics__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.analytics__dot--positive {
+  background: var(--attest);
+}
+
+.analytics__dot--open {
+  background: var(--ink-soft);
+  opacity: 0.45;
+}
+
+.analytics__dot--rejected {
+  background: var(--flag);
+  opacity: 0.8;
+}
+
+/* Upstream screening pipeline strip */
+.analytics__pipeline-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.analytics__pipeline-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+  background: var(--ground);
 }

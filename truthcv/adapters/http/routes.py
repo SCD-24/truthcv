@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from .agent_routes import router as agent_router
+from .analytics_routes import router as analytics_router
 from .application_routes import router as application_router
 from .auth_routes import router as auth_router
 from .browser_routes import router as browser_router
@@ -35,6 +36,7 @@ router.include_router(company_finding_router)
 router.include_router(truth_router)
 router.include_router(cv_router)
 router.include_router(application_router)
+router.include_router(analytics_router)
 router.include_router(job_board_router)
 router.include_router(settings_router)
 router.include_router(gmail_router)

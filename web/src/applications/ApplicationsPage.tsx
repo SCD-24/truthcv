@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Button from "@mui/material/Button";
@@ -73,13 +74,21 @@ export function ApplicationsPage({
 }) {
   const APPLICATIONS_PAGE_SIZE = 25;
 
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get("q") ?? "";
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [apps, setApps] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [query, setQuery] = useState(urlQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
   const SEARCH_DEBOUNCE_MS = 250;
+
+  useEffect(() => {
+    setQuery(urlQuery);
+    setDebouncedQuery(urlQuery);
+    setPage(0);
+  }, [urlQuery]);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   // The row being edited: an id for an existing row, "new" for the add form.
