@@ -220,6 +220,8 @@ export interface CliConfig {
   stageRoutes?: ResolvedRoutes;
   /** Static system prompt from `--system-prompt-file`; replaces {@link SYSTEM_PROMPT} when set. */
   systemPrompt?: string;
+  /** True only in operator-triggered Assisted Apply sessions (enables `pause_for_operator`). */
+  assistedMode?: boolean;
 }
 
 /**
@@ -473,6 +475,7 @@ export async function resolveConfig(
     reasonFile: f['reason-file'] || undefined,
     diagnosticsFile: f['diagnostics-file'] || undefined,
     runId: f['run-id'] || undefined,
+    assistedMode: f['assisted-mode'] === 'true' || Boolean(env.TRUTHCV_ASSISTED_SCREENING_ID),
   };
 }
 
@@ -818,6 +821,7 @@ async function runAgent(
         maxRetryDelayMs: config.maxRetryDelayMs,
         finishToolName: config.finishToolName,
         deniedTools: sessionDeniedTools(config.finishToolName),
+        assistedMode: config.assistedMode,
       },
       compactionConfig,
       screeningAdapter,

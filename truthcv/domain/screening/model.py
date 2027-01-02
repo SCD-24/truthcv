@@ -16,6 +16,12 @@ VERDICT_VALUES = ("rejected", "passed", "deferred")
 # expired listing — is not a verdict on its merits. ``""`` means "no blocker".
 BLOCKER_VALUES = ("", "login_required", "unreadable", "not_found", "expired")
 
+# Structured reasons an approved application could not be submitted.
+# Non-empty values hold the item from blind automatic retries until the
+# operator intervenes (sign-in, CAPTCHA/bot verification, or manual input).
+HOLDING_APPLY_BLOCKERS = ("login_required", "captcha_required", "needs_input")
+APPLY_BLOCKER_VALUES = ("", *HOLDING_APPLY_BLOCKERS)
+
 
 def validate_verdict(verdict: str, blocker: str = "") -> str:
     """Return the verdict lowercased, or raise ``ValueError`` if not a known one.
@@ -58,6 +64,21 @@ def validate_blocker(value: str) -> str:
     if cleaned not in BLOCKER_VALUES:
         raise ValueError(
             f"Unknown blocker {value!r}. Use one of: {', '.join(BLOCKER_VALUES)}."
+        )
+    return cleaned
+
+
+def validate_apply_blocker(value: str) -> str:
+    """Return the apply blocker lowercased, or raise ``ValueError`` if unknown.
+
+    Checked at the agent MCP boundary rather than in the store so legacy rows
+    stay readable while typos from agent tool calls fail loudly.
+    """
+    cleaned = value.strip().casefold() if isinstance(value, str) else ""
+    if cleaned not in APPLY_BLOCKER_VALUES:
+        raise ValueError(
+            f"Unknown apply blocker {value!r}. "
+            f"Use one of: {', '.join(APPLY_BLOCKER_VALUES)}."
         )
     return cleaned
 
@@ -135,9 +156,10 @@ class Screening:
     # store.clear_rejected, and reset by set_approval to a non-rejected state.
     rejection_cleared: bool = False
     # Why the application could not be completed, when the reason is one the
-    # app can act on rather than only display. Empty, or "login_required" when
-    # the form sat behind a sign-in or registration wall. `apply_error` stays
-    # the human-readable detail; this is what the sign-in queue filters on.
+    # app can act on rather than only display. Empty, or one of
+    # HOLDING_APPLY_BLOCKERS ("login_required", "captcha_required",
+    # "needs_input"). `apply_error` stays the human-readable detail; the
+    # sign-in queue filters strictly on "login_required".
     apply_blocker: str = ""
     # The page the operator should sign in at, recorded alongside the blocker.
     signin_url: str = ""

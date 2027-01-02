@@ -356,12 +356,25 @@ class AgentRunFinish(_Camel):
 
 
 class AgentRunAccountingResult(_Camel):
-    """Response for both host-side run accounting routes.
+    """Response for host-side run accounting routes (start, heartbeat, finish).
 
-    ``recorded`` is False when there was nothing to do — a finish against a
-    record the model already closed, or against an id no run was started for.
+    ``recorded`` is False when there was nothing to do — a finish or heartbeat
+    against a record already closed, or against an id no run was started for.
     It is not an error: this accounting is best-effort by design and must never
     be able to fail a run.
     """
 
     recorded: bool
+
+
+class AgentRunReconcileRequest(_Camel):
+    """POST /api/agent/runs/reconcile body — optional stale-heartbeat override."""
+
+    stale_after_seconds: int | None = None
+
+
+class AgentRunReconcileResult(_Camel):
+    """POST /api/agent/runs/reconcile response: how many stale runs were closed."""
+
+    closed: int
+    run_ids: list[str] = Field(default_factory=list)

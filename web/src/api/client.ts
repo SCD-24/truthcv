@@ -53,6 +53,7 @@ import type {
   BoardApiDiscoverResult,
   BoardApiTestRequest,
   BoardApiTestResult,
+  AssistedApplyStartResult,
   BrowserSession,
   CompanyFinding,
   CompanyGroupPage,
@@ -593,6 +594,13 @@ export function setScreeningApproval(
   });
 }
 
+/** Clear a screening's recorded apply error and blocker so the next run retries it. */
+export function clearScreeningApplyFailure(id: string): Promise<ScreeningRecord> {
+  return request("/api/screenings/" + encodeURIComponent(id) + "/apply-failure", {
+    method: "DELETE",
+  });
+}
+
 /** Set or correct a posting's URL — used both to supply the URL a historical
  * import left blank and to edit a URL that already has a value. */
 export function setScreeningUrl(id: string, url: string): Promise<ScreeningRecord> {
@@ -938,28 +946,50 @@ export class BrowserSessionError extends Error {
   }
 }
 
+function toBrowserSessionError(e: unknown): BrowserSessionError {
+  if (e instanceof ApiError) {
+    const rawDetail = e.detail;
+    const reason =
+      rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { reason?: unknown }).reason === "string"
+        ? ((rawDetail as { reason: string }).reason as BrowserSessionRefusalReason)
+        : null;
+    const conflictUrl =
+      rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { url?: unknown }).url === "string"
+        ? (rawDetail as { url: string }).url
+        : null;
+    return new BrowserSessionError(e.status, e.message, reason, conflictUrl);
+  }
+  return new BrowserSessionError(
+    0,
+    e instanceof Error ? e.message : "Can't reach the server. Check that TruthCV is running, then try again.",
+  );
+}
+
 /** Open an attended sign-in session at a URL. Maps HTTP 409 / network errors to BrowserSessionError. */
 export async function openBrowserSession(url: string): Promise<BrowserSession> {
   try {
     return await jsonRequest<BrowserSession>("/api/browser/session", "POST", { url });
   } catch (e) {
-    if (e instanceof ApiError) {
-      const rawDetail = e.detail;
-      const reason =
-        rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { reason?: unknown }).reason === "string"
-          ? ((rawDetail as { reason: string }).reason as BrowserSessionRefusalReason)
-          : null;
-      const conflictUrl =
-        rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { url?: unknown }).url === "string"
-          ? (rawDetail as { url: string }).url
-          : null;
-      throw new BrowserSessionError(e.status, e.message, reason, conflictUrl);
-    }
-    throw new BrowserSessionError(
-      0,
-      e instanceof Error ? e.message : "Can't reach the server. Check that TruthCV is running, then try again.",
-    );
+    throw toBrowserSessionError(e);
   }
+}
+
+/** Start an Assisted Apply session for one approved screening. */
+export async function startAssistedApply(screeningId: string): Promise<AssistedApplyStartResult> {
+  try {
+    return await jsonRequest<AssistedApplyStartResult>(
+      `/api/screenings/${encodeURIComponent(screeningId)}/assisted-apply`,
+      "POST",
+      {},
+    );
+  } catch (e) {
+    throw toBrowserSessionError(e);
+  }
+}
+
+/** Signal a paused Assisted Apply session to continue or cancel. */
+export function resumeAssistedApply(action: "continue" | "cancel" = "continue"): Promise<BrowserSession> {
+  return jsonRequest<BrowserSession>("/api/browser/session/assisted/resume", "POST", { action });
 }
 
 /** Every prompt fragment in the library. */

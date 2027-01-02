@@ -23,6 +23,15 @@ import { secondsUntilNextSlot } from "./schedule.mjs";
 import { readRunDiagnostics } from "./diagnostics.mjs";
 import { readRunLogExcerpts } from "./run-log-excerpts.mjs";
 import { createDiagnosticsAvailability } from "./diagnostics-availability.mjs";
+import {
+  createHeartbeatLoop,
+  DEFAULT_FINISH_RETRY,
+  DEFAULT_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_START_RETRY,
+  formatAccountingFailure,
+  postToApp as postToAppRaw,
+  postWithRetry,
+} from "./run-accounting.mjs";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -48,6 +57,12 @@ const RUN_LOG_DIR = process.env.RUN_LOG_DIR || "/app/runs";
 // with the /mcp suffix stripped, exactly as agent-config.js derives
 // /api/agent/config and /api/agent/llm-credentials from it.
 const TRUTHCV_MCP_URL = process.env.TRUTHCV_MCP_URL || "";
+const HEARTBEAT_INTERVAL_MS =
+  parseInt(process.env.AGENT_HEARTBEAT_INTERVAL_MS || String(DEFAULT_HEARTBEAT_INTERVAL_MS), 10) ||
+  DEFAULT_HEARTBEAT_INTERVAL_MS;
+const SESSION_SERVER_HOST = process.env.BROWSER_SESSION_HOST || "browser";
+const SESSION_SERVER_PORT = parseInt(process.env.SESSION_SERVER_PORT || "8932", 10);
+const SAFE_SCREENING_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 // ---------------------------------------------------------------------------
 // Running state
@@ -84,6 +99,10 @@ function signalExitCode(signal) {
 let currentChild = null;
 /** In-memory only, bound to the currently executing child. */
 let currentHealth = null;
+/** Active-run liveness heartbeat handle, stopped on settle or shutdown. */
+let currentHeartbeat = null;
+/** Non-empty while an Assisted Apply run is active so settle/shutdown closes its handoff session. */
+let currentAssistedScreeningId = null;
 
 /** SIGKILL escalation timer for a cancel in progress, so it can be cleared. */
 let killTimer = null;
@@ -187,41 +206,17 @@ function tokenOk(given) {
 // Every call here is best-effort. Accounting must never fail a run, change its
 // exit code, or delay it: failures are logged and dropped.
 
-/** POST `body` as JSON to an app path, resolving to true on 2xx. Never rejects. */
+/** POST `body` as JSON to an app path, resolving to `{ ok, status, retryable, body, error }`. */
 function postToApp(path_, body) {
-  return new Promise((resolve) => {
-    if (!TRUTHCV_MCP_URL || !TOKEN) return resolve(false);
-    let u;
-    try {
-      u = new URL(TRUTHCV_MCP_URL.replace(/\/mcp\/?$/, "") + path_);
-    } catch {
-      return resolve(false);
-    }
-    const payload = JSON.stringify(body);
-    const mod = u.protocol === "https:" ? https : http;
-    const req = mod.request(
-      u,
-      {
-        method: "POST",
-        timeout: 5000,
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(payload),
-          "X-Agent-Token": TOKEN,
-        },
-      },
-      (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode >= 200 && res.statusCode < 300));
-      },
-    );
-    req.on("error", () => resolve(false));
-    req.on("timeout", () => {
-      req.destroy();
-      resolve(false);
-    });
-    req.end(payload);
-  });
+  return postToAppRaw(TRUTHCV_MCP_URL, TOKEN, path_, body);
+}
+
+/** Best-effort close of the browser container's assisted session when an assisted run ends. */
+function closeAssistedBrowserSession() {
+  if (!TOKEN) return Promise.resolve();
+  return postToAppRaw(`http://${SESSION_SERVER_HOST}:${SESSION_SERVER_PORT}`, TOKEN, "/session/close", {}).catch(
+    () => undefined,
+  );
 }
 
 /**
@@ -296,7 +291,8 @@ function outcomeFor(rc, cancelled, reason) {
  *   rather than from the child's close event, so the finish call is not cut
  *   off mid-flight.
  */
-function doRun(trigger = "manual", onSettled) {
+function doRun(trigger = "manual", onSettled, opts = {}) {
+  const assistedScreeningId = opts.assistedScreeningId || null;
   const stamp = new Date()
     .toISOString()
     .replace("T", "_")
@@ -305,7 +301,7 @@ function doRun(trigger = "manual", onSettled) {
 
   const runId = crypto.randomUUID();
 
-  log(`=== run ${stamp} starting (run_id=${runId}) ===`);
+  log(`=== run ${stamp} starting (run_id=${runId}${assistedScreeningId ? ` assisted=${assistedScreeningId}` : ""}) ===`);
   runState.running = true;
   runState.cancelling = false;
   runState.lastCancelled = false;
@@ -315,6 +311,9 @@ function doRun(trigger = "manual", onSettled) {
   runOutcomePosted = false;
   currentHealth?.invalidate();
   currentHealth = null;
+  currentHeartbeat?.stop();
+  currentHeartbeat = null;
+  currentAssistedScreeningId = assistedScreeningId;
 
   // Create the run record before the child does anything, so a run that dies
   // in its preconditions or on its very first model call is still accounted
@@ -325,8 +324,23 @@ function doRun(trigger = "manual", onSettled) {
   // synchronously for /run and RUN_ONCE. settle() awaits it before closing the
   // record, so a child that dies instantly cannot have its finish overtake its
   // start and leave a record stuck at "running".
-  const started = postToApp(`/api/agent/runs/${runId}/start`, { trigger });
+  const started = postWithRetry(
+    () => postToApp(`/api/agent/runs/${runId}/start`, { trigger }),
+    DEFAULT_START_RETRY,
+  );
   currentRunStarted = started;
+  // Once the start record exists (or retries exhaust), heartbeat periodically
+  // while this run remains active so the app can distinguish live runs
+  // (including foreign RUN_ONCE containers) from SIGKILL/OOM orphans.
+  started.then(() => {
+    if (runState.currentRunId !== runId || runOutcomePosted) return;
+    currentHeartbeat = createHeartbeatLoop({
+      send: () => postToApp(`/api/agent/runs/${runId}/heartbeat`, {}),
+      intervalMs: HEARTBEAT_INTERVAL_MS,
+      immediate: true,
+      onFailure: (res) => log(`run ${runId}: heartbeat failed (${formatAccountingFailure(res)})`),
+    });
+  });
 
   // detached: the run is a tree — daily-apply.sh, the Node harness process it
   // spawns, and the stdio MCP servers under it. Its own process group is what
@@ -337,9 +351,15 @@ function doRun(trigger = "manual", onSettled) {
   // `browser` container, reached over HTTP MCP, in another PID namespace. A
   // cancel therefore drops the MCP session without closing it, and that
   // container's page state survives until it restarts.
+  const childEnv = { ...process.env, TRUTHCV_RUN_ID: runId, TRUTHCV_DIAGNOSTICS_FD: "3" };
+  if (assistedScreeningId) {
+    childEnv.TRUTHCV_ASSISTED_SCREENING_ID = assistedScreeningId;
+  } else {
+    delete childEnv.TRUTHCV_ASSISTED_SCREENING_ID;
+  }
   const child = spawn(DAILY_APPLY, [], {
     stdio: ["inherit", "inherit", "inherit", "pipe"],
-    env: { ...process.env, TRUTHCV_RUN_ID: runId, TRUTHCV_DIAGNOSTICS_FD: "3" },
+    env: childEnv,
     detached: true,
   });
   currentChild = child;
@@ -355,6 +375,10 @@ function doRun(trigger = "manual", onSettled) {
     const cancelled = runState.cancelling;
     health.invalidate();
     if (currentHealth === health) currentHealth = null;
+    currentHeartbeat?.stop();
+    currentHeartbeat = null;
+    const wasAssisted = Boolean(currentAssistedScreeningId);
+    currentAssistedScreeningId = null;
     currentChild = null;
     runState.running = false;
     runState.lastCancelled = cancelled;
@@ -389,10 +413,19 @@ function doRun(trigger = "manual", onSettled) {
     // where the run actually stopped and is the better one.
     const outcome = outcomeFor(rc, cancelled, takeReasonFile(runId));
     pendingFinish = started
-      .then(() => postToApp(`/api/agent/runs/${runId}/finish`, outcome))
-      .then((ok) => {
-        if (!ok) log(`run ${runId}: could not record the run outcome with the app`);
+      .then(() =>
+        postWithRetry(() => postToApp(`/api/agent/runs/${runId}/finish`, outcome), {
+          ...DEFAULT_FINISH_RETRY,
+          onRetry: (attempt, res, waitMs) =>
+            log(`run ${runId}: finish POST failed (${formatAccountingFailure(res)}); retry ${attempt} in ${waitMs}ms`),
+        }),
+      )
+      .then((res) => {
+        if (!res.ok) {
+          log(`run ${runId}: could not record the run outcome with the app (${formatAccountingFailure(res)})`);
+        }
       })
+      .then(() => (wasAssisted ? closeAssistedBrowserSession() : undefined))
       .finally(() => {
         pendingFinish = null;
         onSettled?.(rc);
@@ -514,6 +547,12 @@ function handleShutdownSignal(signal) {
 
   log(`${signal} received — run ${runId} is active; signalling it and recording a shutdown finish`);
   currentHealth?.invalidate();
+  currentHeartbeat?.stop();
+  currentHeartbeat = null;
+  if (currentAssistedScreeningId) {
+    currentAssistedScreeningId = null;
+    void closeAssistedBrowserSession();
+  }
 
   if (currentChild && currentChild.pid) {
     try {
@@ -536,11 +575,18 @@ function handleShutdownSignal(signal) {
     // above and the start-record await here) to give the dying child a
     // chance to write it, without adding an extra sleep of our own.
     const reason = takeReasonFile(runId);
-    const ok = await postToApp(`/api/agent/runs/${runId}/finish`, {
-      status: "failed",
-      stoppedReason: reason || "supervisor shut down mid-run (container stopping)",
-    });
-    if (!ok) log(`shutdown: could not record run ${runId}'s outcome with the app`);
+    const deadlineMs = Date.now() + SHUTDOWN_GRACE_MS - 250;
+    const res = await postWithRetry(
+      () =>
+        postToApp(`/api/agent/runs/${runId}/finish`, {
+          status: "failed",
+          stoppedReason: reason || "supervisor shut down mid-run (container stopping)",
+        }),
+      { maxAttempts: 4, baseDelayMs: 250, maxDelayMs: 1000, deadlineMs },
+    );
+    if (!res.ok) {
+      log(`shutdown: could not record run ${runId}'s outcome with the app (${formatAccountingFailure(res)})`);
+    }
   })();
   shutdownFinish = finished;
 
@@ -735,6 +781,24 @@ async function schedulerLoop() {
 // ---------------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------------
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      if (raw.length < 4096) raw += chunk;
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(raw || "{}");
+        resolve(parsed && typeof parsed === "object" ? parsed : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
 function jsonReply(res, status, body) {
   const data = JSON.stringify(body);
   res.writeHead(status, {
@@ -813,6 +877,29 @@ const server = http.createServer((req, res) => {
         truncated: false,
       });
     }
+  }
+
+  if (req.method === "POST" && req.url === "/assisted-apply") {
+    readJsonBody(req).then((body) => {
+      const screeningId = typeof body.screeningId === "string" ? body.screeningId.trim() : "";
+      if (!SAFE_SCREENING_ID_RE.test(screeningId)) {
+        return jsonReply(res, 400, { detail: "Invalid screeningId" });
+      }
+      if (runState.running) {
+        return jsonReply(res, 409, { started: false, running: true, reason: "agent_running" });
+      }
+      doRun("assisted", undefined, { assistedScreeningId: screeningId });
+      return jsonReply(res, 200, { started: true, running: true, screeningId });
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/assisted-apply/cancel") {
+    if (!currentAssistedScreeningId) {
+      return jsonReply(res, 200, { cancelled: false, running: runState.running });
+    }
+    const cancelled = cancelRun();
+    return jsonReply(res, 200, { cancelled, running: runState.running });
   }
 
   if (req.method === "POST" && req.url === "/run") {

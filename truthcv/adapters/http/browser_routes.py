@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
+import truthcv.services.assisted_apply as assisted_apply_service
 import truthcv.services.screenings as screenings_service
 import truthcv.services.browser as browser_service
 
 from .schemas import (
+    AssistedResumeRequest,
     BrowserSession,
     BrowserSessionClosed,
     BrowserSessionRequest,
@@ -36,6 +38,11 @@ def _session_from(data: dict) -> BrowserSession:
         url=data.get("url"),
         started_at=data.get("startedAt"),
         evict_deadline=data.get("evictDeadline"),
+        mode=data.get("mode"),
+        screening_id=data.get("screeningId"),
+        phase=data.get("phase"),
+        reason=data.get("reason"),
+        prompt=data.get("prompt"),
     )
 
 
@@ -57,6 +64,12 @@ def post_browser_session(payload: BrowserSessionRequest) -> BrowserSession:
     return _session_from(
         browser_service.forward_to_session_server("/session", method="POST", body={"url": payload.url})
     )
+
+
+@router.post("/browser/session/assisted/resume", response_model=BrowserSession)
+def post_browser_session_assisted_resume(payload: AssistedResumeRequest) -> BrowserSession:
+    """Signal a paused assisted-apply session to continue or cancel."""
+    return _session_from(assisted_apply_service.resume_assisted_apply(payload.action))
 
 
 @router.delete("/browser/session", response_model=BrowserSessionClosed)

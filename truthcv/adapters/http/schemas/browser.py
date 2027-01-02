@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from .common import _Camel
 
 
@@ -34,12 +36,33 @@ class BrowserSession(_Camel):
     # Set once a run has asked for the browser back. The session page counts
     # down to this and the session server closes the session when it passes.
     evict_deadline: str | None = None
+    # Assisted-apply handoff fields; None/default for standalone sign-in sessions.
+    mode: str | None = None
+    screening_id: str | None = None
+    phase: str | None = None
+    reason: str | None = None
+    prompt: str | None = None
 
 
 class BrowserSessionRequest(_Camel):
     """POST /api/browser/session body."""
 
     url: str
+
+
+class AssistedResumeRequest(_Camel):
+    """POST /api/browser/session/assisted/resume body."""
+
+    action: Literal["continue", "cancel"] = "continue"
+
+
+class AssistedApplyStartResult(_Camel):
+    """POST /api/screenings/{id}/assisted-apply response."""
+
+    started: bool
+    screening_id: str
+    url: str
+    session: BrowserSession
 
 
 class BrowserSessionClosed(_Camel):

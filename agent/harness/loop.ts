@@ -29,6 +29,7 @@ import {
   DEFAULT_MAX_TOOL_RESULT_CHARS,
   BROWSER_SERVER_NAME,
   HARVEST_POSTINGS_TOOL_NAME,
+  PAUSE_FOR_OPERATOR_TOOL_NAME,
   type RegisteredTool,
 } from './tools.js';
 import {
@@ -242,6 +243,8 @@ export interface LoopConfig {
   finishToolName?: string;
   /** Bare tool names neither advertised nor dispatchable in this session. */
   deniedTools?: readonly string[];
+  /** True only in explicit Assisted Apply sessions, exposing `pause_for_operator`. */
+  assistedMode?: boolean;
 }
 
 /**
@@ -526,7 +529,11 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
     unfinishedNudges: 0,
   };
   while (true) {
-    const registry = await diagnostic.time('registry_refresh', () => refreshRegistry(pool, config.deniedTools), { turn: state.turns });
+    const registry = await diagnostic.time(
+      'registry_refresh',
+      () => refreshRegistry(pool, config.deniedTools, config.assistedMode),
+      { turn: state.turns },
+    );
     state.messages = await maybeCompact(state, compactionConfig, adapter, onEvent, diagnostic);
     const tools = registry.map((r) => r.definition);
     const request: ModelRequest = { systemPrompt, messages: state.messages, tools };
@@ -554,9 +561,13 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
 }
 
 /** Refresh the live tool list and build a fresh registry for this turn. */
-async function refreshRegistry(pool: McpClientPool, deniedTools?: readonly string[]): Promise<RegisteredTool[]> {
+async function refreshRegistry(
+  pool: McpClientPool,
+  deniedTools?: readonly string[],
+  assistedMode: boolean = false,
+): Promise<RegisteredTool[]> {
   await pool.refreshTools();
-  return buildToolRegistry(pool.listTools(), deniedTools);
+  return buildToolRegistry(pool.listTools(), deniedTools, assistedMode);
 }
 
 /**
@@ -971,6 +982,7 @@ async function continueWithTools(done: DoneEvent, state: LoopState, ctx: LoopCon
     ctx.diagnostic,
     state.turns,
     ctx.config.deniedTools,
+    ctx.config.assistedMode,
   );
   state.messages.push(toolResultsMessage(results));
   // Latch the run's outcome-reporting call here, at the only place a tool is
@@ -1108,13 +1120,17 @@ async function executeTurnToolCalls(
   diagnostic?: DiagnosticTimer,
   turn?: number,
   deniedTools?: readonly string[],
+  assistedMode: boolean = false,
 ): Promise<ToolResult[]> {
   const results: ToolResult[] = new Array(calls.length);
   const { browser, other } = partitionByServer(calls, registry);
   const compound = other.filter((i) => calls[i].name === 'screen_and_record_posting');
   const remaining = other.filter((i) => calls[i].name !== 'screen_and_record_posting');
   const runOne = (i: number): Promise<void> =>
-    runToolCall(pool, calls, registry, maxContentChars, results, i, screeningAdapter, diagnostic, turn, deniedTools);
+    runToolCall(
+      pool, calls, registry, maxContentChars, results, i,
+      screeningAdapter, diagnostic, turn, deniedTools, assistedMode,
+    );
   // A saved feed screening must not wait behind a later browser harvest in the
   // same model turn. Errors remain per-call results; they cannot erase saves.
   await runPool(compound, concurrency, runOne);
@@ -1139,12 +1155,15 @@ async function runToolCall(
   diagnostic?: DiagnosticTimer,
   turn?: number,
   deniedTools?: readonly string[],
+  assistedMode: boolean = false,
 ): Promise<void> {
   const registered = registry.find((tool) => tool.namespacedName === calls[i].name);
   const toolName = registered?.namespacedName ?? 'unknown';
   await diagnostic!.time('tool', async () => {
     try {
-      results[i] = await executeToolCall(pool, calls[i], registry, maxContentChars, undefined, screeningAdapter, deniedTools);
+      results[i] = await executeToolCall(
+        pool, calls[i], registry, maxContentChars, undefined, screeningAdapter, deniedTools, assistedMode,
+      );
     } catch (err) {
       results[i] = { toolCallId: calls[i].id, content: err instanceof Error ? err.message : String(err), isError: true };
     }
@@ -1166,7 +1185,10 @@ function partitionByServer(calls: ToolCall[], registry: RegisteredTool[]): { bro
   const other: number[] = [];
   calls.forEach((call, i) => {
     const tool = registry.find((t) => t.namespacedName === call.name);
-    const sharesBrowserSerialisation = tool?.serverName === BROWSER_SERVER_NAME || tool?.toolName === HARVEST_POSTINGS_TOOL_NAME;
+    const sharesBrowserSerialisation =
+      tool?.serverName === BROWSER_SERVER_NAME ||
+      tool?.toolName === HARVEST_POSTINGS_TOOL_NAME ||
+      tool?.toolName === PAUSE_FOR_OPERATOR_TOOL_NAME;
     (sharesBrowserSerialisation ? browser : other).push(i);
   });
   return { browser, other };

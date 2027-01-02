@@ -17,6 +17,7 @@
         "browser_wait_for",
         "browser_press_key",
         "browser_select_option",
+        "browser_fill_form",
         "browser_handle_dialog",
         "browser_tab_list",
         "browser_tab_new",

@@ -31,6 +31,12 @@ _MAX_RECORDS = 200
 MAX_ITEM_ERRORS = 100
 MAX_ITEM_ERROR_CHARS = 2000
 
+# Seconds without a liveness heartbeat before a "running" record is considered
+# dead (6x the supervisor's 30-second heartbeat interval, giving ample room for
+# app restarts and transient network blips without leaving dead runs stuck).
+DEFAULT_HEARTBEAT_STALE_SECONDS = 180
+STALE_HEARTBEAT_REASON = "orphaned (heartbeat timed out)"
+
 
 def runs_path() -> Path:
     return data_dir() / "runs.json"
@@ -276,6 +282,60 @@ def set_source_funnel(
         return record
 
 
+def _parse_iso(ts: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp to UTC-aware datetime, or None if invalid."""
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _has_fresh_heartbeat(
+    record: RunRecord, now_dt: datetime, stale_after_seconds: int
+) -> bool:
+    """True when ``record`` has an explicit heartbeat newer than the stale window."""
+    hb = _parse_iso(record.last_heartbeat_at)
+    if hb is None:
+        return False
+    return (now_dt - hb).total_seconds() < stale_after_seconds
+
+
+def _is_stale_running(
+    record: RunRecord, now_dt: datetime, stale_after_seconds: int
+) -> bool:
+    """True when a running record's last activity is at or past the stale cutoff."""
+    if record.status != "running":
+        return False
+    ref = _parse_iso(record.last_heartbeat_at or record.started_at)
+    if ref is None:
+        return True
+    return (now_dt - ref).total_seconds() >= stale_after_seconds
+
+
+def _last_seen_at(record: RunRecord, fallback_iso: str) -> str:
+    """Best known liveness instant so orphaned runs do not show reconcile time."""
+    return record.last_heartbeat_at or record.started_at or fallback_iso
+
+
+def heartbeat(run_id: str) -> RunRecord | None:
+    """Record a liveness heartbeat for ``run_id`` while it is still running.
+
+    Returns None when the run does not exist or has already reached a terminal
+    status so a late heartbeat racing a finish never revives a closed record.
+    """
+    with locked(runs_path()):
+        runs = load_all()
+        record = next((r for r in runs if r.id == run_id), None)
+        if record is None or record.status != "running":
+            return None
+        record.last_heartbeat_at = _now()
+        _write_all(runs)
+        return record
+
+
 def finish_if_running(
     run_id: str,
     status: str = "failed",
@@ -306,23 +366,69 @@ def finish_if_running(
 def close_orphaned(
     except_run_id: str | None = None,
     stopped_reason: str = "orphaned",
+    stale_after_seconds: int = DEFAULT_HEARTBEAT_STALE_SECONDS,
+    now: datetime | None = None,
 ) -> list[RunRecord]:
-    """Mark stale ``running`` records as failed after a restart.
+    """Mark unowned ``running`` records as failed after a restart.
 
-    The supervisor keeps process state in memory only, so once the agent or
-    app restarts, a record still marked "running" has nothing left that could
-    ever close it — the process that would have called ``finish_run`` or
-    ``finish_if_running`` is gone. This closes every such orphan out as
-    failed, except (optionally) the one run currently starting up.
+    Spares ``except_run_id`` (the run the primary supervisor reports owning)
+    AND any running record with a fresh explicit ``last_heartbeat_at`` (such as
+    a live foreign ``RUN_ONCE=1`` container). Stamps ``finished_at`` to the
+    run's last known activity rather than reconcile time so a run orphaned days
+    earlier does not render as a multi-day run.
     """
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     with locked(runs_path()):
         runs = load_all()
         closed = [
-            r for r in runs if r.status == "running" and r.id != except_run_id
+            r
+            for r in runs
+            if r.status == "running"
+            and r.id != except_run_id
+            and not _has_fresh_heartbeat(r, now_dt, stale_after_seconds)
         ]
         for record in closed:
             record.status = validate_status("failed")
-            record.finished_at = _now()
+            record.finished_at = _last_seen_at(record, now_iso)
+            record.stopped_reason = stopped_reason
+        if closed:
+            _write_all(runs)
+        return closed
+
+
+def close_stale_heartbeats(
+    stale_after_seconds: int = DEFAULT_HEARTBEAT_STALE_SECONDS,
+    except_run_id: str | None = None,
+    stopped_reason: str = STALE_HEARTBEAT_REASON,
+    now: datetime | None = None,
+) -> list[RunRecord]:
+    """Close ``running`` records whose heartbeat (or start time) has gone stale.
+
+    Covers hard crashes (SIGKILL/OOM) where the supervisor dies without firing
+    SIGTERM shutdown, as well as foreign ``RUN_ONCE=1`` containers that die
+    mid-run, without requiring an app restart or a boot-timestamp cutoff.
+    """
+    if stale_after_seconds <= 0:
+        raise ValueError("stale_after_seconds must be positive")
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    # Fast read avoids acquiring the file lock when no running record is stale.
+    if not any(
+        r.id != except_run_id and _is_stale_running(r, now_dt, stale_after_seconds)
+        for r in load_all()
+    ):
+        return []
+    with locked(runs_path()):
+        runs = load_all()
+        closed = [
+            r
+            for r in runs
+            if r.id != except_run_id and _is_stale_running(r, now_dt, stale_after_seconds)
+        ]
+        for record in closed:
+            record.status = validate_status("failed")
+            record.finished_at = _last_seen_at(record, now_iso)
             record.stopped_reason = stopped_reason
         if closed:
             _write_all(runs)

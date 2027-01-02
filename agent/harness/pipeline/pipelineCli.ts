@@ -124,10 +124,17 @@ function failed(res: { content: string; isError: boolean }): boolean {
   }
 }
 
-/** Args for get_approved_applications: lease to this run and apply the server cap when known. */
-function approvedArgs(runId: string, limit: string | undefined): Record<string, unknown> {
+/** Args for get_approved_applications: lease to this run and apply cap or single screening filter. */
+function approvedArgs(
+  runId: string,
+  limit: string | undefined,
+  screeningId: string | undefined,
+): Record<string, unknown> {
+  const args: Record<string, unknown> = { run_id: runId };
   const n = Number(limit);
-  return Number.isInteger(n) && n > 0 ? { run_id: runId, limit: n } : { run_id: runId };
+  if (Number.isInteger(n) && n > 0) args.limit = n;
+  if (screeningId) args.screening_id = screeningId;
+  return args;
 }
 
 /** `start`: open the run, check Gmail, and save the approved queue. */
@@ -137,9 +144,14 @@ async function cmdStart(a: PipelineArgs, mcp: McpCall, d: Resolved): Promise<num
   if (!runId || !out) return fail(d, 'start requires --run-id and --out', ExitCode.BadConfig);
   const started = await mcp('start_run', { run_id: runId, trigger: a.flags.trigger ?? 'scheduled' });
   if (failed(started)) return fail(d, `start_run failed: ${started.content}`, ExitCode.ProviderError);
-  const gmail = await mcp('check_gmail_responses', {});
-  if (gmail.isError) d.stderr(`check_gmail_responses failed: ${gmail.content}`);
-  const approved = await mcp('get_approved_applications', approvedArgs(runId, a.flags.limit));
+  if (!a.flags['screening-id']) {
+    const gmail = await mcp('check_gmail_responses', {});
+    if (gmail.isError) d.stderr(`check_gmail_responses failed: ${gmail.content}`);
+  }
+  const approved = await mcp(
+    'get_approved_applications',
+    approvedArgs(runId, a.flags.limit, a.flags['screening-id']),
+  );
   if (approved.isError) return fail(d, `get_approved_applications failed: ${approved.content}`, ExitCode.ProviderError);
   await d.writeOutput(out, approved.content);
   return ExitCode.Success;

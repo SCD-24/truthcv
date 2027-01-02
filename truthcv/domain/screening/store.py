@@ -749,9 +749,10 @@ def record_apply_failure(
     Leaves `approval` untouched: a failure is not a decision, and the item stays
     queued for the next run.
 
-    `blocker` is the structured reason when there is one the app can act on —
-    only "login_required" today — and `signin_url` the page to sign in at. Both
-    default to empty so the original two-argument call is unchanged.
+    `blocker` is the structured reason when there is one the app can act on
+    ("login_required", "captcha_required", or "needs_input"), and `signin_url`
+    is the login or application page URL for operator follow-up. Both default
+    to empty so the original two-argument call is unchanged.
     """
 
     def _bump(s: Screening) -> None:

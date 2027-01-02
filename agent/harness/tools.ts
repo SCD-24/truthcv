@@ -27,6 +27,11 @@ import { readRunbookSection, readRunbookSectionTool } from './builtins/readRunbo
 import { screenPosting, screenPostingTool } from './builtins/screenPosting.js';
 import { screenAndRecordPosting, screenAndRecordPostingTool } from './builtins/screenAndRecordPosting.js';
 import { harvestPostings, harvestPostingsTool, type BrowserToolCall } from './builtins/harvestPostings.js';
+import {
+  pauseForOperator,
+  pauseForOperatorTool,
+  PAUSE_FOR_OPERATOR_TOOL_NAME,
+} from './builtins/pauseForOperator.js';
 
 /**
  * The truthcv tools granted individually by `daily-apply.sh`, as their bare
@@ -39,6 +44,7 @@ import { harvestPostings, harvestPostingsTool, type BrowserToolCall } from './bu
  */
 const TRUTHCV_ALLOWED_TOOL_NAMES = [
   'generate_cover_letter',
+  'answer_screening_question',
   'record_application',
   'record_screening',
   'check_cooldown',
@@ -137,15 +143,23 @@ const BROWSER_REQUIRED_TOOL_NAMES = [
 ] as const;
 
 /**
- * Tab-management tool names remain optionally allow-listed for model-issued
- * calls, but production harvest_postings never uses them: boards run serially
- * through the primary browser connection regardless of their advertisement.
- * Unlike {@link BROWSER_REQUIRED_TOOL_NAMES}, their absence cannot fail
- * startup. The pinned upstream package is not vendored here, so these names
- * are not a checked fact; dormant tab-per-board helpers remain available for
- * their own tests, not for production dispatch.
+ * Optional browser tools that are allow-listed and advertised when the browser
+ * server exposes them, without failing startup if an older build or test mock
+ * omits them:
+ * - `browser_fill_form`: `@playwright/mcp` core batched form-fill tool (fills
+ *   multiple inputs, radios, checkboxes, and comboboxes in one turn; falls back
+ *   to individual `browser_type`/`browser_click`/`browser_select_option` calls
+ *   when absent).
+ * - `browser_tab_*`: retained for model-issued calls (production
+ *   `harvest_postings` runs boards serially through the primary connection).
  */
-const BROWSER_OPTIONAL_TOOL_NAMES = ['browser_tab_list', 'browser_tab_new', 'browser_tab_select', 'browser_tab_close'] as const;
+const BROWSER_OPTIONAL_TOOL_NAMES = [
+  'browser_fill_form',
+  'browser_tab_list',
+  'browser_tab_new',
+  'browser_tab_select',
+  'browser_tab_close',
+] as const;
 
 /**
  * The full browser allow-list: {@link BROWSER_REQUIRED_TOOL_NAMES} plus
@@ -294,6 +308,14 @@ const HARVEST_POSTINGS_TOOL: RegisteredTool = {
  * connection.
  */
 export const HARVEST_POSTINGS_TOOL_NAME = HARVEST_POSTINGS_TOOL.toolName;
+export { PAUSE_FOR_OPERATOR_TOOL_NAME };
+
+const PAUSE_FOR_OPERATOR_TOOL: RegisteredTool = {
+  namespacedName: pauseForOperatorTool.name,
+  serverName: BUILTIN_SERVER_NAME,
+  toolName: pauseForOperatorTool.name,
+  definition: pauseForOperatorTool,
+};
 
 /**
  * Default path to the RUNBOOK the built-in reads, resolved relative to THIS
@@ -330,6 +352,7 @@ const DEFAULT_RUNBOOK_PATH = join(dirname(fileURLToPath(import.meta.url)), '..',
 export function buildToolRegistry(
   mcpTools: ReturnType<McpClientPool['listTools']>,
   deniedTools: readonly string[] = [],
+  assistedMode: boolean = false,
 ): RegisteredTool[] {
   const mcp = mcpTools
     .filter((tool: NamespacedTool) => isToolAllowed(tool.serverName, tool.toolName) && !deniedTools.includes(tool.toolName))
@@ -344,11 +367,11 @@ export function buildToolRegistry(
       },
     }));
   // Advertise the built-in RUNBOOK reader and screening tool alongside the
-  // MCP-derived tools. Both are appended AFTER the allow-list filter (which
-  // would deny their synthetic server) and before the sort, so the advertised
-  // block stays byte-stable.
-  const builtins = [READ_RUNBOOK_SECTION_TOOL, SCREEN_POSTING_TOOL, SCREEN_AND_RECORD_POSTING_TOOL, HARVEST_POSTINGS_TOOL]
-    .filter((tool) => !deniedTools.includes(tool.toolName));
+  // MCP-derived tools. `pause_for_operator` is ONLY registered when the caller
+  // explicitly enables assistedMode so unattended runs can never see or call it.
+  const baseBuiltins = [READ_RUNBOOK_SECTION_TOOL, SCREEN_POSTING_TOOL, SCREEN_AND_RECORD_POSTING_TOOL, HARVEST_POSTINGS_TOOL];
+  if (assistedMode) baseBuiltins.push(PAUSE_FOR_OPERATOR_TOOL);
+  const builtins = baseBuiltins.filter((tool) => !deniedTools.includes(tool.toolName));
   return [...mcp, ...builtins].sort((a, b) =>
     a.namespacedName.localeCompare(b.namespacedName),
   );
@@ -449,6 +472,7 @@ export async function executeToolCall(
   runbookPath: string = DEFAULT_RUNBOOK_PATH,
   screeningAdapter?: ProviderAdapter,
   deniedTools: readonly string[] = [],
+  assistedMode: boolean = false,
 ): Promise<ToolResult> {
   const tool = registry.find((t) => t.namespacedName === call.name);
   if (!tool || deniedTools.includes(tool.toolName)) {
@@ -507,6 +531,21 @@ export async function executeToolCall(
   // the current namespaced name on every underlying browser call.
   if (tool.namespacedName === HARVEST_POSTINGS_TOOL.namespacedName) {
     const result = await harvestPostings(call.arguments, browserToolCall(pool, registry), maxContentChars);
+    return {
+      toolCallId: call.id,
+      content: capToolResultContent(result.content, maxContentChars),
+      isError: result.isError,
+    };
+  }
+  if (tool.namespacedName === PAUSE_FOR_OPERATOR_TOOL.namespacedName) {
+    if (!assistedMode) {
+      return {
+        toolCallId: call.id,
+        content: 'pause_for_operator is only available in Assisted Apply mode.',
+        isError: true,
+      };
+    }
+    const result = await pauseForOperator(call.arguments);
     return {
       toolCallId: call.id,
       content: capToolResultContent(result.content, maxContentChars),

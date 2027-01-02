@@ -664,3 +664,53 @@ def test_reconcile_orphaned_runs_with_supervisor_unreachable(client, monkeypatch
         record = store.get(run_id)
         assert record.status == "failed"
         assert record.stopped_reason == "orphaned"
+
+
+def test_agent_run_heartbeat_and_reconcile_routes(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("AGENT_API_TOKEN", "secret-tok")
+    headers = {"X-Agent-Token": "secret-tok"}
+
+    # Token gate (404 on missing/wrong token, matching /start and /finish).
+    assert client.post("/api/agent/runs/r1/heartbeat").status_code == 404
+    assert client.post("/api/agent/runs/reconcile").status_code == 404
+    assert client.post("/api/agent/runs/reconcile", headers={"X-Agent-Token": "wrong"}).status_code == 404
+
+    # Start and heartbeat a live run.
+    assert client.post("/api/agent/runs/live-r/start", json={"trigger": "startup"}, headers=headers).status_code == 200
+    hb = client.post("/api/agent/runs/live-r/heartbeat", headers=headers)
+    assert hb.status_code == 200
+    assert hb.json() == {"recorded": True}
+    detail = client.get("/api/runs/live-r").json()
+    assert detail["lastHeartbeatAt"]
+
+    # Seed a stale dead run alongside the fresh live run.
+    store.start("stale-r", trigger="scheduled")
+    stale_ts = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    runs = store.load_all()
+    for rec in runs:
+        if rec.id == "stale-r":
+            rec.started_at = stale_ts
+            rec.last_heartbeat_at = stale_ts
+    store._write_all(runs)
+
+    # Invalid staleAfterSeconds returns 422.
+    bad = client.post("/api/agent/runs/reconcile", json={"staleAfterSeconds": 0}, headers=headers)
+    assert bad.status_code == 422
+
+    # Reconcile closes only stale-r, stamps finished_at to stale_ts, and spares live-r.
+    rec_resp = client.post("/api/agent/runs/reconcile", json={"staleAfterSeconds": 180}, headers=headers)
+    assert rec_resp.status_code == 200
+    assert rec_resp.json() == {"closed": 1, "runIds": ["stale-r"]}
+    assert store.get("live-r").status == "running"
+    stale_after = store.get("stale-r")
+    assert stale_after.status == "failed"
+    assert stale_after.finished_at == stale_ts
+    assert stale_after.stopped_reason == store.STALE_HEARTBEAT_REASON
+
+    # Heartbeat after close returns recorded=False without reviving the record.
+    late_hb = client.post("/api/agent/runs/stale-r/heartbeat", headers=headers)
+    assert late_hb.status_code == 200
+    assert late_hb.json() == {"recorded": False}
+    assert store.get("stale-r").status == "failed"

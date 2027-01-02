@@ -33,6 +33,9 @@ class RunRecord:
     id: str = ""
     # UTC ISO-8601 timestamp of when the run began.
     started_at: str = ""
+    # UTC ISO-8601 timestamp of the latest liveness heartbeat from the owning
+    # supervisor; empty until the first heartbeat (or on legacy records).
+    last_heartbeat_at: str = ""
     # UTC ISO-8601 timestamp of when the run ended; empty while still running.
     finished_at: str = ""
     # One of STATUS_VALUES: "running" until finish() is called.

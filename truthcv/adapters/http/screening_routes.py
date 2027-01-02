@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from truthcv.integrations.providers import get_provider
+import truthcv.services.assisted_apply as assisted_apply_service
 import truthcv.services.screenings as screenings_service
 import truthcv.services.screening_ledger as screening_ledger_service
 import truthcv.services.screening_letters as screening_letters_service
@@ -18,6 +19,8 @@ from .route_support import _application_model
 from .schemas import (
     ApplicationModel,
     ApprovalUpdate,
+    AssistedApplyStartResult,
+    BrowserSession,
     BulkApprovalResult,
     BulkApprovalUpdate,
     BulkDeleteRequest,
@@ -56,6 +59,7 @@ def _screening_model(screening: Screening) -> ScreeningModel:
         approval=screening.approval,
         apply_attempts=screening.apply_attempts,
         apply_error=screening.apply_error,
+        apply_blocker=screening.apply_blocker,
         claimed_by_run=screening.claimed_by_run,
         claim_expires_at=screening.claim_expires_at,
         **data,
@@ -298,6 +302,36 @@ def save_screening_letter(
     this, and the agent applies with it unchanged.
     """
     return _draft_model(screening_letters_service.save_operator_text(screening_id, body.text))
+
+
+@router.post("/screenings/{screening_id}/assisted-apply", response_model=AssistedApplyStartResult)
+def start_screening_assisted_apply(screening_id: str) -> AssistedApplyStartResult:
+    """Open an assisted noVNC session and launch the apply agent for one posting."""
+    result = assisted_apply_service.start_assisted_apply(screening_id)
+    raw = result["session"]
+    session = BrowserSession(
+        open=raw.get("open", False),
+        url=raw.get("url"),
+        started_at=raw.get("startedAt"),
+        evict_deadline=raw.get("evictDeadline"),
+        mode=raw.get("mode"),
+        screening_id=raw.get("screeningId"),
+        phase=raw.get("phase"),
+        reason=raw.get("reason"),
+        prompt=raw.get("prompt"),
+    )
+    return AssistedApplyStartResult(
+        started=result["started"],
+        screening_id=result["screening_id"],
+        url=result["url"],
+        session=session,
+    )
+
+
+@router.delete("/screenings/{screening_id}/apply-failure", response_model=ScreeningModel)
+def clear_screening_apply_failure(screening_id: str) -> ScreeningModel:
+    """Clear a screening's apply blocker and error so the next run retries it."""
+    return _screening_model(screenings_service.clear_apply_failure(screening_id))
 
 
 @router.delete("/screenings/{screening_id}", status_code=204)

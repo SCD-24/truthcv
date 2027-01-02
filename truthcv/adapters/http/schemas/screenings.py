@@ -42,6 +42,7 @@ class ScreeningLedgerItemModel(_Camel):
     approval: str = ""
     apply_attempts: int = 0
     apply_error: str = ""
+    apply_blocker: str = ""
     screening_blocker: str = ""
     # Lease state granted by get_approved_applications' hand-out, not by the
     # agent patching a record — never in Screening.EDITABLE. claim_expires_at

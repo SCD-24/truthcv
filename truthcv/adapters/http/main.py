@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +16,7 @@ from truthcv.adapters.mcp.server import router as mcp_router, tool_specs
 from truthcv.domain.companyresearch.claim_migration import migrate_claims_if_needed
 from truthcv.domain.screening.purge_unreadable import purge_unreadable_once
 from truthcv.services import screenings
-from truthcv.services.runs import reconcile_orphaned_runs
+from truthcv.services.runs import reconcile_orphaned_runs, reconcile_stale_runs
 from truthcv.services.errors import ServiceError
 from truthcv.infra.storage import data_dir
 
@@ -90,6 +91,22 @@ def _purge_unreadable_screenings() -> None:
     )
 
 
+# How often the API reaps running records whose liveness heartbeat went stale.
+# Sleeping before the first tick gives any live RUN_ONCE container two 30s
+# heartbeat intervals to check in after an app restart.
+_STALE_RUN_REAP_INTERVAL_SECONDS = 60
+
+
+async def _stale_run_reaper() -> None:
+    """Periodically close running records whose heartbeat has timed out."""
+    while True:
+        await asyncio.sleep(_STALE_RUN_REAP_INTERVAL_SECONDS)
+        try:
+            reconcile_stale_runs()
+        except Exception as e:
+            logger.exception("periodic stale-run reconciliation failed: %s", e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run the MCP streamable-HTTP session manager for the app's lifetime.
@@ -107,10 +124,16 @@ async def lifespan(app: FastAPI):
     _migrate_company_claims()
     _purge_unreadable_screenings()
 
-    async with _mcp_server.session_manager.run():
-        async with diagnostics_session_manager.run():
-            async with applications_session_manager.run():
-                yield
+    reaper_task = asyncio.create_task(_stale_run_reaper())
+    try:
+        async with _mcp_server.session_manager.run():
+            async with diagnostics_session_manager.run():
+                async with applications_session_manager.run():
+                    yield
+    finally:
+        reaper_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await reaper_task
 
 app = FastAPI(title="TruthCV", version="1.0.0", lifespan=lifespan)
 

@@ -517,9 +517,10 @@ in `agent/harness/tools.ts`, mirrored in `agent/mcp.json`'s `browser.allowedTool
 only the tool names this RUNBOOK actually calls are granted, not the whole
 upstream `@playwright/mcp` server. That browser allow-list is itself split
 into a REQUIRED set (the ten tools the RUNBOOK's step-by-step browser
-instructions call directly) and an OPTIONAL set (the four `browser_tab_*`
-tools retained in the allow-list for model-issued calls, not used by
-production `harvest_postings`). The harness fails loudly at startup,
+instructions call directly) and an OPTIONAL set (`browser_fill_form` for
+single-turn multi-field form filling when exposed by `@playwright/mcp`, plus
+the four `browser_tab_*` tools retained in the allow-list for model-issued
+calls, not used by production `harvest_postings`). The harness fails loudly at startup,
 before any run turn, if a REQUIRED name is missing from what the `browser`
 server actually advertises — an upstream rename must never silently disable a
 tool mid-run. A missing OPTIONAL tab tool does **not** fail startup: those

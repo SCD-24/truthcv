@@ -545,6 +545,8 @@ export interface ScreeningRecord {
   approval: "" | "pending" | "approved" | "rejected" | "applied";
   applyAttempts: number;
   applyError: string;
+  /** Structured reason an approved apply paused for operator help; "" means none. */
+  applyBlocker?: "" | "login_required" | "captcha_required" | "needs_input";
   /** Why the agent could not read the posting at all — distinct from a
    * verdict on its merits. "" means no blocker. A strict union (unlike
    * `verdict` above, which is loose) so a typo is caught at compile time. */
@@ -1101,10 +1103,23 @@ export type SigninQueueSite = {
 
 export type SigninQueue = { sites: SigninQueueSite[] };
 
-/** State of the attended sign-in session, if one is open. */
+/** State of the attended sign-in or assisted-apply session, if one is open. */
 export type BrowserSession = {
   open: boolean;
   url: string | null;
   startedAt: string | null;
   evictDeadline: string | null;
+  mode?: "signin" | "assisted" | null;
+  screeningId?: string | null;
+  phase?: "filling" | "waiting_for_operator" | "resuming" | "cancelled" | null;
+  reason?: string | null;
+  prompt?: string | null;
+};
+
+/** Response from POST /api/screenings/{id}/assisted-apply. */
+export type AssistedApplyStartResult = {
+  started: boolean;
+  screeningId: string;
+  url: string;
+  session: BrowserSession;
 };
