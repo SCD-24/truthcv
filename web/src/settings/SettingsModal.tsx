@@ -59,18 +59,22 @@ type ModalProps = {
   initialSection?: "job-search-policy";
   /** Navigates the app to a path (used by the Gmail section's link to Email responses). */
   onNavigate?: (path: string) => void;
+  /** Called instead of plain onClose when Replay tour succeeds so App can record return path. */
+  onReplayTour?: () => void;
 };
 
 export function SettingsModal(props: ModalProps) {
   return <SettingsAutosaveProvider><SettingsModalContent {...props} /></SettingsAutosaveProvider>;
 }
 
-function SettingsModalContent({ onClose, initialSection, onNavigate }: ModalProps) {
+function SettingsModalContent({ onClose, initialSection, onNavigate, onReplayTour }: ModalProps) {
   const autosave = useSettingsAutosaveCoordinator();
   const [closeBlocked, setCloseBlocked] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [jev, setJev] = useState<JevSettings | null>(null);
   const [jevLoadError, setJevLoadError] = useState<string | null>(null);
+  const [replaying, setReplaying] = useState(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
   const closing = useRef(false);
 
   useEffect(() => {
@@ -100,16 +104,30 @@ function SettingsModalContent({ onClose, initialSection, onNavigate }: ModalProp
     } finally { closing.current = false; }
   }
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const { setOnboarding } = useWizard();
+  const { onboarding, setOnboarding } = useWizard();
+  const canReplayTour = onboarding !== null && onboarding.complete;
 
-  function replayTour() {
-    void requestClose(async () => {
-      try {
-        setOnboarding(await updateOnboarding({ tourSeenAt: null }));
-      } catch (err) {
-        console.error("Failed to reset tour state", err);
+  async function replayTour() {
+    if (closing.current || !canReplayTour) return;
+    closing.current = true;
+    setReplaying(true);
+    setReplayError(null);
+    try {
+      if (!(await autosave.flushAndWait())) {
+        setCloseBlocked(true);
+        return;
       }
-    });
+      const updated = await updateOnboarding({ tourSeenAt: null });
+      setOnboarding(updated);
+      (onReplayTour ?? onClose)();
+    } catch (err) {
+      setReplayError(
+        err instanceof Error ? err.message : "Couldn't reset tour state. Try again.",
+      );
+    } finally {
+      setReplaying(false);
+      closing.current = false;
+    }
   }
 
   useEffect(() => {
@@ -152,10 +170,25 @@ function SettingsModalContent({ onClose, initialSection, onNavigate }: ModalProp
 
             <SettingsSection
               title="Replay tour"
-              description="Walk through the guided tour of the manual and agent flows again."
+              description="Walk through the guided tour of your profile, automation, and tracking workflow again."
             >
-              <Button variant="outlined" onClick={replayTour} sx={{ alignSelf: "flex-start" }}>
-                Replay tour
+              {replayError && (
+                <Alert severity="error" onClose={() => setReplayError(null)}>
+                  {replayError}
+                </Alert>
+              )}
+              {!canReplayTour && (
+                <Typography variant="body2" color="text.secondary">
+                  Complete first-run onboarding before replaying the tour.
+                </Typography>
+              )}
+              <Button
+                variant="outlined"
+                disabled={!canReplayTour || replaying}
+                onClick={() => void replayTour()}
+                sx={{ alignSelf: "flex-start" }}
+              >
+                {replaying ? "Starting tour..." : "Replay tour"}
               </Button>
             </SettingsSection>
           </Stack>

@@ -9,7 +9,7 @@ import { useWizard } from "./wizard/store";
 import { SideNav } from "./nav/SideNav";
 import { SettingsModal } from "./settings/SettingsModal";
 import { ModelRoutingSession } from "./modelRouting/ModelRoutingSession";
-import { Tour } from "./tour/Tour";
+import { Tour, type TourDoneReason } from "./tour/Tour";
 import {
   getOnboarding,
   getSigninQueue,
@@ -284,6 +284,7 @@ function TopLevelRoutes({
 export function App() {
   const { bootstrap, onboarding, setOnboarding, retryBootstrap } = useWizard();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const tourReturnPath = useRef<string | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const onboardingIncomplete = onboarding !== null && !onboarding.complete;
@@ -320,7 +321,7 @@ export function App() {
     navigate(ROUTES.analytics);
   };
 
-  const finishTour = async () => {
+  const finishTour = async (reason: TourDoneReason = "complete") => {
     try {
       setOnboarding(await updateOnboarding({ tourSeenAt: new Date().toISOString() }));
     } catch (err) {
@@ -328,6 +329,12 @@ export function App() {
       setOnboarding(
         onboarding && { ...onboarding, tourSeenAt: new Date().toISOString() },
       );
+    }
+    const returnTo = tourReturnPath.current;
+    tourReturnPath.current = null;
+    if (reason === "skip" && returnTo) {
+      navigate(returnTo);
+      return;
     }
     navigate(ROUTES.analytics);
   };
@@ -356,7 +363,16 @@ export function App() {
         </div>
       </main>
 
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onNavigate={navigate} />}
+      {settingsOpen && (
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          onNavigate={navigate}
+          onReplayTour={() => {
+            tourReturnPath.current = location.pathname;
+            setSettingsOpen(false);
+          }}
+        />
+      )}
       {showTour && <Tour onDone={finishTour} />}
     </div>
   );
